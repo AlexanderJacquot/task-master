@@ -1,13 +1,24 @@
 import { describe, expect, it } from "vitest";
-import { note, noteFolder } from "../test/fixtures";
+import { meeting, note, noteFolder } from "../test/fixtures";
 import {
   applyNoteChanges,
   entityLink,
+  epicLinkMarkdown,
+  type FolderNode,
+  folderAndInside,
+  folderOptions,
+  folderPath,
+  linkedIds,
   linkedTaskIds,
+  meetingNoteHeader,
+  meetingNoteTitle,
   notePlacement,
   noteSnippet,
+  notesForEpic,
+  notesForMeeting,
   notesForProject,
   notesForTask,
+  notesInside,
   noteTitle,
   noteTree,
   projectLinkMarkdown,
@@ -181,6 +192,126 @@ describe("note snippets", () => {
     ).toBe("Budget approved. First: Order seeds then");
     expect(noteSnippet("## Plan\n- **[seed]** list [x](task:01a1fb6d-87a8…")).toBe(
       "Plan seed list x",
+    );
+  });
+});
+
+describe("nested folders", () => {
+  const top = noteFolder({ name: "Data", rank: "a1" });
+  const mid = noteFolder({ name: "Onboarding", rank: "a1", parent_id: top.id });
+  const first = noteFolder({ name: "Archive", rank: "a0", parent_id: top.id });
+  const deep = noteFolder({ name: "Meeting notes", rank: "a0", parent_id: mid.id });
+  const other = noteFolder({ name: "Other", rank: "a0" });
+  const list = [deep, mid, other, top, first];
+  const byId = Object.fromEntries(list.map((f) => [f.id, f]));
+  const names = (nodes: FolderNode[] = []) => nodes.map((n) => n.folder.name);
+
+  it("draws the tree in order at each level, with the notes inside counted", () => {
+    const inDeep = note({ folder_id: deep.id });
+    const tree = noteTree([inDeep, note({ folder_id: top.id })], list);
+    expect(names(tree.folders)).toEqual(["Other", "Data"]);
+    const data = tree.folders[1] as FolderNode;
+    expect(names(data.children)).toEqual(["Archive", "Onboarding"]);
+    expect(data.children[1]?.children[0]?.notes).toEqual([inDeep]);
+    expect(notesInside(data)).toBe(2);
+  });
+
+  it("keeps folders with a missing parent, or in a loop, on screen once", () => {
+    const orphan = noteFolder({ name: "Orphan", parent_id: "gone" });
+    expect(names(noteTree([], [orphan]).folders)).toEqual(["Orphan"]);
+
+    const x = noteFolder({ name: "X" });
+    const y = noteFolder({ name: "Y", parent_id: x.id });
+    const loop = [{ ...x, parent_id: y.id }, y];
+    const seen: string[] = [];
+    const walk = (nodes: FolderNode[]) => {
+      for (const n of nodes) {
+        seen.push(n.folder.name);
+        walk(n.children);
+      }
+    };
+    walk(noteTree([], loop).folders);
+    expect(seen.sort()).toEqual(["X", "Y"]);
+    const loopById = Object.fromEntries(loop.map((f) => [f.id, f]));
+    expect(folderPath(loopById, x.id)).toBe("Y / X");
+    expect(folderAndInside(loopById, x.id)).toEqual(new Set([x.id, y.id]));
+  });
+
+  it("names folders by path for menus", () => {
+    expect(folderPath(byId, deep.id)).toBe("Data / Onboarding / Meeting notes");
+    expect(folderOptions(byId).map((o) => [o.path, o.depth])).toEqual([
+      ["Other", 0],
+      ["Data", 0],
+      ["Data / Archive", 1],
+      ["Data / Onboarding", 1],
+      ["Data / Onboarding / Meeting notes", 2],
+    ]);
+    expect(folderAndInside(byId, mid.id)).toEqual(new Set([mid.id, deep.id]));
+  });
+});
+
+describe("epics and meetings in notes", () => {
+  const E = "0192f0c6-0000-7000-8000-0000000000e1";
+  const M = "0192f0c6-0000-7000-8000-0000000000d1";
+  const P = "0192f0c6-0000-7000-8000-0000000000aa";
+
+  it("links them", () => {
+    expect(entityLink(`epic:${E}`)).toEqual({ kind: "epic", id: E });
+    expect(entityLink(`meeting:${M}`)).toEqual({ kind: "meeting", id: M });
+    expect(epicLinkMarkdown({ id: E, name: "v[2]" })).toBe(`[v\\[2\\]](epic:${E})`);
+    const body = `[a](epic:${E.toUpperCase()}) [b](epic:${E}) [c](meeting:${M})`;
+    expect(linkedIds(body, "epic")).toEqual([E]);
+    expect(linkedIds(body, "meeting")).toEqual([M]);
+  });
+
+  it("lists an epic's notes: linking it or its meetings, on its tasks or their subtasks", () => {
+    const tasks = {
+      t: { epic_id: E, parent_id: null },
+      sub: { epic_id: null, parent_id: "t" },
+      else: { epic_id: null, parent_id: null },
+    };
+    const meetings = {
+      [M]: { epic_id: E, deleted_at: null },
+      gone: { epic_id: E, deleted_at: 1 },
+    };
+    const direct = note({ body: `[e](epic:${E})`, updated_at: 4 });
+    const viaMeeting = note({ body: `[m](meeting:${M})`, updated_at: 3 });
+    const onSubtask = note({ task_id: "sub", updated_at: 2 });
+    const unrelated = note({ task_id: "else" });
+    expect(
+      notesForEpic([unrelated, onSubtask, viaMeeting, direct], tasks, E, meetings).map((n) => [
+        n.note.id,
+        n.reason,
+      ]),
+    ).toEqual([
+      [direct.id, "links-epic"],
+      [viaMeeting.id, "links-meeting"],
+      [onSubtask.id, "attached"],
+    ]);
+    expect(notesForMeeting([direct, viaMeeting], M)).toEqual([viaMeeting]);
+  });
+
+  it("lists on a project the notes linking its epics and meetings", () => {
+    const viaEpic = note({ body: `[e](epic:${E})`, updated_at: 2 });
+    const viaMeeting = note({ body: `[m](meeting:${M})`, updated_at: 1 });
+    const found = notesForProject(
+      [viaEpic, viaMeeting],
+      {},
+      new Set([P]),
+      { [E]: { project_id: P } },
+      { [M]: { project_id: P, deleted_at: null } },
+    );
+    expect(found.map((n) => [n.reason, n.epicId, n.meetingId])).toEqual([
+      ["links-epic", E, null],
+      ["links-meeting", null, M],
+    ]);
+  });
+
+  it("titles and heads a meeting's report", () => {
+    const m = meeting({ title: " Kick-off ", started_at: new Date(2026, 10, 5, 10).getTime() });
+    expect(meetingNoteTitle(m)).toBe("Kick-off (2026-11-05)");
+    expect(meetingNoteHeader(m, { epic: { id: E, name: "Agents" } })).toBe(
+      `[Kick-off](meeting:${m.id}) · [Agents](epic:${E})`,
     );
   });
 });

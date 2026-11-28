@@ -4,8 +4,34 @@ Running log for task-master. Read at the start of every session; update at the e
 
 ## Current milestone
 
+**Meeting reports in nested Notes folders; notes link epics and meetings** (2026-11-27,
+branch `feat/meeting-notes`, ADR 042, not merged). Schema 24 (`0024_nested_note_folders`):
+`note_folders.parent_id`; `CreateNoteFolder` takes a parent, `UpdateNoteFolder` gains
+`ParentId` (no move into itself or a subfolder, at most 8 levels), deleting a folder moves
+its notes and subfolders up one level; the sidebar draws the tree, a folder's menu has
+"New folder inside" and "Move to", note menus and the note page list folders by path. Note
+bodies take `[text](epic:<id>)` and `[text](meeting:<id>)`, drawn as chips; `[[` searches
+tasks, projects, epics and meetings (`task-detail/LinkPicker.tsx`). The epic page lists its
+notes and has a Notes layout beside List and Board (`ViewPage` `notes`); the project page
+also lists notes linking one of its epics or meetings; a meeting page lists the notes
+linking it. The meeting's follow-up session (ADR 040) is now asked to file the meeting under a project and
+epic when it has none (new MCP tool `link_meeting`, never replaces a link) and to write
+the report with `create_note` in `Project / Epic / Meeting notes` (MCP folder paths, missing
+levels created), attached to the meeting's task. Scribe shows "Up next" (the meeting in
+progress or starting within 15 minutes, not yet recorded) with Record. MCP: folders by
+path in listings and `get_note`. Checked: clippy, core and MCP tests, Vitest (3 fr-FR
+DatePicker failures, unrelated), the showcase for links and notes on the epic page. Not
+tried yet in the Tauri app: Up next with Record, the nested tree, a real follow-up session.
+Review fixes (2026-11-28): MCP writes take folder paths from the top, so "Meeting notes" for
+an unfiled meeting no longer lands in the only nested folder of that name (`list_notes`
+still finds it); `link_meeting` refuses a project that is not the home of the epic already
+set. Tests added: nesting, moves, depth, delete, a move loop made by sync, export/import,
+migration 24, spaces, MCP paths and `link_meeting`, the notes and meetings helpers, the
+sidebar tree. Merged with `main` (zoom). Still open: ADR 042 and migration 24 are also
+claimed by unpushed work; settle the numbers before merging.
+
 **Interface zoom per region, and full epic names on cards** (2026-11-27, branch
-`feat/ui-zoom`, not merged). Ctrl+wheel zooms the region under the pointer on its own:
+`feat/ui-zoom`, on `main` since 2026-11-28, PR 1). Ctrl+wheel zooms the region under the pointer on its own:
 the sidebar, or the page with its task panel (`useUiZoom`, `lib/zoom.ts`); steps from 30% to 200%,
 5% apart around 100%, Ctrl+0 over a region resets it, remembered per machine in
 localStorage (`task-master.zoom.sidebar` / `.main`). It is CSS `zoom` on the two region
@@ -27,7 +53,7 @@ not run. **Not tried in
 the Tauri app, nor on macOS/Linux WebKit**, whose `zoom` coordinate behaviour may differ.
 `DatePicker.test.tsx` fails 3 tests on a fr-FR machine (month names), unrelated.
 
-**Sidebar order and visibility** (2026-11-27, branch `feat/ui-zoom`, not merged). The
+**Sidebar order and visibility** (2026-11-27, branch `feat/ui-zoom`, on `main` since 2026-11-28, PR 1). The
 pages at the top of the sidebar (Inbox ... Metrics, Notes included) reorder by dragging
 them in the sidebar (whole row, pointer only; the notes tree inside Notes keeps its own
 drags through `NO_ROW_DRAG`). Settings → Sidebar lists the pages and the sections below

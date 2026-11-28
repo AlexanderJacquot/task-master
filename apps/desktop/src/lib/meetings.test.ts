@@ -7,7 +7,9 @@ import {
   filterMeetings,
   followUpPrompt,
   followUpTitle,
+  MINUTE,
   meetingLabel,
+  meetingNotesFolder,
   meetingPhase,
   meetingsLinkedTo,
   moveStart,
@@ -15,6 +17,8 @@ import {
   participantSuggestions,
   sortMeetings,
   timeValue,
+  UP_NEXT_MIN,
+  upNext,
   withDate,
   withTime,
 } from "./meetings";
@@ -133,5 +137,49 @@ describe("meetings", () => {
       { ended_at: ten + 3 * HOUR },
     ]);
     expect(moveStart({ ...m, ended_at: null }, ten + 1)).toEqual([{ started_at: ten + 1 }]);
+  });
+});
+
+describe("meeting reports", () => {
+  const project = { id: "p1", name: "Perso" };
+  const epic = { id: "e1", name: "Gringotts" };
+
+  it("go in the project's and epic's folder, without the levels there are none of", () => {
+    expect(meetingNotesFolder(project, epic)).toBe("Perso / Gringotts / Meeting notes");
+    expect(meetingNotesFolder(project)).toBe("Perso / Meeting notes");
+    expect(meetingNotesFolder()).toBe("Meeting notes");
+  });
+
+  it("are asked of the follow-up session, which files the meeting only when needed", () => {
+    const m = meeting({ title: "Budget" });
+    const note = { title: "Budget (2026-11-05)", header: "HEADER", taskId: "t1" };
+    const filed = followUpPrompt(m, project, { ...note, project, epic });
+    expect(filed).not.toContain("link_meeting");
+    expect(filed).toContain('in the folder "Perso / Gringotts / Meeting notes"; missing');
+    expect(filed).toContain("task_id `t1`");
+    expect(filed).toContain("   HEADER");
+    expect(filed).toContain("5. Finish with complete_session");
+
+    const loose = followUpPrompt(m, null, { ...note, taskId: null });
+    expect(loose).toContain("2. It has no project and no epic yet.");
+    expect(loose).toContain("in the project you filed it under in step 2");
+    expect(loose).toContain("attached to this session's task");
+    expect(followUpPrompt(m, project, { ...note, project })).toContain("It has no epic yet.");
+  });
+});
+
+describe("up next", () => {
+  it("is the meeting in progress, else the one starting soon", () => {
+    const now = ten;
+    const at = (from: number, more = {}) =>
+      meeting({ started_at: now + from, ended_at: now + from + HOUR, state: "scheduled", ...more });
+    const soon = at(UP_NEXT_MIN * MINUTE);
+    const later = at((UP_NEXT_MIN + 1) * MINUTE);
+    const going = at(-MINUTE);
+    expect(upNext([later], now)).toBeNull();
+    expect(upNext([later, soon], now)).toBe(soon);
+    expect(upNext([soon, going], now)).toBe(going);
+    expect(upNext([at(-MINUTE, { transcribed_at: 1 }), at(-2 * HOUR)], now)).toBeNull();
+    expect(upNext([at(-MINUTE, { deleted_at: 1 })], now)).toBeNull();
   });
 });

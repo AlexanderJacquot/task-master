@@ -160,6 +160,45 @@ describe("notes", () => {
     expect(store.getState().notes[inside.id]?.folder_id).toBeNull();
   });
 
+  it("nests folders: makes one inside, moves one to the top, deletes up one level", async () => {
+    const outer = noteFolder({ name: "Outer" });
+    const inner = noteFolder({ name: "Inner", parent_id: outer.id });
+    const inside = note({ title: "Garden", folder_id: inner.id });
+    const { executed } = await renderApp("/inbox", {
+      notes: [inside],
+      note_folders: [outer, inner],
+    });
+    await screen.findByRole("heading", { name: "Inbox" });
+    const row = (name: string) => within(sidebar()).getByRole("button", { name });
+
+    fireEvent.contextMenu(row("Inner"));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Delete folder" }));
+    await waitFor(() => expect(executed).toHaveLength(1));
+    expect(store.getState().notes[inside.id]?.folder_id).toBe(outer.id);
+
+    fireEvent.contextMenu(row("Outer"));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "New folder inside" }));
+    const input = await screen.findByPlaceholderText("Folder name");
+    fireEvent.change(input, { target: { value: "Fresh" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() => expect(executed).toHaveLength(2));
+    const fresh = Object.values(store.getState().note_folders).find((f) => f.name === "Fresh");
+    expect(fresh?.parent_id).toBe(outer.id);
+
+    fireEvent.contextMenu(row("Fresh"));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Top level" }));
+    await waitFor(() => expect(executed).toHaveLength(3));
+    expect(executed[2]?.[0]).toEqual({
+      type: "update_note_folder",
+      id: fresh?.id,
+      changes: [{ parent_id: null }],
+    });
+    const { note_folders } = store.getState();
+    const moved = fresh && note_folders[fresh.id];
+    expect(moved?.parent_id).toBeNull();
+    expect(outer.rank < (moved?.rank ?? "")).toBe(true);
+  });
+
   it("finds notes in the command palette, by title and by words in the body", async () => {
     const plan = note({ title: "Launch plan", body: "Budget approved by finance." });
     const other = note({ title: "Groceries" });

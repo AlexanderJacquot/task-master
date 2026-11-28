@@ -35,6 +35,7 @@ const MIGRATIONS: &[M<'static>] = &[
     M::up(include_str!("../migrations/0021_identity.sql")),
     M::up(include_str!("../migrations/0022_comments.sql")),
     M::up(include_str!("../migrations/0023_meeting_show_as.sql")),
+    M::up(include_str!("../migrations/0024_nested_note_folders.sql")),
 ];
 
 pub(crate) fn migrations() -> Migrations<'static> {
@@ -344,6 +345,34 @@ mod tests {
                 [],
             )
             .is_err()
+        );
+    }
+
+    #[test]
+    fn nested_folders_migration_keeps_folders_at_the_top() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        configure(&conn).unwrap();
+        migrations().to_version(&mut conn, 23).unwrap();
+        conn.execute_batch(
+            "INSERT INTO note_folders (id, name, rank, created_at, updated_at)
+               VALUES ('f', 'Old', 'a0', 1, 1);
+             INSERT INTO notes (id, title, body, folder_id, rank, created_at, updated_at)
+               VALUES ('n', 'Kept', '', 'f', 'a0', 1, 1);",
+        )
+        .unwrap();
+        migrations().to_version(&mut conn, 24).unwrap();
+        let row: (Option<String>, String) = conn
+            .query_row(
+                "SELECT f.parent_id, n.id FROM note_folders f JOIN notes n ON n.folder_id = f.id",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(row, (None, "n".to_string()));
+        // A folder's parent must exist.
+        assert!(
+            conn.execute("UPDATE note_folders SET parent_id = 'missing'", [])
+                .is_err()
         );
     }
 
