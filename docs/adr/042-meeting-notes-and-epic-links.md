@@ -48,7 +48,9 @@ is ordered by rank among its siblings.
 
 **The MCP takes folder paths.** Wherever a tool takes a folder (`create_note`,
 `update_note`, `list_notes`), it accepts an id, a name, or a path with ` / ` or `/` between
-levels; a path that does not exist is created (for writes). Listings and `get_note` show a
+levels; a path that does not exist is created (for writes). Writes take paths from the top,
+so a single name is a top-level folder; `list_notes` also finds the only nested folder of
+that name. Listings and `get_note` show a
 note's folder as its path.
 
 **A meeting's report.** The follow-up session (ADR 040) is asked, in its prefilled and

@@ -1610,23 +1610,29 @@ impl TaskServer {
                     ));
                 }
                 Some(_) => {}
-                None => {
-                    if let (Some(home), Some(chosen)) = (&epic.project_id, &project_id)
-                        && home != chosen
-                    {
-                        return Err(format!(
-                            "the epic {} belongs to another project than the meeting's",
-                            epic.name
-                        ));
-                    }
-                    if project_id.is_none()
-                        && let Some(home) = &epic.project_id
-                    {
-                        changes.push(MeetingChange::ProjectId(Some(home.clone())));
-                    }
-                    changes.push(MeetingChange::EpicId(Some(epic.id.clone())));
-                }
+                None => changes.push(MeetingChange::EpicId(Some(epic.id.clone()))),
             }
+            if project_id.is_none()
+                && let Some(home) = &epic.project_id
+            {
+                changes.push(MeetingChange::ProjectId(Some(home.clone())));
+                project_id = Some(home.clone());
+            }
+        }
+        // Whichever of the two is new, the epic must belong to the meeting's project.
+        let epic = epic.or_else(|| {
+            let current = meeting.epic_id.as_ref()?;
+            snapshot.epics.iter().find(|x| &x.id == current)
+        });
+        if !changes.is_empty()
+            && let Some(epic) = epic
+            && let (Some(home), Some(chosen)) = (&epic.project_id, &project_id)
+            && home != chosen
+        {
+            return Err(format!(
+                "the epic {} belongs to another project than the meeting's",
+                epic.name
+            ));
         }
         if changes.is_empty() {
             return Ok(format!(

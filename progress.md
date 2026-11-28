@@ -22,9 +22,16 @@ progress or starting within 15 minutes, not yet recorded) with Record. MCP: fold
 path in listings and `get_note`. Checked: clippy, core and MCP tests, Vitest (3 fr-FR
 DatePicker failures, unrelated), the showcase for links and notes on the epic page. Not
 tried yet in the Tauri app: Up next with Record, the nested tree, a real follow-up session.
+Review fixes (2026-11-28): MCP writes take folder paths from the top, so "Meeting notes" for
+an unfiled meeting no longer lands in the only nested folder of that name (`list_notes`
+still finds it); `link_meeting` refuses a project that is not the home of the epic already
+set. Tests added: nesting, moves, depth, delete, a move loop made by sync, export/import,
+migration 24, spaces, MCP paths and `link_meeting`, the notes and meetings helpers, the
+sidebar tree. Merged with `main` (zoom). Still open: ADR 042 and migration 24 are also
+claimed by unpushed work; settle the numbers before merging.
 
 **Interface zoom per region, and full epic names on cards** (2026-11-27, branch
-`feat/ui-zoom`, not merged). Ctrl+wheel zooms the region under the pointer on its own:
+`feat/ui-zoom`, on `main` since 2026-11-28, PR 1). Ctrl+wheel zooms the region under the pointer on its own:
 the sidebar, or the page with its task panel (`useUiZoom`, `lib/zoom.ts`); steps from 30% to 200%,
 5% apart around 100%, Ctrl+0 over a region resets it, remembered per machine in
 localStorage (`task-master.zoom.sidebar` / `.main`). It is CSS `zoom` on the two region
@@ -46,7 +53,7 @@ not run. **Not tried in
 the Tauri app, nor on macOS/Linux WebKit**, whose `zoom` coordinate behaviour may differ.
 `DatePicker.test.tsx` fails 3 tests on a fr-FR machine (month names), unrelated.
 
-**Sidebar order and visibility** (2026-11-27, branch `feat/ui-zoom`, not merged). The
+**Sidebar order and visibility** (2026-11-27, branch `feat/ui-zoom`, on `main` since 2026-11-28, PR 1). The
 pages at the top of the sidebar (Inbox ... Metrics, Notes included) reorder by dragging
 them in the sidebar (whole row, pointer only; the notes tree inside Notes keeps its own
 drags through `NO_ROW_DRAG`). Settings → Sidebar lists the pages and the sections below

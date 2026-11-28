@@ -562,3 +562,214 @@ fn note_attachments_sync_and_export() {
         "indexed on import"
     );
 }
+
+// Nested folders (ADR 042).
+
+fn add_folder_in(s: &mut Store, name: &str, parent: &NoteFolder) -> NoteFolder {
+    let folder = NewNoteFolder {
+        name: name.into(),
+        parent_id: Some(parent.id.clone()),
+        ..NewNoteFolder::default()
+    };
+    s.execute(Command::CreateNoteFolder { folder })
+        .unwrap()
+        .note_folders
+        .remove(0)
+}
+
+fn move_to(folder: &NoteFolder, parent: Option<&NoteFolder>) -> Command {
+    Command::UpdateNoteFolder {
+        id: folder.id.clone(),
+        changes: vec![NoteFolderChange::ParentId(parent.map(|p| p.id.clone()))],
+    }
+}
+
+/// A chain of `n` folders, each in the one before, the top one first.
+fn chain(s: &mut Store, n: usize) -> Vec<NoteFolder> {
+    let mut out = vec![add_folder(s, "1")];
+    for i in 1..n {
+        let parent = out[i - 1].clone();
+        out.push(add_folder_in(s, &(i + 1).to_string(), &parent));
+    }
+    out
+}
+
+fn get_folder(s: &Store, id: &str) -> NoteFolder {
+    let folders = s.snapshot().unwrap().note_folders;
+    folders.into_iter().find(|f| f.id == id).unwrap()
+}
+
+#[test]
+fn folders_nest_and_rank_among_their_siblings() {
+    let mut s = store();
+    let a = add_folder(&mut s, "A");
+    let b = add_folder(&mut s, "B");
+    let changes = roundtrip(
+        &mut s,
+        Command::CreateNoteFolder {
+            folder: NewNoteFolder {
+                name: "A1".into(),
+                parent_id: Some(a.id.clone()),
+                ..NewNoteFolder::default()
+            },
+        },
+    );
+    let a1 = changes.note_folders[0].clone();
+    assert_eq!(a1.parent_id, Some(a.id.clone()));
+    assert_eq!(a1.rank, a.rank, "the first at its level");
+    let a2 = add_folder_in(&mut s, "A2", &a);
+    assert!(a1.rank < a2.rank);
+    assert!(a.rank < b.rank && b.parent_id.is_none());
+
+    for parent in ["missing", &new_id()] {
+        let folder = NewNoteFolder {
+            name: "X".into(),
+            parent_id: Some(parent.into()),
+            ..NewNoteFolder::default()
+        };
+        assert!(s.execute(Command::CreateNoteFolder { folder }).is_err());
+    }
+    s.execute(Command::DeleteNoteFolder { id: b.id.clone() })
+        .unwrap();
+    assert!(s.execute(move_to(&a, Some(&b))).is_err(), "a deleted one");
+}
+
+#[test]
+fn folders_move_to_the_end_of_another_level() {
+    let mut s = store();
+    let a = add_folder(&mut s, "A");
+    let a1 = add_folder_in(&mut s, "A1", &a);
+    let b = add_folder(&mut s, "B");
+    roundtrip(&mut s, move_to(&b, Some(&a)));
+    let moved = get_folder(&s, &b.id);
+    assert_eq!(moved.parent_id, Some(a.id.clone()));
+    assert!(moved.rank > a1.rank);
+
+    // Back to the top, before A, with the rank given.
+    let first = rank::key_between(None, Some(&a.rank)).unwrap();
+    s.execute(Command::UpdateNoteFolder {
+        id: b.id.clone(),
+        changes: vec![
+            NoteFolderChange::ParentId(None),
+            NoteFolderChange::Rank(first.clone()),
+        ],
+    })
+    .unwrap();
+    let moved = get_folder(&s, &b.id);
+    assert_eq!((moved.parent_id, moved.rank), (None, first));
+}
+
+#[test]
+fn a_folder_cannot_move_into_itself_or_its_own_folders() {
+    let mut s = store();
+    let f = chain(&mut s, 3);
+    for target in &f {
+        let message = invalid(s.execute(move_to(&f[0], Some(target))));
+        assert!(message.contains("into itself"), "{message}");
+    }
+    s.execute(move_to(&f[2], Some(&f[0]))).unwrap();
+    assert_eq!(get_folder(&s, &f[2].id).parent_id, Some(f[0].id.clone()));
+}
+
+#[test]
+fn folders_nest_at_most_eight_levels() {
+    let mut s = store();
+    let f = chain(&mut s, MAX_FOLDER_DEPTH);
+    let message = invalid(s.execute(Command::CreateNoteFolder {
+        folder: NewNoteFolder {
+            name: "9".into(),
+            parent_id: Some(f[MAX_FOLDER_DEPTH - 1].id.clone()),
+            ..NewNoteFolder::default()
+        },
+    }));
+    assert!(message.contains("8 levels"), "{message}");
+
+    // A move counts the folders inside the one moved.
+    let top = add_folder(&mut s, "Top");
+    add_folder_in(&mut s, "Inside", &top);
+    let message = invalid(s.execute(move_to(&top, Some(&f[MAX_FOLDER_DEPTH - 2]))));
+    assert!(message.contains("8 levels"), "{message}");
+    s.execute(move_to(&top, Some(&f[MAX_FOLDER_DEPTH - 3])))
+        .unwrap();
+}
+
+#[test]
+fn deleting_a_nested_folder_moves_its_content_up_one_level() {
+    let mut s = store();
+    let a = add_folder(&mut s, "A");
+    let gone = add_folder_in(&mut s, "Gone", &a);
+    let sibling = add_folder_in(&mut s, "Sibling", &a);
+    let c1 = add_folder_in(&mut s, "C1", &gone);
+    let c2 = add_folder_in(&mut s, "C2", &gone);
+    let deep = add_folder_in(&mut s, "Deep", &c1);
+    let mut note_in = |title: &str, folder: &NoteFolder| {
+        add_note(
+            &mut s,
+            NewNote {
+                folder_id: Some(folder.id.clone()),
+                ..note(title)
+            },
+        )
+    };
+    let kept = note_in("kept", &a);
+    let up = note_in("up", &gone);
+    let still = note_in("still", &c1);
+    roundtrip(&mut s, Command::DeleteNoteFolder { id: gone.id });
+
+    let in_a = Some(a.id.clone());
+    let [sibling, c1, c2] = [sibling, c1, c2].map(|f| get_folder(&s, &f.id));
+    assert!([&sibling, &c1, &c2].iter().all(|f| f.parent_id == in_a));
+    assert!(sibling.rank < c1.rank && c1.rank < c2.rank);
+    assert_eq!(get_folder(&s, &deep.id).parent_id, Some(c1.id.clone()));
+    let notes = s.snapshot().unwrap().notes;
+    let get = |id: &str| notes.iter().find(|n| n.id == id).unwrap();
+    assert_eq!(get(&up.id).folder_id, in_a);
+    assert!(get(&kept.id).rank < get(&up.id).rank);
+    assert_eq!(get(&still.id).folder_id, Some(c1.id));
+}
+
+#[test]
+fn concurrent_moves_into_each_other_do_not_hang() {
+    let mut server = store();
+    let (mut a, mut b) = (store(), store());
+    let x = add_folder(&mut a, "X");
+    let y = add_folder(&mut a, "Y");
+    let child = add_folder_in(&mut a, "Child", &x);
+    for device in [&mut a, &mut b] {
+        sync(device, &mut server);
+    }
+    assert_eq!(get_folder(&b, &child.id), child, "nesting syncs");
+
+    // Each is fine on its own device; together they make a loop.
+    a.execute(move_to(&x, Some(&y))).unwrap();
+    b.execute(move_to(&y, Some(&x))).unwrap();
+    for _ in 0..2 {
+        sync(&mut a, &mut server);
+        sync(&mut b, &mut server);
+    }
+    assert_eq!(
+        a.snapshot().unwrap().note_folders,
+        b.snapshot().unwrap().note_folders
+    );
+    // Nothing loops forever, and moving one to the top opens the loop.
+    let _ = a.execute(move_to(&child, Some(&y)));
+    a.execute(move_to(&x, None)).unwrap();
+    assert_eq!(get_folder(&a, &x.id).parent_id, None);
+    a.execute(Command::DeleteNoteFolder { id: x.id }).unwrap();
+}
+
+#[test]
+fn export_and_import_carry_nested_folders_in_any_order() {
+    let mut source = store();
+    // The inner folder is the older row, so it is exported first.
+    let inner = add_folder(&mut source, "Inner");
+    let outer = add_folder(&mut source, "Outer");
+    source.execute(move_to(&inner, Some(&outer))).unwrap();
+    let file = source.export().unwrap();
+    let mut target = store();
+    target.import(&file).unwrap();
+    assert_eq!(
+        target.snapshot().unwrap().note_folders,
+        source.snapshot().unwrap().note_folders
+    );
+}

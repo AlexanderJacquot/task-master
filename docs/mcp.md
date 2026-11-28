@@ -144,7 +144,8 @@ name, or a path like `Perso / Gringotts`; `""` for no folder) or `task_id` (atta
 task or linking to it); folders nest and show by path (ADR 042); `get_note`
 returns one in full (folder, attached task, linked tasks, projects, epics and meetings,
 attachments, then the body). `create_note` writes one (always allowed: it is the user's at once), in a
-folder by id, name or path (the missing levels are made) and attached to a task if asked; `update_note` changes
+folder by id or path from the top (the missing levels are made; a single name is a
+top-level folder) and attached to a task if asked; `update_note` changes
 its title, body (or `append_body`), folder or task. `search` lists matching notes after
 the tasks. `add_note` is something else: a session's progress note on its task.
 

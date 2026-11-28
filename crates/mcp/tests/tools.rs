@@ -2214,3 +2214,208 @@ async fn with_editing_turned_off_only_its_own_notes_change() {
     ok(&client, "delete_note", json!({ "note_id": own })).await;
     client.cancel().await.unwrap();
 }
+
+fn path_of(snapshot: &Snapshot, title: &str) -> Vec<String> {
+    let note = snapshot.notes.iter().find(|n| n.title == title).unwrap();
+    let mut names = Vec::new();
+    let mut current = note.folder_id.clone();
+    while let Some(id) = current {
+        let folder = snapshot.note_folders.iter().find(|f| f.id == id).unwrap();
+        names.insert(0, folder.name.clone());
+        current = folder.parent_id.clone();
+    }
+    names
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn notes_are_filed_by_folder_path() {
+    let f = fixture();
+    let server = TaskServer::new(f.store, Some(&f.session)).unwrap();
+    let client = connect(server.clone()).await;
+    let deep = "Perso / Gringotts / Meeting notes";
+    ok(
+        &client,
+        "create_note",
+        json!({ "title": "A", "folder": deep }),
+    )
+    .await;
+    let snap = server_snapshot(&server);
+    assert_eq!(path_of(&snap, "A"), ["Perso", "Gringotts", "Meeting notes"]);
+    assert_eq!(snap.note_folders.len(), 3);
+    // The same path, without spaces and in any case, makes nothing new.
+    ok(
+        &client,
+        "create_note",
+        json!({ "title": "B", "folder": "perso/gringotts/meeting NOTES" }),
+    )
+    .await;
+    assert_eq!(server_snapshot(&server).note_folders.len(), 3);
+    // Reading finds the only folder of a name; listings show the path.
+    let listed = ok(&client, "list_notes", json!({ "folder": "Meeting notes" })).await;
+    assert!(listed.contains(&format!("in {deep}")), "{listed}");
+
+    // Writing to a single name is a top-level folder, not the nested one of that name.
+    ok(
+        &client,
+        "create_note",
+        json!({ "title": "C", "folder": "Meeting notes" }),
+    )
+    .await;
+    assert_eq!(path_of(&server_snapshot(&server), "C"), ["Meeting notes"]);
+    let id = server_snapshot(&server)
+        .notes
+        .iter()
+        .find(|n| n.title == "B")
+        .unwrap()
+        .id
+        .clone();
+    ok(
+        &client,
+        "update_note",
+        json!({ "note_id": id, "folder": "Gringotts" }),
+    )
+    .await;
+    assert_eq!(path_of(&server_snapshot(&server), "B"), ["Gringotts"]);
+    // Existing levels are reused, missing ones made inside them.
+    ok(
+        &client,
+        "create_note",
+        json!({ "title": "D", "folder": "Perso / Other" }),
+    )
+    .await;
+    let snap = server_snapshot(&server);
+    assert_eq!(path_of(&snap, "D"), ["Perso", "Other"]);
+    assert_eq!(
+        snap.note_folders
+            .iter()
+            .filter(|f| f.name == "Perso")
+            .count(),
+        1
+    );
+    refused(
+        &client,
+        "create_note",
+        json!({ "title": "E", "folder": "1/2/3/4/5/6/7/8/9" }),
+    )
+    .await;
+    client.cancel().await.unwrap();
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn meetings_are_filed_once_and_consistently() {
+    let mut f = fixture();
+    let (home, task) = (f.project.clone(), f.task.clone());
+    let other = f
+        .store
+        .execute(Command::CreateProject {
+            project: NewProject {
+                name: "Other".into(),
+                ..NewProject::default()
+            },
+        })
+        .unwrap()
+        .projects
+        .remove(0)
+        .id;
+    let epic = f
+        .store
+        .execute(Command::CreateEpic {
+            epic: NewEpic {
+                name: "Agents".into(),
+                project_id: Some(home.clone()),
+                ..NewEpic::default()
+            },
+        })
+        .unwrap()
+        .epics
+        .remove(0)
+        .id;
+    let mut add = |project_id: Option<&Id>, epic_id: Option<&Id>, task_id: Option<&Id>| {
+        f.store
+            .execute(Command::CreateMeeting {
+                meeting: NewMeeting {
+                    title: "Kick-off".into(),
+                    started_at: 1,
+                    project_id: project_id.cloned(),
+                    epic_id: epic_id.cloned(),
+                    task_id: task_id.cloned(),
+                    ..NewMeeting::default()
+                },
+            })
+            .unwrap()
+            .meetings
+            .remove(0)
+            .id
+    };
+    let empty = add(None, None, Some(&task));
+    let has_epic = add(None, Some(&epic), Some(&task));
+    let has_project = add(Some(&other), None, Some(&task));
+    let theirs = add(None, None, None);
+    let server = TaskServer::new(f.store, Some(&f.session))
+        .unwrap()
+        .with_edit_user_tasks(false);
+    let client = connect(server.clone()).await;
+    let links = |id: &str| {
+        let snap = server_snapshot(&server);
+        let m = snap.meetings.into_iter().find(|m| m.id == id).unwrap();
+        (m.project_id, m.epic_id)
+    };
+
+    // An epic of another project is refused, whichever of the two links is the new one.
+    for args in [
+        json!({ "meeting_id": empty, "project_id": other, "epic_id": epic }),
+        json!({ "meeting_id": has_epic, "project_id": other }),
+        json!({ "meeting_id": has_project, "epic_id": epic }),
+    ] {
+        let why = refused(&client, "link_meeting", args).await;
+        assert!(why.contains("another project"), "{why}");
+    }
+    assert_eq!(links(&empty), (None, None));
+    assert_eq!(links(&has_epic), (None, Some(epic.clone())));
+
+    // An epic brings its home project; the project of an epic already set is accepted.
+    let filed = (Some(home.clone()), Some(epic.clone()));
+    ok(
+        &client,
+        "link_meeting",
+        json!({ "meeting_id": empty, "epic_id": epic }),
+    )
+    .await;
+    assert_eq!(links(&empty), filed);
+    ok(
+        &client,
+        "link_meeting",
+        json!({ "meeting_id": has_epic, "project_id": home }),
+    )
+    .await;
+    assert_eq!(links(&has_epic), filed);
+
+    // A link already set stays.
+    refused(
+        &client,
+        "link_meeting",
+        json!({ "meeting_id": empty, "project_id": other }),
+    )
+    .await;
+    let same = ok(
+        &client,
+        "link_meeting",
+        json!({ "meeting_id": empty, "project_id": home, "epic_id": epic }),
+    )
+    .await;
+    assert!(same.starts_with("Nothing to change"), "{same}");
+    // A meeting not linked to the session's task is the user's.
+    refused(
+        &client,
+        "link_meeting",
+        json!({ "meeting_id": theirs, "project_id": home }),
+    )
+    .await;
+    refused(
+        &client,
+        "link_meeting",
+        json!({ "meeting_id": empty, "epic_id": "missing" }),
+    )
+    .await;
+    client.cancel().await.unwrap();
+}

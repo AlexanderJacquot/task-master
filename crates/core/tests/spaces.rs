@@ -572,3 +572,36 @@ fn a_tag_made_for_a_team_task_is_the_teams() {
     assert_eq!(s.space_of(&tag_id).unwrap(), Some(Space::Team));
     assert_eq!(s.team().unwrap().task(&task.id).unwrap().tag_ids, [tag_id]);
 }
+
+#[test]
+fn a_folder_inside_another_lives_in_its_space() {
+    let mut s = spaces();
+    let add = |s: &mut Spaces, name: &str, parent: Option<&Id>, space| {
+        let folder = NewNoteFolder {
+            name: name.into(),
+            parent_id: parent.cloned(),
+            ..NewNoteFolder::default()
+        };
+        s.execute(vec![Command::CreateNoteFolder { folder }], space)
+            .unwrap()
+            .note_folders
+            .remove(0)
+    };
+    let team = add(&mut s, "Team", None, Some(Space::Team));
+    let inside = add(&mut s, "Inside", Some(&team.id), Some(Space::Personal));
+    let mine = add(&mut s, "Mine", None, Some(Space::Personal));
+    let names =
+        |snap: Snapshot| -> Vec<String> { snap.note_folders.into_iter().map(|f| f.name).collect() };
+    let team_names = names(s.team_snapshot().unwrap().unwrap());
+    assert!(team_names.contains(&inside.name), "{team_names:?}");
+    assert!(!team_names.contains(&mine.name), "{team_names:?}");
+    // A personal folder cannot move into a team one.
+    let moved = s.execute(
+        vec![Command::UpdateNoteFolder {
+            id: mine.id,
+            changes: vec![NoteFolderChange::ParentId(Some(team.id))],
+        }],
+        None,
+    );
+    assert!(moved.is_err());
+}

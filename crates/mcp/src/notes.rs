@@ -51,8 +51,9 @@ pub struct CreateNote {
     /// `[text](meeting:<id>)`.
     #[serde(default)]
     pub body: String,
-    /// A folder's id, name, or path with ` / ` between levels (`Data / Onboarding /
-    /// Meeting notes`); the folders that do not exist yet are created.
+    /// A folder's id, or its path from the top with ` / ` between levels (`Data /
+    /// Onboarding / Meeting notes`; a single name is a top-level folder); the folders that
+    /// do not exist yet are created.
     #[serde(default)]
     pub folder: Option<String>,
     /// Attach it to this task.
@@ -71,8 +72,8 @@ pub struct UpdateNote {
     /// Added at the end of the body, on a new paragraph.
     #[serde(default)]
     pub append_body: Option<String>,
-    /// Move it to this folder (id, name or path; created when missing); `""` takes it out
-    /// of any folder.
+    /// Move it to this folder (an id, or a path from the top; created when missing); `""`
+    /// takes it out of any folder.
     #[serde(default)]
     pub folder: Option<String>,
     /// Attach it to this task; `""` detaches it.
@@ -111,37 +112,38 @@ fn child<'a>(snapshot: &'a Snapshot, parent: Option<&str>, name: &str) -> Option
         .find(|f| f.parent_id.as_deref() == parent && f.name.trim().eq_ignore_ascii_case(name))
 }
 
-/// A folder by id; else, for a path (`A / B`), the folder at that path from the top; else,
-/// for a single name, the top-level folder of that name, or the only folder of that name
-/// at any level (ignoring case).
-fn find_folder<'a>(snapshot: &'a Snapshot, given: &str) -> Option<&'a NoteFolder> {
+/// The folder `given` names exactly: by id, else by its path from the top (`A / B`, or a
+/// single name for a top-level folder), ignoring case. What writes use, so a name never
+/// lands in a folder nested somewhere else.
+fn folder_at<'a>(snapshot: &'a Snapshot, given: &str) -> Option<&'a NoteFolder> {
     let given = given.trim();
     if let Some(f) = snapshot.note_folders.iter().find(|f| f.id == given) {
         return Some(f);
     }
-    if let Some(f) = snapshot
-        .note_folders
-        .iter()
-        .find(|f| f.name.trim().eq_ignore_ascii_case(given) && f.parent_id.is_none())
-    {
+    // A top-level folder whose own name holds a slash.
+    if let Some(f) = child(snapshot, None, given) {
         return Some(f);
     }
-    let parts = path_parts(given);
-    if parts.len() > 1 {
-        let mut current: Option<&NoteFolder> = None;
-        for part in parts {
-            current = Some(child(snapshot, current.map(|f| f.id.as_str()), part)?);
+    let mut current: Option<&NoteFolder> = None;
+    for part in path_parts(given) {
+        current = Some(child(snapshot, current.map(|f| f.id.as_str()), part)?);
+    }
+    current
+}
+
+/// The folder to read from: the one `given` names exactly, else, for a single name, the
+/// only folder of that name at any level.
+fn find_folder<'a>(snapshot: &'a Snapshot, given: &str) -> Option<&'a NoteFolder> {
+    folder_at(snapshot, given).or_else(|| {
+        let mut named = snapshot
+            .note_folders
+            .iter()
+            .filter(|f| f.name.trim().eq_ignore_ascii_case(given.trim()));
+        match (named.next(), named.next()) {
+            (Some(only), None) => Some(only),
+            _ => None,
         }
-        return current;
-    }
-    let mut named = snapshot
-        .note_folders
-        .iter()
-        .filter(|f| f.name.trim().eq_ignore_ascii_case(given));
-    match (named.next(), named.next()) {
-        (Some(only), None) => Some(only),
-        _ => None,
-    }
+    })
 }
 
 /// A folder's path from the top, `A / B / C`.
@@ -298,9 +300,9 @@ impl TaskServer {
         self.check_may_edit_users("this note")
     }
 
-    /// The folder `given` names (an id, a name or a path, ADR 042): `Ok(None)` for `""` (no
-    /// folder). The levels of a path that do not exist are created, each inside the one
-    /// before; a single unknown name is created at the top. The commands that create them
+    /// The folder `given` names (an id, or a path from the top, ADR 042): `Ok(None)` for
+    /// `""` (no folder). The levels of a path that do not exist are created, each inside
+    /// the one before; a single name is a folder at the top, whatever is nested elsewhere. The commands that create them
     /// go first in the batch.
     fn folder_for(
         &self,
@@ -312,7 +314,7 @@ impl TaskServer {
         if name.is_empty() {
             return Ok(None);
         }
-        if let Some(folder) = find_folder(snapshot, name) {
+        if let Some(folder) = folder_at(snapshot, name) {
             return Ok(Some(folder.id.clone()));
         }
         let parts = path_parts(name);
@@ -444,8 +446,8 @@ impl TaskServer {
     #[tool(
         description = "Write a new note for the user (a markdown page in the app's Notes; \
                        not a progress note on your task, which is add_note). Optionally in a \
-                       folder (by id, name or path like Data / Onboarding / Meeting notes; \
-                       the missing levels are created) and attached to a task. \
+                       folder (by id, or path from the top like Data / Onboarding / \
+                       Meeting notes; the missing levels are created) and attached to a task. \
                        Link tasks with [text](task:<id>), projects with [text](project:<id>), \
                        epics with [text](epic:<id>) and meetings with [text](meeting:<id>). \
                        Returns its id."
