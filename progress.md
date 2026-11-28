@@ -4,8 +4,15 @@ Running log for task-master. Read at the start of every session; update at the e
 
 ## Current milestone
 
+**Release 0.33.0** (2026-11-28, on `main`, tag `v0.33.0`; notes
+`docs/releases/0.33.0.md`): the entries below for the interface zoom and sidebar (PR 1) and
+for meeting reports and nested note folders (PR 2), now on `main`. **Schema 24**: the sync
+server must be updated with the app. Left over: the width of a dragged card's or row's
+preview when zoomed (`BoardView`, `TaskList`: divide by the zoom), and the zoom tests
+dropped in PR 1's `d4ab86c`, to restore (they pass).
+
 **Meeting reports in nested Notes folders; notes link epics and meetings** (2026-11-27,
-branch `feat/meeting-notes`, ADR 042, not merged). Schema 24 (`0024_nested_note_folders`):
+branch `feat/meeting-notes`, ADR 042, on `main` since 2026-11-28, PR 2). Schema 24 (`0024_nested_note_folders`):
 `note_folders.parent_id`; `CreateNoteFolder` takes a parent, `UpdateNoteFolder` gains
 `ParentId` (no move into itself or a subfolder, at most 8 levels), deleting a folder moves
 its notes and subfolders up one level; the sidebar draws the tree, a folder's menu has
@@ -27,8 +34,8 @@ an unfiled meeting no longer lands in the only nested folder of that name (`list
 still finds it); `link_meeting` refuses a project that is not the home of the epic already
 set. Tests added: nesting, moves, depth, delete, a move loop made by sync, export/import,
 migration 24, spaces, MCP paths and `link_meeting`, the notes and meetings helpers, the
-sidebar tree. Merged with `main` (zoom). Still open: ADR 042 and migration 24 are also
-claimed by unpushed work; settle the numbers before merging.
+sidebar tree. Merged with `main` (zoom). Numbers settled: this
+keeps ADR 042 and migration 24; boards (`w1-board-core`) take ADR 043 and migration 25.
 
 **Interface zoom per region, and full epic names on cards** (2026-11-27, branch
 `feat/ui-zoom`, on `main` since 2026-11-28, PR 1). Ctrl+wheel zooms the region under the pointer on its own:
