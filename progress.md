@@ -20,9 +20,9 @@ ADR 043 and migration 25: they renumber to **ADR 044 and migration 26** before m
   (per machine, `lib/calendarView.ts`), and right-click "Keep out of Outlook" / "Send to
   Outlook" per block, day plan or due date (synced fields, ADR 043). CalDAV accounts are now
   named in the calendar header instead of "Google Calendar".
-Checked: clippy, fmt, 476 Rust tests, Vitest, tsc, biome; the showcase for everything
-except the Outlook choice (component and core tests only). **Not tried in the Tauri app**:
-the capture window at its new height, macOS/Windows WebViews, a real Outlook account.
+  Checked: clippy, fmt, 476 Rust tests, Vitest, tsc, biome; the showcase for everything
+  except the Outlook choice (component and core tests only). **Not tried in the Tauri app**:
+  the capture window at its new height, macOS/Windows WebViews, a real Outlook account.
 
 **Release 0.33.0** (2026-11-28, on `main`, tag `v0.33.0`; notes
 `docs/releases/0.33.0.md`): the entries below for the interface zoom and sidebar (PR 1) and
