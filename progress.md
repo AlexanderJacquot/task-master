@@ -4,8 +4,15 @@ Running log for task-master. Read at the start of every session; update at the e
 
 ## Current milestone
 
+**Release 0.34.0** (2026-11-30, on `main`, tag `v0.34.0`; notes
+`docs/releases/0.34.0.md`): the entries below for the feedback items (PR 3) and boards, W1 to
+W9 (PR 4), now on `main`. **Schema 26**: the sync server must be updated with the app. Left
+over: PDF export (waits for a decision on `svg2pdf`) and what each boards milestone lists as
+not checked, first of all pictures in exports on Windows and macOS, a real pen, the laptop's
+benchmark, and two machines over a network.
+
 **Feedback Robin: capture, epics, timers, calendar** (2026-11-30, branch
-`feat/feedback-robin`, PR 3, ADR 044). **Schema 26** (`0026_calendar_skip`): the sync server
+`feat/feedback-robin`, PR 3, ADR 044, on `main`). **Schema 26** (`0026_calendar_skip`): the sync server
 must be updated with the app. Merged with boards, which keep ADR 043 and migration 25.
 - Markdown cheatsheet beside the description editor (`task-detail/MarkdownHelp.tsx`).
 - Epics: "New epic" on the project page and in a project's sidebar menu
@@ -36,9 +43,7 @@ and undo, a team template made by one member and used by the other.
 Not checked by hand: the remote MCP of the sync server, "Make it a board" (tested), a template with
 pictures (tested in the core), parchment, macOS and Windows.
 Startup JavaScript: +8.7 KB gzipped since before boards (budget 10).
-**Left of boards before a release**: W1 to W9 are stacked branches off `main`; PDF export (W8, waits for
-a decision); what each milestone lists as not checked, first of all pictures in exports on Windows and
-macOS, a real pen, the laptop's benchmark, and two machines over a network.
+W1 to W9 are on `main` (PR 4); what is left is under Release 0.34.0.
 
 **Boards (whiteboard), W8: export, done but for PDF** (2026-11-30, branch `w8-board-export`, on
 `w7-board-comments`). Engine: `svg.ts` (the SVG `Painter`), `export.ts` (what is shown, drawing it);

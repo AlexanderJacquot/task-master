@@ -244,11 +244,11 @@ jobs:
           tagName: ${{ github.ref_name }}
           releaseName: task-master ${{ github.ref_name }}
           releaseBody: |
-            Zoom the sidebar or the page with Ctrl+wheel, and arrange the sidebar in Settings → Sidebar. Note folders nest, notes link epics and meetings, and Send to Claude also writes the meeting's report in Notes. Scribe shows the meeting to record next.
+            Boards: whiteboards for you or your team, with task and note cards, ink, comments, live cursors, templates and PNG/SVG export. Quick entry has project and epic pickers, and a block, day plan or due date can be kept out of the connected calendar.
 
-            Database schema 24 (0.32 was at 23): update your sync server together with your desktops; they sync only at the same schema. Server image: ghcr.io/alexanderjacquot/task-master-server:v0.33.0.
+            Database schema 26 (0.33 was at 24): update your sync server together with your desktops; they sync only at the same schema. Server image: ghcr.io/alexanderjacquot/task-master-server:v0.34.0.
 
-            Full release notes: https://github.com/AlexanderJacquot/task-master/blob/v0.33.0/docs/releases/0.33.0.md
+            Full release notes: https://github.com/AlexanderJacquot/task-master/blob/v0.34.0/docs/releases/0.34.0.md
 
             Installed apps (0.2.0 and later) pick this up from Settings → About.
             New install: Windows setup .exe, macOS .dmg; Linux .deb/.rpm, or the .AppImage elsewhere.
