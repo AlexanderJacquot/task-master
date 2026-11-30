@@ -93,6 +93,7 @@ export const CaptureBox = forwardRef<
   const [error, setError] = useState<string | null>(null);
   const [pick, setPick] = useState<CapturePick>({});
   const seq = useRef(0);
+  const root = useRef<HTMLDivElement>(null);
   const today = isoDate();
 
   const parse = useCallback(
@@ -142,6 +143,7 @@ export const CaptureBox = forwardRef<
 
   return (
     <div
+      ref={root}
       className={cx(
         "flex flex-col",
         big ? "gap-0" : "gap-1.5",
@@ -205,6 +207,7 @@ export const CaptureBox = forwardRef<
             defaults={p.defaults}
             pick={pick}
             onPick={setPick}
+            onClosed={() => root.current?.querySelector("input")?.focus()}
           />
         </div>
       )}

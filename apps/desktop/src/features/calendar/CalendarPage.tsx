@@ -36,6 +36,7 @@ import {
   viewRange,
   visibleDays,
 } from "../../lib/calendar";
+import { useCalendarView } from "../../lib/calendarView";
 import { formatAgo, isoDate } from "../../lib/dates";
 import {
   DEFAULT_FOCUS,
@@ -61,6 +62,7 @@ import { useOpenTask } from "../shell/useOpenTask";
 import { DayReview } from "./DayReview";
 import { MonthGrid } from "./MonthGrid";
 import { PlanBar } from "./PlanBar";
+import { ShowMenu } from "./ShowMenu";
 import { CalendarContext, type CalendarData, type DragData } from "./shared";
 import { TaskTray } from "./TaskTray";
 import { type DropPreview, TimeGrid, useNow } from "./TimeGrid";
@@ -161,6 +163,10 @@ export function CalendarPage() {
   }, []);
 
   const blocks = useMemo(() => Object.values(timeBlocks), [timeBlocks]);
+  // The Show menu changes what is drawn; the planner and the review still see everything.
+  const show = useCalendarView((s) => s.show);
+  const setShow = useCalendarView((s) => s.setShow);
+  const shownBlocks = useMemo(() => (show.tasks ? blocks : []), [show.tasks, blocks]);
   // Blocks that ended without an outcome; the review goes through those taken on opening.
   const toReview = useMemo(
     () => blocksToReview(blocks, tasks, today, now),
@@ -179,6 +185,7 @@ export function CalendarPage() {
   const api = useApi();
   const range = useMemo(() => viewRange(mode, date), [mode, date]);
   const { events, status } = useCalendarEvents(api.calendar, range);
+  const shownEvents = useMemo(() => (show.events ? events : []), [show.events, events]);
   const outlookConnected = Boolean(status?.outlook);
   const provider = outlookConnected ? "Outlook" : "Google Calendar";
   const sources = status?.sources;
@@ -248,7 +255,10 @@ export function CalendarPage() {
   const approve = async () => {
     if (!shownPlan) return;
     const ids = await scheduleBlocks(store, shownPlan.blocks);
-    if (ids.length) setPlan(null);
+    if (ids.length) {
+      setPlan(null);
+      setShow({ tasks: true });
+    }
   };
   const dropProposal = (id: string) =>
     setPlan((p) =>
@@ -271,6 +281,8 @@ export function CalendarPage() {
       calendarName: (id) => sources?.find((s) => s.id === id)?.name ?? "Calendar",
       hours: planPrefs.hours,
       busyEvents,
+      show,
+      revealTasks: () => setShow({ tasks: true }),
     }),
     [
       tasks,
@@ -285,6 +297,8 @@ export function CalendarPage() {
       sources,
       planPrefs.hours,
       busyEvents,
+      show,
+      setShow,
     ],
   );
 
@@ -373,6 +387,8 @@ export function CalendarPage() {
   };
 
   const apply = (action: DropAction) => {
+    // What was just put on the calendar must not be invisible there.
+    setShow({ tasks: true });
     switch (action.kind) {
       case "schedule":
         return scheduleTask(store, action.taskId, action.start_at, action.end_at);
@@ -391,6 +407,7 @@ export function CalendarPage() {
     const shownDays = mode === "month" ? [today] : visibleDays(mode, date);
     const day = shownDays.includes(today) ? today : (shownDays[0] ?? today);
     const start = nextSlot(day, Date.now());
+    setShow({ tasks: true });
     void scheduleTask(store, task.id, start, start + blockMinutes(task) * 60_000);
   };
 
@@ -480,6 +497,7 @@ export function CalendarPage() {
               <Dices size={14} />
               Plan
             </Button>
+            <ShowMenu provider={outlookConnected ? "Outlook" : "Calendar"} />
             <fieldset
               aria-label="Calendar range"
               className="flex rounded-[9px] bg-hover p-0.5 text-[13px]"
@@ -534,12 +552,17 @@ export function CalendarPage() {
               {...focusChoices}
             />
             {mode === "month" ? (
-              <MonthGrid date={date} blocks={blocks} events={events} onPickDay={pickDay} />
+              <MonthGrid
+                date={date}
+                blocks={shownBlocks}
+                events={shownEvents}
+                onPickDay={pickDay}
+              />
             ) : (
               <TimeGrid
                 days={days}
-                blocks={blocks}
-                events={events}
+                blocks={shownBlocks}
+                events={shownEvents}
                 preview={preview}
                 onPickDay={mode === "day" ? undefined : pickDay}
                 proposals={shownPlan?.blocks}

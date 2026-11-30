@@ -184,5 +184,9 @@ describe("the project and epic pickers of quick capture", () => {
     fireEvent.keyDown(find, { key: "ArrowDown" });
     fireEvent.keyDown(find, { key: "Enter" });
     expect(pill(/^Project: Garden/)).toBeTruthy();
+    // Back to the line, so Enter saves.
+    await waitFor(() =>
+      expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "New task" })),
+    );
   });
 });

@@ -1,6 +1,7 @@
 // A pill that picks a project or an epic for the task being captured: a list to search with
 // the arrow keys, and (epics) a last entry that creates the name typed.
 
+import { ChevronDown } from "lucide-react";
 import { Popover } from "radix-ui";
 import { type ReactNode, useId, useState } from "react";
 import {
@@ -26,6 +27,7 @@ export function ContainerPicker({
   options,
   onPick,
   onCreate,
+  onClosed,
   disabledReason,
 }: {
   /** "Project" or "Epic": the accessible name. */
@@ -41,6 +43,8 @@ export function ContainerPicker({
   onPick(id: string): void;
   /** Offers creating a name no option has. */
   onCreate?(name: string): void;
+  /** The list closed: takes the focus (the pill gets it when absent). */
+  onClosed?(): void;
   /** Set: the pill cannot be changed, and why. */
   disabledReason?: string;
 }) {
@@ -108,14 +112,17 @@ export function ContainerPicker({
         title={disabledReason ?? `Choose the ${label.toLowerCase()}`}
         disabled={disabledReason !== undefined}
         className={cx(
-          "inline-flex h-7 max-w-[16rem] min-w-0 items-center gap-1.5 rounded-full px-2.5 text-[13px] transition-colors",
-          set ? "bg-hover text-ink" : "text-ink-3",
+          "inline-flex h-7 max-w-[16rem] min-w-0 items-center gap-1.5 rounded-full border border-line-strong px-2.5 text-[13px] transition-colors data-[state=open]:border-accent",
+          set ? "bg-hover text-ink" : "text-ink-2",
           disabledReason === undefined && (set ? "hover:bg-selected" : "hover:bg-hover"),
           FOCUS,
         )}
       >
         {icon}
         <span className="truncate">{shown}</span>
+        {disabledReason === undefined && (
+          <ChevronDown size={13} aria-hidden className="shrink-0 text-ink-3" />
+        )}
       </Popover.Trigger>
       <Popover.Portal>
         <Popover.Content
@@ -123,6 +130,11 @@ export function ContainerPicker({
           aria-label={`Choose the ${label.toLowerCase()}`}
           sideOffset={4}
           collisionPadding={8}
+          onCloseAutoFocus={(e) => {
+            if (!onClosed) return;
+            e.preventDefault();
+            onClosed();
+          }}
           className={cx(
             MENU,
             "z-[60] flex max-h-[min(18rem,var(--radix-popover-content-available-height))] w-72 max-w-[calc(100vw-1rem)] flex-col p-1.5",

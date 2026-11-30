@@ -19,6 +19,7 @@ import { isoDate } from "../../lib/dates";
 import { zoomOf } from "../../lib/zoom";
 import { captureTask, missingContainers } from "../../store/actions";
 import { useApi, useTaskStore } from "../../store/context";
+import { useCalendar } from "./shared";
 
 export interface Draft {
   startMin: number;
@@ -87,6 +88,7 @@ export function DraftBlock({
 }) {
   const store = useTaskStore();
   const api = useApi();
+  const { revealTasks } = useCalendar();
   const [text, setText] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<string | null>(null);
@@ -111,7 +113,10 @@ export function DraftBlock({
         return;
       }
       const id = await captureTask(store, capture, {}, { start_at: start, end_at: end });
-      if (id) onClose();
+      if (id) {
+        revealTasks();
+        onClose();
+      }
     } catch {
       setError("Could not read this line. Try again.");
     } finally {

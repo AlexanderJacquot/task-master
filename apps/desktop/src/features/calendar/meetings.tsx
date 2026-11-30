@@ -25,10 +25,13 @@ export function meetingSpans(meetings: Meeting[], now: number): MeetingSpan[] {
   }));
 }
 
-/** The store's meetings as calendar spans. */
-export function useMeetingSpans(now: number): MeetingSpan[] {
+/** The store's meetings as calendar spans; none when they are not shown. */
+export function useMeetingSpans(now: number, shown = true): MeetingSpan[] {
   const meetings = useStoreState((s) => s.meetings);
-  return useMemo(() => meetingSpans(Object.values(meetings), now), [meetings, now]);
+  return useMemo(
+    () => (shown ? meetingSpans(Object.values(meetings), now) : []),
+    [meetings, now, shown],
+  );
 }
 
 function useMeetingColor(meeting: Meeting): string {

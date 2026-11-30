@@ -5,8 +5,10 @@ import { createContext, useContext } from "react";
 import { DueDateIcon as Flag } from "../../components/TaskIcons";
 import { cx, Dot, FOCUS } from "../../components/ui";
 import type { Span } from "../../lib/calendar";
+import { type CalendarShow, greyKey, useGreyed } from "../../lib/calendarView";
 import type { PlanHours } from "../../lib/planner";
 import type { Project, Status, Task, TimeBlock } from "../../lib/types";
+import { GREYED_CLASS, ItemMenu } from "./ItemMenu";
 
 /** What draggables carry: the calendar ref (`task:<id>` or `block:<id>`) and a label. */
 export interface DragData {
@@ -35,6 +37,10 @@ export interface CalendarData {
   hours: PlanHours;
   /** Timed events of the shown range, busy for replanning. */
   busyEvents: Span[];
+  /** The kinds of items drawn (the Show menu). */
+  show: CalendarShow;
+  /** Shows tasks again: one was just put on the calendar. */
+  revealTasks(): void;
 }
 
 export const CalendarContext = createContext<CalendarData | null>(null);
@@ -86,29 +92,34 @@ export function DayChip({
     data,
     disabled: !dragKey,
   });
+  const itemKey = due ? greyKey.due(task) : greyKey.plan(task);
+  const greyed = useGreyed(itemKey);
   return (
-    <button
-      ref={setNodeRef}
-      type="button"
-      {...(dragKey ? attributes : {})}
-      {...(dragKey ? listeners : {})}
-      title={due ? `Due: ${task.title}` : task.title}
-      onClick={() => !justDragged() && openTask(task.id)}
-      className={cx(
-        "flex w-full min-w-0 items-center gap-1.5 rounded-md px-1.5 text-left text-[12px] leading-5",
-        due ? "text-ink-2 hover:bg-hover" : "bg-hover text-ink hover:bg-selected",
-        closed && "text-ink-3 line-through",
-        isDragging && "opacity-40",
-        FOCUS,
-      )}
-    >
-      {due ? (
-        <Flag size={11} className="shrink-0 text-high" aria-label="Due" />
-      ) : (
-        <Dot color={color} />
-      )}
-      <span className="min-w-0 flex-1 truncate">{task.title}</span>
-    </button>
+    <ItemMenu itemKey={itemKey} task={task}>
+      <button
+        ref={setNodeRef}
+        type="button"
+        data-greyed={greyed || undefined}
+        {...(dragKey ? attributes : {})}
+        {...(dragKey ? listeners : {})}
+        title={due ? `Due: ${task.title}` : task.title}
+        onClick={() => !justDragged() && openTask(task.id)}
+        className={cx(
+          "flex w-full min-w-0 items-center gap-1.5 rounded-md px-1.5 text-left text-[12px] leading-5",
+          due ? "text-ink-2 hover:bg-hover" : "bg-hover text-ink hover:bg-selected",
+          closed && "text-ink-3 line-through",
+          isDragging ? "opacity-40" : greyed && GREYED_CLASS,
+          FOCUS,
+        )}
+      >
+        {due ? (
+          <Flag size={11} className="shrink-0 text-high" aria-label="Due" />
+        ) : (
+          <Dot color={color} />
+        )}
+        <span className="min-w-0 flex-1 truncate">{task.title}</span>
+      </button>
+    </ItemMenu>
   );
 }
 

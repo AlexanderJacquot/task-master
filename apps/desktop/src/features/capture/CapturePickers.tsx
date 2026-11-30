@@ -61,11 +61,14 @@ export function CapturePickers({
   defaults,
   pick,
   onPick,
+  onClosed,
 }: {
   capture: Capture | null;
   defaults?: Omit<NewTaskInput, "title">;
   pick: CapturePick;
   onPick(pick: CapturePick): void;
+  /** A list closed: takes the focus back to the line. */
+  onClosed(): void;
 }) {
   const projects = useStoreState((s) => s.projects);
   const epics = useStoreState((s) => s.epics);
@@ -142,6 +145,7 @@ export function CapturePickers({
         value={projectId ?? ""}
         disabledReason={typedProject ? `Set by @${typedProject.name} in the line` : undefined}
         onPick={pickProject}
+        onClosed={onClosed}
         options={[
           ...(defaults?.space === "team" ? [] : [{ id: "", label: "Inbox" }]),
           ...projectTree(Object.values(projects))
@@ -161,6 +165,7 @@ export function CapturePickers({
         value={epicId ?? (epicName ? "new" : "")}
         disabledReason={typedEpic ? `Set by +epic:${typedEpic.name} in the line` : undefined}
         onPick={pickEpic}
+        onClosed={onClosed}
         onCreate={(name) => onPick({ ...pick, epic: { id: null, name } })}
         options={[
           { id: "", label: "No epic" },
