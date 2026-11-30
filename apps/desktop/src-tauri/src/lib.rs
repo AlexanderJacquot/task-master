@@ -9,7 +9,9 @@ mod backups;
 mod calendar_sync;
 mod config;
 mod google;
+mod image_size;
 mod keychain;
+mod live;
 mod relaunch;
 mod scribe;
 mod server_sync;
@@ -23,7 +25,7 @@ use taskmaster_core::{
     Activity, Capture, Changed, Changes, Command, ExportFile, Id, ImportSummary, RenderedImage,
     RoadmapImage, Snapshot, Space, Spaces, SpacesHistory, Store, clean_file_name, mime_for,
 };
-use tauri::http::{Request, Response, StatusCode, header};
+use tauri::http::{HeaderValue, Request, Response, StatusCode, header};
 use tauri::{AppHandle, Manager, State};
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
 use tauri_plugin_opener::OpenerExt;
@@ -69,6 +71,7 @@ struct AppState {
     backup: Mutex<BackupStatus>,
     calendar: calendar_sync::CalendarRuntime,
     sync: server_sync::SyncRuntime,
+    live: live::LiveRuntime,
 }
 
 /// Error returned to the UI by every command.
@@ -224,6 +227,18 @@ fn share_project(state: State<'_, AppState>, project_id: Id) -> CommandResult<Ch
     with_spaces(&state, |s| s.share_project(&project_id))
 }
 
+/// Moves a personal board to the team space (ADR 043), with the projects of its cards the
+/// user chose.
+#[tauri::command]
+#[specta::specta]
+fn share_board(
+    state: State<'_, AppState>,
+    board_id: Id,
+    project_ids: Vec<Id>,
+) -> CommandResult<Changes> {
+    with_spaces(&state, |s| s.share_board(&board_id, &project_ids))
+}
+
 #[tauri::command]
 #[specta::specta]
 fn undo(state: State<'_, AppState>) -> CommandResult<Option<Changes>> {
@@ -275,6 +290,49 @@ fn search_notes(
     with_spaces(&state, |s| s.search_notes(&text, limit))
 }
 
+/// Live boards matching every word of `text`, by title, then by an element's text (ADR 043).
+#[tauri::command]
+#[specta::specta]
+fn search_boards(
+    state: State<'_, AppState>,
+    text: String,
+    limit: u32,
+) -> CommandResult<Vec<taskmaster_core::BoardHit>> {
+    with_spaces(&state, |s| s.search_boards(&text, limit))
+}
+
+/// Everything on a board (ADR 043; not part of the snapshot).
+#[tauri::command]
+#[specta::specta]
+fn board_elements(
+    state: State<'_, AppState>,
+    board_id: Id,
+) -> CommandResult<taskmaster_core::BoardContent> {
+    with_spaces(&state, |s| s.board_elements(&board_id))
+}
+
+/// The live boards with a card of a task or a note (ADR 043).
+#[tauri::command]
+#[specta::specta]
+fn boards_showing(
+    state: State<'_, AppState>,
+    ref_id: Id,
+) -> CommandResult<Vec<taskmaster_core::BoardCard>> {
+    with_spaces(&state, |s| s.boards_showing(&ref_id))
+}
+
+/// What changed on a board since `after_seq`, the `head` of an earlier read (deleted
+/// elements and comments included).
+#[tauri::command]
+#[specta::specta]
+fn board_changes(
+    state: State<'_, AppState>,
+    board_id: Id,
+    after_seq: i64,
+) -> CommandResult<taskmaster_core::BoardContent> {
+    with_spaces(&state, |s| s.board_changes(&board_id, after_seq))
+}
+
 /// A task's change history, newest first (read from the ops log).
 #[tauri::command]
 #[specta::specta]
@@ -310,6 +368,9 @@ pub struct StoredUpload {
     /// Cleaned file name.
     pub name: String,
     pub mime: String,
+    /// Of an image whose header says so.
+    pub width: Option<u32>,
+    pub height: Option<u32>,
 }
 
 fn files_dir(state: &AppState) -> CommandResult<taskmaster_core::FileStore> {
@@ -340,11 +401,14 @@ fn store_file(state: State<'_, AppState>, path: String) -> CommandResult<StoredU
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default(),
     );
+    let (width, height) = image_size::of_file(std::path::Path::new(&path)).unzip();
     Ok(StoredUpload {
         hash: stored.hash,
         size: stored.size,
         mime: mime_for(&name).to_owned(),
         name,
+        width,
+        height,
     })
 }
 
@@ -375,11 +439,14 @@ fn store_data(
     } else {
         mime_for(&name).to_owned()
     };
+    let (width, height) = image_size::of_bytes(&bytes).unzip();
     Ok(StoredUpload {
         hash: stored.hash,
         size: stored.size,
         name,
         mime,
+        width,
+        height,
     })
 }
 
@@ -501,14 +568,32 @@ fn serve_attachment(app: &AppHandle, request: &Request<Vec<u8>>) -> Response<Vec
     let Ok(body) = std::fs::read(&path) else {
         return empty(StatusCode::NOT_FOUND);
     };
-    Response::builder()
+    let mut response = Response::builder()
         .status(StatusCode::OK)
-        .header(header::CONTENT_TYPE, attachment.mime)
         .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff")
         // An id always names the same content.
         .header(header::CACHE_CONTROL, "max-age=31536000, immutable")
+        .header(header::VARY, "Origin");
+    // The app's page may read its images back from a canvas, to export a board (ADR 043).
+    let origin = request.headers().get(header::ORIGIN);
+    if let Some(origin) = origin.filter(|o| attachment.mime.starts_with("image/") && is_app(o)) {
+        response = response.header(header::ACCESS_CONTROL_ALLOW_ORIGIN, origin.clone());
+    }
+    response
+        .header(header::CONTENT_TYPE, attachment.mime)
         .body(body)
         .unwrap_or_else(|_| empty(StatusCode::INTERNAL_SERVER_ERROR))
+}
+
+/// Whether a request's origin is the app's own page (on Windows `http(s)://tauri.localhost`).
+fn is_app(origin: &HeaderValue) -> bool {
+    let own: &[&[u8]] = &[
+        b"tauri://localhost",
+        b"http://tauri.localhost",
+        b"https://tauri.localhost",
+    ];
+    let dev: &[u8] = b"http://localhost:1420";
+    own.contains(&origin.as_bytes()) || (cfg!(debug_assertions) && origin.as_bytes() == dev)
 }
 
 /// Decodes `%XX` escapes in a URL path. `None` for a malformed escape or a path that is
@@ -791,6 +876,7 @@ fn specta_builder() -> Builder<tauri::Wry> {
             team_snapshot,
             team_notices,
             share_project,
+            share_board,
             execute,
             undo,
             redo,
@@ -798,6 +884,10 @@ fn specta_builder() -> Builder<tauri::Wry> {
             meeting_transcript,
             search_transcripts,
             search_notes,
+            search_boards,
+            board_elements,
+            board_changes,
+            boards_showing,
             task_activity,
             parse_capture,
             get_config,
@@ -837,6 +927,9 @@ fn specta_builder() -> Builder<tauri::Wry> {
             server_sync::files_overview,
             server_sync::purge_files,
             server_sync::sync_disconnect,
+            live::live_join,
+            live::live_send,
+            live::live_leave,
             agents::agent_start,
             agents::agent_send,
             agents::agent_cancel,
@@ -878,6 +971,7 @@ fn specta_builder() -> Builder<tauri::Wry> {
             CaptureOpened,
             calendar_sync::CalendarSynced,
             server_sync::SyncChanged,
+            live::LiveUpdate,
             agents::AgentActivity,
             scribe::ScribeLevels,
             scribe::ScribeChanged,
@@ -1006,6 +1100,7 @@ pub fn run() {
                 backup: Mutex::new(BackupStatus::default()),
                 calendar,
                 sync,
+                live: live::LiveRuntime::default(),
             });
 
             // The team space this device keeps, if any, opens with the app (ADR 033).
@@ -1103,6 +1198,20 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn only_the_apps_page_may_read_images_back() {
+        let ours = |o: &'static str| super::is_app(&super::HeaderValue::from_static(o));
+        assert!(ours("tauri://localhost") && ours("http://tauri.localhost"));
+        for other in [
+            "null",
+            "http://localhost",
+            "http://tauri.localhost.example.org",
+            "tm://localhost",
+        ] {
+            assert!(!ours(other), "{other}");
+        }
+    }
+
     /// The player's URL comes from `convertFileSrc`, which encodes the `/` of
     /// `meeting-audio/<id>/<track>`; the handler must see them as slashes again.
     #[test]

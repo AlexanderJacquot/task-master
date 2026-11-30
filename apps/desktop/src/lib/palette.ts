@@ -8,6 +8,7 @@ export type PaletteGroup =
   | "Tags"
   | "Tasks"
   | "Notes"
+  | "Boards"
   | "Meetings"
   | "Transcripts";
 
@@ -30,6 +31,7 @@ const GROUP_ORDER: PaletteGroup[] = [
   "Tags",
   "Tasks",
   "Notes",
+  "Boards",
   "Meetings",
   "Transcripts",
 ];

@@ -188,10 +188,10 @@ pub struct Task {
     /// The member who created a team task.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reporter_id: Option<Id>,
-    /// Its day plan is kept out of the connected calendar (ADR 043).
+    /// Its day plan is kept out of the connected calendar (ADR 044).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub plan_skip_calendar: bool,
-    /// Its due date is kept out of the connected calendar (ADR 043).
+    /// Its due date is kept out of the connected calendar (ADR 044).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub due_skip_calendar: bool,
 }
@@ -260,7 +260,7 @@ pub struct Tag {
     pub deleted_at: Option<Timestamp>,
 }
 
-/// A file attached to a task or a meeting (exactly one of the two). The content is stored
+/// A file attached to a task, meeting, note or board (exactly one). The content is stored
 /// by hash outside the database (see [`crate::FileStore`]); several rows may share one file.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
@@ -269,6 +269,8 @@ pub struct Attachment {
     pub task_id: Option<Id>,
     pub meeting_id: Option<Id>,
     pub note_id: Option<Id>,
+    /// An image on a board (ADR 043).
+    pub board_id: Option<Id>,
     /// SHA-256 of the content, lowercase hex.
     pub hash: String,
     /// File name, without any folder.
@@ -330,7 +332,7 @@ pub struct TimeBlock {
     /// After `start_at`.
     pub end_at: Timestamp,
     pub outcome: BlockOutcome,
-    /// Kept out of the connected calendar (ADR 043).
+    /// Kept out of the connected calendar (ADR 044).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub skip_calendar: bool,
     pub created_at: Timestamp,
@@ -1054,7 +1056,7 @@ pub struct Snapshot {
     pub statuses: Vec<Status>,
     pub tags: Vec<Tag>,
     pub views: Vec<View>,
-    /// Attachments of live tasks and live meetings.
+    /// Attachments of live tasks, meetings, notes and boards.
     pub attachments: Vec<Attachment>,
     /// Time blocks of live tasks, by start.
     pub time_blocks: Vec<TimeBlock>,
@@ -1077,4 +1079,10 @@ pub struct Snapshot {
     /// Live comments of live tasks, oldest first (ADR 033).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub comments: Vec<Comment>,
+    /// Live board folders, in order (ADR 043).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub board_folders: Vec<crate::boards::BoardFolder>,
+    /// Live boards, by rank. Their elements are read per board.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub boards: Vec<crate::boards::Board>,
 }

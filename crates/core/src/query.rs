@@ -22,8 +22,8 @@ const TAG_COLS: &str = "id, name, color, created_at, updated_at, deleted_at";
 const STATUS_COLS: &str =
     "id, name, category, color, rank, wip_limit, created_at, updated_at, deleted_at";
 const VIEW_COLS: &str = "id, name, spec, rank, created_at, updated_at, deleted_at";
-const ATTACHMENT_COLS: &str =
-    "id, task_id, hash, name, mime, size, created_at, updated_at, deleted_at, meeting_id, note_id";
+const ATTACHMENT_COLS: &str = "id, task_id, hash, name, mime, size, created_at, updated_at, deleted_at, meeting_id, note_id, \
+    board_id";
 
 const MEETING_COLS: &str = "id, title, started_at, ended_at, project_id, epic_id, task_id, \
     state, participants, notes, summary, transcribed_at, validated_at, created_at, updated_at, \
@@ -157,6 +157,7 @@ fn attachment_row(r: &Row<'_>) -> rusqlite::Result<Attachment> {
         deleted_at: r.get(8)?,
         meeting_id: r.get(9)?,
         note_id: r.get(10)?,
+        board_id: r.get(11)?,
     })
 }
 
@@ -810,20 +811,22 @@ pub(crate) fn snapshot_with(conn: &Connection, keep_task_rows: bool) -> Result<S
             &[],
             view_row,
         )?,
-        // A deleted task, meeting or note keeps its attachment rows, so undoing the delete
-        // restores them.
+        // A deleted task, meeting, note or board keeps its attachment rows, so undoing the
+        // delete restores them.
         attachments: query(
             conn,
             "SELECT a.id, a.task_id, a.hash, a.name, a.mime, a.size, a.created_at,
-                    a.updated_at, a.deleted_at, a.meeting_id, a.note_id
+                    a.updated_at, a.deleted_at, a.meeting_id, a.note_id, a.board_id
              FROM attachments a
              LEFT JOIN tasks t ON t.id = a.task_id
              LEFT JOIN meetings m ON m.id = a.meeting_id
              LEFT JOIN notes n ON n.id = a.note_id
+             LEFT JOIN boards b ON b.id = a.board_id
              WHERE a.deleted_at IS NULL
                AND (t.deleted_at IS NULL AND t.id IS NOT NULL
                     OR m.deleted_at IS NULL AND m.id IS NOT NULL
-                    OR n.deleted_at IS NULL AND n.id IS NOT NULL)
+                    OR n.deleted_at IS NULL AND n.id IS NOT NULL
+                    OR b.deleted_at IS NULL AND b.id IS NOT NULL)
              ORDER BY a.created_at, a.id",
             &[],
             attachment_row,
@@ -859,6 +862,8 @@ pub(crate) fn snapshot_with(conn: &Connection, keep_task_rows: bool) -> Result<S
         notes: crate::notes::notes(conn)?,
         members: members(conn)?,
         comments: comments(conn)?,
+        board_folders: crate::boards::folders(conn)?,
+        boards: crate::boards::boards(conn)?,
     })
 }
 
@@ -886,7 +891,8 @@ pub(crate) fn search(conn: &Connection, text: &str, limit: u32) -> Result<Vec<Id
 }
 
 /// Something a teammate did that concerns a member (ADR 033, T5): a mention of them in a
-/// comment, a task's description or a note, or a task assigned to them.
+/// comment, a task's description, a note or on a board, a task assigned to them, or a reply in
+/// a thread they started on a board.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct Notice {
@@ -894,14 +900,19 @@ pub struct Notice {
     pub seq: i64,
     /// When it happened, Unix ms.
     pub at: crate::model::Timestamp,
-    /// `mention` or `assigned`.
+    /// `mention`, `assigned` or `reply`.
     pub kind: String,
-    /// The task it is about; `None` for a mention in a note.
+    /// The task it is about; `None` for a note or a board.
     pub task_id: Option<Id>,
     /// Set for a mention in a comment.
     pub comment_id: Option<Id>,
     /// Set for a mention in a note.
     pub note_id: Option<Id>,
+    /// Set for a comment on a board, with the first comment of its thread (ADR 043).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub board_id: Option<Id>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thread_id: Option<Id>,
     /// Who did it.
     pub author_id: Id,
 }
@@ -915,9 +926,9 @@ fn newly_mentions(field: &str) -> String {
     )
 }
 
-/// Mentions of `@name` (in comments, task descriptions and notes) and assignments to
-/// `member`, by anyone else, newest first, with `seq > after`. Tasks, comments and notes
-/// deleted since are left out.
+/// Mentions of `@name` (in comments, task descriptions, notes and on boards), assignments to
+/// `member` and replies in their threads on boards, by anyone else, newest first, with
+/// `seq > after`. What was deleted since is left out.
 pub(crate) fn notices(
     conn: &Connection,
     member: &str,
@@ -931,8 +942,10 @@ pub(crate) fn notices(
                 CASE o.entity
                   WHEN 'comment' THEN (SELECT task_id FROM comments WHERE id = o.entity_id)
                   WHEN 'task' THEN o.entity_id END,
-                o.entity = 'task' AND json_extract(o.patch, '$.assignee_id') IS ?1
+                o.entity = 'task' AND json_extract(o.patch, '$.assignee_id') IS ?1,
+                b.board_id, coalesce(b.parent_id, b.id), {comment}
          FROM ops o
+         LEFT JOIN board_comments b ON o.entity = 'board_comment' AND b.id = o.entity_id
          WHERE o.seq > ?3 AND o.author_id IS NOT NULL AND o.author_id <> ?1
            AND o.kind IN ('create', 'update')
            AND ((o.entity = 'comment' AND {comment}
@@ -945,7 +958,14 @@ pub(crate) fn notices(
                              AND t.deleted_at IS NULL))
              OR (o.entity = 'note' AND {note}
                  AND EXISTS (SELECT 1 FROM notes n WHERE n.id = o.entity_id
-                             AND n.deleted_at IS NULL)))
+                             AND n.deleted_at IS NULL))
+             OR (o.entity = 'board_comment' AND b.deleted_at IS NULL
+                 AND EXISTS (SELECT 1 FROM boards d WHERE d.id = b.board_id
+                             AND d.deleted_at IS NULL)
+                 AND EXISTS (SELECT 1 FROM board_comments r
+                             WHERE r.id = coalesce(b.parent_id, b.id) AND r.deleted_at IS NULL
+                               AND ({comment} OR (o.kind = 'create' AND r.id <> b.id
+                                                  AND r.author_id = ?1)))))
          ORDER BY o.seq DESC LIMIT ?4",
         comment = newly_mentions("body"),
         description = newly_mentions("description"),
@@ -956,6 +976,7 @@ pub(crate) fn notices(
         let id: String = r.get(3)?;
         let hlc: String = r.get(1)?;
         let assigned: bool = r.get(6)?;
+        let mentioned: bool = r.get(9)?;
         Ok(Notice {
             seq: r.get(0)?,
             at: hlc
@@ -963,10 +984,17 @@ pub(crate) fn notices(
                 .next()
                 .and_then(|w| w.parse().ok())
                 .unwrap_or(0),
-            kind: if assigned { "assigned" } else { "mention" }.to_owned(),
+            kind: match (assigned, entity.as_str(), mentioned) {
+                (true, _, _) => "assigned",
+                (false, "board_comment", false) => "reply",
+                _ => "mention",
+            }
+            .to_owned(),
             task_id: r.get(5)?,
             comment_id: (entity == "comment").then(|| id.clone()),
             note_id: (entity == "note").then_some(id),
+            board_id: r.get(7)?,
+            thread_id: r.get::<_, Option<Id>>(8)?,
             author_id: r.get(4)?,
         })
     })

@@ -8,6 +8,7 @@ import type { Epic, EpicState } from "../../lib/types";
 import { categoryOf } from "../../lib/views";
 import { deleteEpic, updateEpic } from "../../store/actions";
 import { useStoreState, useTaskStore } from "../../store/context";
+import { BoardsSection, useNewOwnedBoard } from "../boards/BoardsSection";
 import { EpicNotes, useNewEpicNote } from "../notes/ProjectNotes";
 import { MeetingsSection } from "../scribe/MeetingsSection";
 import { EditableTitle } from "../shell/EditableTitle";
@@ -101,6 +102,7 @@ function EpicIconPicker({ epic }: { epic: Epic }) {
 }
 
 function EpicDetails({ epic }: { epic: Epic }) {
+  const owner = useMemo(() => ({ epic: epic.id }), [epic.id]);
   const store = useTaskStore();
   const projects = useStoreState((s) => s.projects);
   const { done, total } = useEpicProgress(epic.id);
@@ -159,6 +161,7 @@ function EpicDetails({ epic }: { epic: Epic }) {
         }}
         className="w-full resize-y rounded-lg border border-transparent bg-transparent px-1.5 py-1 text-[14.5px] text-ink-2 hover:border-line-strong focus:border-accent focus:outline-none"
       />
+      <BoardsSection owner={owner} title={epic.name} />
       <EpicNotes epic={epic} />
       <MeetingsSection link={{ epic: epic.id }} page={false} limit={3} />
     </div>
@@ -170,6 +173,7 @@ export function EpicPage({ epic }: { epic: Epic }) {
   const store = useTaskStore();
   const navigate = useNavigate();
   const newNote = useNewEpicNote(epic);
+  const newBoard = useNewOwnedBoard({ epic: epic.id }, epic.name);
   return (
     <ViewPage
       scope={{ kind: "epic", id: epic.id }}
@@ -193,6 +197,7 @@ export function EpicPage({ epic }: { epic: Epic }) {
             Timeline
           </HeaderButton>
           <HeaderButton onClick={() => void newNote()}>New note</HeaderButton>
+          <HeaderButton onClick={() => void newBoard()}>New board</HeaderButton>
           <HeaderButton
             onClick={async () => {
               if ((await deleteEpic(store, epic.id)) !== null) void navigate({ to: "/inbox" });

@@ -4,12 +4,15 @@
 //!
 //! A round runs about 2 seconds after local edits (several quick edits make one round),
 //! when the server announces new ops, when the window gets focus, at start and every
-//! N minutes (Settings; 5 by default, 0 turns the periodic round off). The app never waits on it: edits always land in the local database first.
+//! N minutes (Settings; 5 by default, 0 turns the periodic round off). Edits of a team board
+//! go after 300 ms and what the team's server announces is pulled at once, in a round of the
+//! team space only (ADR 043). The app never waits on it: edits always land in the local
+//! database first.
 
 use std::io::{ErrorKind, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::ops::{Deref, DerefMut};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
@@ -17,7 +20,7 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use taskmaster_client::{Client, Replica, SyncReport};
-use taskmaster_core::{AuthMode, Changed, Store, TeamInfo, now_ms};
+use taskmaster_core::{AuthMode, Changed, EntityKind, Store, TeamInfo, now_ms};
 use tauri::{AppHandle, Manager, State};
 use tauri_plugin_opener::OpenerExt;
 use tauri_specta::Event;
@@ -32,8 +35,14 @@ const TEAM_DB: &str = "task-master.sqlite";
 /// Who this copy of the team space writes as, so it opens offline at the next start.
 const TEAM_MEMBER: &str = "member.json";
 
+/// What errors of the team space's part of a round start with.
+const TEAM_ERROR: &str = "team: ";
+
 /// Edits within this pause make one round.
 const SETTLE: Duration = Duration::from_secs(2);
+/// Edits of a team board go this long after the first one, so someone who keeps drawing is
+/// followed (ADR 043).
+const BOARD_SETTLE: Duration = Duration::from_millis(300);
 const FIRST: Duration = Duration::from_secs(5);
 /// Loopback ports of the OIDC redirect, tried in order (each registered with the provider,
 /// docs/server.md). Windows can reserve a whole block that holds the first one: WSL's
@@ -106,12 +115,74 @@ struct Run {
     team: Option<TeamInfo>,
 }
 
+/// Why a round is asked for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kick {
+    /// Local edits, what the personal space's server announced, focus, "Sync now".
+    Round,
+    /// Edits of a team board.
+    Board,
+    /// The server announced ops of the team space.
+    TeamHead,
+}
+
+impl Kick {
+    /// How long a round of the team space alone may wait for it; `None`: a whole round,
+    /// once things settle.
+    fn team_within(self) -> Option<Duration> {
+        match self {
+            Self::Round => None,
+            Self::Board => Some(BOARD_SETTLE),
+            Self::TeamHead => Some(Duration::ZERO),
+        }
+    }
+}
+
+/// Collects kicks after `first` until a round is due. Returns whether it must be a whole
+/// round: one of the kicks asked for it.
+fn gather(first: Kick, kicks: &Receiver<Kick>) -> bool {
+    let mut whole = false;
+    let mut settled: Option<Instant> = None;
+    let mut team: Option<Instant> = None;
+    let mut kick = first;
+    loop {
+        let now = Instant::now();
+        match kick.team_within() {
+            None => {
+                whole = true;
+                settled = Some(now + SETTLE);
+            }
+            Some(wait) => team = Some(team.map_or(now + wait, |due| due.min(now + wait))),
+        }
+        let due = match (settled, team) {
+            (Some(a), Some(b)) => a.min(b),
+            (a, b) => a.or(b).unwrap_or(now),
+        };
+        match kicks.recv_timeout(due.saturating_duration_since(Instant::now())) {
+            Ok(next) => kick = next,
+            Err(_) => return whole,
+        }
+    }
+}
+
+/// Whether a batch holds something on a board.
+fn edits_board(changed: &Changed) -> bool {
+    changed
+        .entities
+        .iter()
+        .any(|e| matches!(e.kind, EntityKind::BoardElement | EntityKind::BoardComment))
+}
+
 /// Sync state kept in `AppState`.
 pub struct SyncRuntime {
     run: Mutex<Run>,
     /// Serializes account changes with network rounds and their cursor updates.
     round: Mutex<()>,
-    kick: Sender<()>,
+    kick: Sender<Kick>,
+    /// The newest op announced by the server since the last round began, per space: a round
+    /// may have pulled before it came.
+    announced: AtomicI64,
+    announced_team: AtomicI64,
     /// Bumped when the account changes, so the event watcher reconnects.
     generation: AtomicU64,
     /// Numbers sign-in attempts: one that ends after a newer one started was replaced.
@@ -119,13 +190,15 @@ pub struct SyncRuntime {
 }
 
 impl SyncRuntime {
-    pub fn new() -> (Self, Receiver<()>) {
+    pub fn new() -> (Self, Receiver<Kick>) {
         let (kick, kicks) = std::sync::mpsc::channel();
         (
             Self {
                 run: Mutex::new(Run::default()),
                 round: Mutex::new(()),
                 kick,
+                announced: AtomicI64::new(0),
+                announced_team: AtomicI64::new(0),
                 generation: AtomicU64::new(0),
                 sign_in: AtomicU64::new(0),
             },
@@ -135,7 +208,7 @@ impl SyncRuntime {
 
     /// Asks for a round soon.
     pub fn kick(&self) {
-        let _ = self.kick.send(());
+        let _ = self.kick.send(Kick::Round);
     }
 
     /// A committed batch: sync it, unless it came from a round in progress (the round
@@ -143,6 +216,32 @@ impl SyncRuntime {
     pub fn local_change(&self) {
         if !lock(&self.run).syncing {
             self.kick();
+        }
+    }
+
+    /// The same for the team space, whose boards go sooner.
+    fn team_change(&self, changed: &Changed) {
+        if !lock(&self.run).syncing {
+            let _ = self.kick.send(if edits_board(changed) {
+                Kick::Board
+            } else {
+                Kick::Round
+            });
+        }
+    }
+
+    /// The server's newest op in a space. During a round it is only noted: the round looks
+    /// again when it ends. `connected`: the stream just started, after an outage perhaps, so
+    /// what was edited meanwhile goes now.
+    fn announce_head(&self, team: bool, head: i64, cursor: i64, connected: bool) {
+        let (seen, kick) = if team {
+            (&self.announced_team, Kick::TeamHead)
+        } else {
+            (&self.announced, Kick::Round)
+        };
+        seen.fetch_max(head, Ordering::SeqCst);
+        if (connected || head > cursor) && !lock(&self.run).syncing {
+            let _ = self.kick.send(kick);
         }
     }
 }
@@ -159,7 +258,16 @@ fn client_for(account: &SyncAccount) -> Client {
     Client::new(&account.url, account.token.clone())
 }
 
-fn pending(state: &AppState) -> u32 {
+/// For the live layer (ADR 043): the server of the team this device has joined, if any.
+pub fn team_client(state: &AppState) -> Option<Client> {
+    let account = account(state).filter(|a| a.joined)?;
+    lock(&state.team).as_ref()?;
+    Some(client_for(&account))
+}
+
+/// Local changes not on the server yet, counted up to 1000: the personal space's and the
+/// team's.
+fn pending(state: &AppState) -> (u32, u32) {
     let count = |store: &Store| {
         store
             .outbox(1000)
@@ -168,7 +276,23 @@ fn pending(state: &AppState) -> u32 {
     };
     let personal = count(&lock(&state.store));
     let team = lock(&state.team).as_ref().map_or(0, count);
-    personal.saturating_add(team)
+    (personal, team)
+}
+
+/// What a round that ended left to do: local changes made during it, or announced ops it
+/// pulled too early for. (The personal space's, the team's.)
+fn left(state: &AppState) -> (bool, bool) {
+    let behind = |seen: &AtomicI64, store: &Store| {
+        seen.load(Ordering::SeqCst) > store.sync_cursor().unwrap_or(i64::MAX)
+    };
+    let (personal, team) = pending(state);
+    (
+        personal > 0 || behind(&state.sync.announced, &lock(&state.store)),
+        team > 0
+            || lock(&state.team)
+                .as_ref()
+                .is_some_and(|t| behind(&state.sync.announced_team, t)),
+    )
 }
 
 /// The team space as the sync round sees it: locked for each step, and an error once it
@@ -268,7 +392,7 @@ fn open_team(app: &AppHandle, info: Option<TeamInfo>) -> Result<(), String> {
         .spawn(move || {
             for changed in changes {
                 if let Some(state) = handle.try_state::<AppState>() {
-                    state.sync.local_change();
+                    state.sync.team_change(&changed);
                 }
                 let _ = StoreChanged(changed).emit(&handle);
             }
@@ -320,20 +444,29 @@ fn sync_team(app: &AppHandle, client: &Client) -> Result<(), String> {
     if !follow_team(app, info.team.as_ref()) {
         return Ok(());
     }
+    sync_team_space(app, client)
+}
+
+/// The team space's part of a round.
+fn sync_team_space(app: &AppHandle, client: &Client) -> Result<(), String> {
     let state = app.state::<AppState>();
+    if lock(&state.team).is_none() {
+        return Ok(());
+    }
     match taskmaster_client::sync(&client.team(), &TeamReplica(&state.team)) {
         Ok(_) => Ok(()),
         Err(taskmaster_client::Error::Unauthorized(_)) => {
             close_team(app);
             Ok(())
         }
-        Err(e) => Err(format!("team: {e}")),
+        Err(e) => Err(format!("{TEAM_ERROR}{e}")),
     }
 }
 
 pub fn status(state: &AppState) -> SyncStatus {
     let account = account(state);
-    let pending = pending(state);
+    let (personal, team) = pending(state);
+    let pending = personal.saturating_add(team);
     let run = lock(&state.sync.run);
     let report = run.last_report.clone().unwrap_or_default();
     SyncStatus {
@@ -384,21 +517,21 @@ fn sync_error(e: &taskmaster_client::Error) -> CommandError {
 }
 
 /// The background loop: waits for a kick or the cycle, then runs a round if joined.
-pub fn run(app: AppHandle, kicks: Receiver<()>) {
+pub fn run(app: AppHandle, kicks: Receiver<Kick>) {
     let mut wait = FIRST;
     loop {
-        match kicks.recv_timeout(wait) {
-            Ok(()) => while kicks.recv_timeout(SETTLE).is_ok() {},
-            Err(RecvTimeoutError::Timeout) => {}
+        let mut whole = match kicks.recv_timeout(wait) {
+            Ok(first) => gather(first, &kicks),
+            Err(RecvTimeoutError::Timeout) => true,
             Err(RecvTimeoutError::Disconnected) => return,
-        }
+        };
         wait = match lock(&app.state::<AppState>().config).schedule.sync_minutes {
             // No periodic round: only edits, announcements, focus and "Sync now" wake us.
             0 => Duration::from_secs(365 * 24 * 3600),
             m => Duration::from_secs(60 * u64::from(m)),
         };
-        // Edits made during a round are not kicked (see `local_change`): go again while
-        // a round ends with local work left.
+        // Edits made and ops announced during a round are not kicked (see `local_change`):
+        // go again while a round that worked leaves some.
         loop {
             let state = app.state::<AppState>();
             let _round = lock(&state.sync.round);
@@ -406,14 +539,16 @@ pub fn run(app: AppHandle, kicks: Receiver<()>) {
                 break;
             };
             lock(&state.sync.run).syncing = true;
-            announce(&app);
+            state.sync.announced_team.store(0, Ordering::SeqCst);
             let client = client_for(&account);
-            let result = taskmaster_client::sync(&client, &state.store);
-            let team = match &result {
-                Ok(_) => sync_team(&app, &client),
-                Err(_) => Ok(()),
-            };
-            let again = {
+            let done = if whole {
+                state.sync.announced.store(0, Ordering::SeqCst);
+                announce(&app);
+                let result = taskmaster_client::sync(&client, &state.store);
+                let team = match &result {
+                    Ok(_) => sync_team(&app, &client),
+                    Err(_) => Ok(()),
+                };
                 let mut run = lock(&state.sync.run);
                 run.syncing = false;
                 match result {
@@ -421,17 +556,40 @@ pub fn run(app: AppHandle, kicks: Receiver<()>) {
                         run.last_sync_at = Some(now_ms());
                         run.last_error = team.err();
                         run.last_report = Some(report);
-                        true
+                        run.last_error.is_none()
                     }
                     Err(e) => {
                         run.last_error = Some(e.to_string());
                         false
                     }
                 }
+            } else {
+                // A teammate's edit or one for them: small and often, so it shows no
+                // progress, and says something only when it fails.
+                let team = sync_team_space(&app, &client);
+                let mut run = lock(&state.sync.run);
+                run.syncing = false;
+                match team {
+                    Ok(()) => {
+                        // What an earlier one failed with; a whole round's error stays.
+                        run.last_error.take_if(|e| e.starts_with(TEAM_ERROR));
+                        true
+                    }
+                    Err(e) => {
+                        run.last_error = Some(e);
+                        false
+                    }
+                }
             };
-            announce(&app);
-            if !(again && pending(&state) > 0) {
+            if whole || !done {
+                announce(&app);
+            }
+            if !done {
                 break;
+            }
+            match left(&state) {
+                (false, false) => break,
+                (personal, _) => whole = personal,
             }
         }
     }
@@ -448,15 +606,16 @@ pub fn watch(app: AppHandle) {
             continue;
         };
         let generation = state.sync.generation.load(Ordering::SeqCst);
+        let mut connected = true;
         let result = client_for(&account).watch(|head| {
             let state = app.state::<AppState>();
             if state.sync.generation.load(Ordering::SeqCst) != generation {
                 return false;
             }
             let cursor = lock(&state.store).sync_cursor().unwrap_or(0);
-            if head > cursor && !lock(&state.sync.run).syncing {
-                state.sync.kick();
-            }
+            state
+                .sync
+                .announce_head(false, head, cursor, std::mem::take(&mut connected));
             true
         });
         match result {
@@ -481,6 +640,7 @@ pub fn watch_team(app: AppHandle) {
             continue;
         };
         let generation = state.sync.generation.load(Ordering::SeqCst);
+        let mut connected = true;
         let result = client_for(&account).team().watch(|head| {
             let state = app.state::<AppState>();
             if state.sync.generation.load(Ordering::SeqCst) != generation {
@@ -492,9 +652,9 @@ pub fn watch_team(app: AppHandle) {
             else {
                 return false;
             };
-            if head > cursor && !lock(&state.sync.run).syncing {
-                state.sync.kick();
-            }
+            state
+                .sync
+                .announce_head(true, head, cursor, std::mem::take(&mut connected));
             true
         });
         match result {
@@ -924,6 +1084,91 @@ pub fn sync_before_calendar(state: &AppState) -> CommandResult<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// How long `gather` takes for `first` and the kicks that follow, each after a pause,
+    /// and whether the round is whole.
+    fn gathered(first: Kick, rest: &[(u64, Kick)]) -> (Duration, bool) {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let rest = rest.to_vec();
+        std::thread::spawn(move || {
+            for (pause, kick) in rest {
+                std::thread::sleep(Duration::from_millis(pause));
+                let _ = tx.send(kick);
+            }
+            std::thread::sleep(Duration::from_secs(10));
+        });
+        let start = Instant::now();
+        let whole = gather(first, &rx);
+        (start.elapsed(), whole)
+    }
+
+    #[test]
+    fn a_teammates_edit_is_pulled_at_once() {
+        let (took, whole) = gathered(Kick::TeamHead, &[]);
+        assert!(took < Duration::from_millis(100) && !whole, "{took:?}");
+    }
+
+    #[test]
+    fn board_edits_go_soon_however_long_they_go_on() {
+        let drawing = [(100, Kick::Board); 20];
+        let (took, whole) = gathered(Kick::Board, &drawing);
+        assert!(
+            took >= BOARD_SETTLE && took < Duration::from_secs(1),
+            "{took:?}"
+        );
+        assert!(!whole, "the personal space has nothing to do");
+        // What a teammate did meanwhile is not waited with.
+        let (took, whole) = gathered(Kick::Board, &[(50, Kick::TeamHead)]);
+        assert!(took < BOARD_SETTLE && !whole, "{took:?}");
+    }
+
+    #[test]
+    fn other_edits_settle_first() {
+        let (took, whole) = gathered(Kick::Round, &[(500, Kick::Round)]);
+        assert!(
+            took >= SETTLE + Duration::from_millis(500) && whole,
+            "{took:?}"
+        );
+        // A board edit does not wait for them, and takes them along.
+        let (took, whole) = gathered(Kick::Round, &[(100, Kick::Board)]);
+        assert!(took < Duration::from_secs(1) && whole, "{took:?}");
+    }
+
+    #[test]
+    fn an_announcement_during_a_round_is_kept_for_its_end() {
+        let (sync, kicks) = SyncRuntime::new();
+        lock(&sync.run).syncing = true;
+        sync.announce_head(true, 12, 10, false);
+        assert!(kicks.try_recv().is_err(), "the round looks again itself");
+        assert_eq!(sync.announced_team.load(Ordering::SeqCst), 12);
+        lock(&sync.run).syncing = false;
+        sync.announce_head(true, 13, 13, false);
+        assert!(kicks.try_recv().is_err(), "pulled already");
+        sync.announce_head(true, 14, 13, false);
+        assert_eq!(kicks.try_recv(), Ok(Kick::TeamHead));
+        sync.announce_head(false, 3, 2, false);
+        assert_eq!(kicks.try_recv(), Ok(Kick::Round));
+        // Back after an outage: local edits may be waiting.
+        sync.announce_head(true, 14, 14, true);
+        assert_eq!(kicks.try_recv(), Ok(Kick::TeamHead));
+    }
+
+    #[test]
+    fn only_what_is_on_a_board_is_urgent() {
+        let (sync, kicks) = SyncRuntime::new();
+        let changed = |kind| Changed {
+            batch_id: taskmaster_core::new_id(),
+            op_seq: 1,
+            entities: vec![taskmaster_core::EntityRef {
+                kind,
+                id: taskmaster_core::new_id(),
+            }],
+        };
+        sync.team_change(&changed(EntityKind::BoardElement));
+        assert_eq!(kicks.try_recv(), Ok(Kick::Board));
+        sync.team_change(&changed(EntityKind::Task));
+        assert_eq!(kicks.try_recv(), Ok(Kick::Round));
+    }
 
     #[test]
     fn a_new_sign_in_takes_over_the_callback_port() {

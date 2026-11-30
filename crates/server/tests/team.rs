@@ -2,9 +2,12 @@
 //! space shared by members, a personal space per member, and the checks on team pushes.
 
 use std::path::PathBuf;
+use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
-use taskmaster_client::{Client, Error as ClientError, sync};
+use axum::serve::Listener;
+use taskmaster_client::{Client, Error as ClientError, LiveEvent, sync};
 use taskmaster_core::*;
 use taskmaster_server::auth::{Scope, Tokens};
 use taskmaster_server::config::Config;
@@ -21,7 +24,7 @@ fn spawn_app(app: axum::Router) -> String {
     std::thread::spawn(move || {
         let rt = tokio::runtime::Runtime::new().unwrap();
         rt.block_on(async move {
-            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let listener = taskmaster_server::listen("127.0.0.1:0").await.unwrap();
             tx.send(listener.local_addr().unwrap()).unwrap();
             axum::serve(listener, app).await.unwrap();
         });
@@ -313,6 +316,7 @@ fn team_attachments_move_through_the_team_routes() {
                     task_id: Some(task.id.clone()),
                     meeting_id: None,
                     note_id: None,
+                    board_id: None,
                     hash: stored.hash,
                     name: "spec.txt".into(),
                     mime: None,
@@ -337,4 +341,468 @@ fn team_attachments_move_through_the_team_routes() {
             .unwrap()
             .is_empty()
     );
+}
+
+// ---------------------------------------------------------------------------------------
+// Boards (ADR 043, W5)
+
+fn run(device: &Mutex<Store>, command: Command) -> Changes {
+    device.lock().unwrap().execute(command).unwrap()
+}
+
+fn element(kind: ElementKind) -> NewBoardElement {
+    NewBoardElement {
+        id: Some(new_id()),
+        ..NewBoardElement::new(kind, 0.0, 0.0, 100.0, 100.0)
+    }
+}
+
+fn update(board: &Board, id: &Id, change: ElementChange) -> Command {
+    Command::UpdateBoardElements {
+        board_id: board.id.clone(),
+        updates: vec![BoardElementUpdate {
+            id: id.clone(),
+            changes: vec![change],
+        }],
+    }
+}
+
+fn on_board(device: &Mutex<Store>, board: &Board) -> Vec<BoardElement> {
+    device
+        .lock()
+        .unwrap()
+        .board_elements(&board.id)
+        .unwrap()
+        .elements
+}
+
+#[test]
+fn two_members_edit_one_board() {
+    let t = team_server();
+    let (ada, bob) = (
+        Client::new(&t.url, Some(t.ada.1.clone())).team(),
+        Client::new(&t.url, Some(t.bob.1.clone())).team(),
+    );
+    let (ada_team, bob_team) = (team_device(&t.ada.0), team_device(&t.bob.0));
+    let board = run(
+        &ada_team,
+        Command::CreateBoard {
+            board: NewBoard::default(),
+        },
+    )
+    .boards
+    .remove(0);
+    let (sticky, frame, inside) = (
+        element(ElementKind::Sticky),
+        element(ElementKind::Frame),
+        element(ElementKind::Sticky),
+    );
+    let connector = NewBoardElement {
+        from: Some(ConnectorEnd {
+            id: sticky.id.clone().unwrap(),
+            anchor: Anchor::Right,
+        }),
+        to: Some(ConnectorEnd {
+            id: inside.id.clone().unwrap(),
+            anchor: Anchor::Left,
+        }),
+        ..element(ElementKind::Connector)
+    };
+    let [sticky_id, frame_id, inside_id, connector_id] =
+        [&sticky, &frame, &inside, &connector].map(|e| e.id.clone().unwrap());
+    run(
+        &ada_team,
+        Command::AddBoardElements {
+            board_id: board.id.clone(),
+            elements: vec![sticky, frame, inside, connector],
+        },
+    );
+    sync(&ada, &ada_team).unwrap();
+    sync(&bob, &bob_team).unwrap();
+    assert_eq!(on_board(&bob_team, &board).len(), 4);
+    let head = bob_team
+        .lock()
+        .unwrap()
+        .board_elements(&board.id)
+        .unwrap()
+        .head;
+
+    // Apart: Ada moves and Bob recolours one sticky; Ada deletes a frame Bob puts another
+    // sticky in, and Bob deletes a sticky Ada's connector is on.
+    run(
+        &ada_team,
+        update(&board, &sticky_id, ElementChange::X(50.0)),
+    );
+    run(
+        &ada_team,
+        Command::DeleteBoardElements {
+            board_id: board.id.clone(),
+            ids: vec![frame_id.clone()],
+        },
+    );
+    run(
+        &ada_team,
+        update(
+            &board,
+            &connector_id,
+            ElementChange::To(Some(ConnectorEnd {
+                id: inside_id.clone(),
+                anchor: Anchor::Top,
+            })),
+        ),
+    );
+    run(
+        &bob_team,
+        update(
+            &board,
+            &sticky_id,
+            ElementChange::FillColor(Some("pink".into())),
+        ),
+    );
+    run(
+        &bob_team,
+        update(
+            &board,
+            &sticky_id,
+            ElementChange::FrameId(Some(frame_id.clone())),
+        ),
+    );
+    run(
+        &bob_team,
+        Command::DeleteBoardElements {
+            board_id: board.id.clone(),
+            ids: vec![inside_id.clone()],
+        },
+    );
+    let first = sync(&ada, &ada_team).unwrap();
+    let second = sync(&bob, &bob_team).unwrap();
+    sync(&ada, &ada_team).unwrap();
+    assert_eq!(
+        (first.repairs, second.repairs),
+        (0, 0),
+        "only the server repairs the team's boards"
+    );
+
+    let ada_sees = on_board(&ada_team, &board);
+    assert_eq!(ada_sees, on_board(&bob_team, &board));
+    assert_eq!(
+        ada_sees,
+        t.state
+            .team
+            .as_ref()
+            .unwrap()
+            .store()
+            .board_elements(&board.id)
+            .unwrap()
+            .elements
+    );
+    let find = |id: &Id| ada_sees.iter().find(|e| e.id == *id);
+    let moved = find(&sticky_id).unwrap();
+    assert_eq!(
+        (moved.x, moved.fill_color.as_deref(), &moved.frame_id),
+        (50.0, Some("pink"), &None),
+        "both edits survive, and the deleted frame is left"
+    );
+    assert!(find(&frame_id).is_none() && find(&inside_id).is_none());
+    let line = find(&connector_id).unwrap();
+    assert_eq!((&line.from_id, &line.to_id), (&Some(sticky_id), &None));
+    assert!(line.points.is_some(), "its free end stays where it was");
+
+    // Bob's open board catches up with what changed, not with everything.
+    let since = bob_team
+        .lock()
+        .unwrap()
+        .board_changes(&board.id, head)
+        .unwrap();
+    assert_eq!(since.elements.len(), 4, "deleted ones included");
+    assert!(since.head > head);
+    let quiet = bob_team
+        .lock()
+        .unwrap()
+        .board_changes(&board.id, since.head)
+        .unwrap();
+    assert!(quiet.elements.is_empty());
+}
+
+#[test]
+fn a_finished_edit_is_announced_at_once() {
+    let t = team_server();
+    let ada = Client::new(&t.url, Some(t.ada.1.clone())).team();
+    let bob = Client::new(&t.url, Some(t.bob.1.clone())).team();
+    let ada_team = team_device(&t.ada.0);
+    let bob_team = team_device(&t.bob.0);
+    let board = run(
+        &ada_team,
+        Command::CreateBoard {
+            board: NewBoard::default(),
+        },
+    )
+    .boards
+    .remove(0);
+    sync(&ada, &ada_team).unwrap();
+    let head = sync(&bob, &bob_team).unwrap().head;
+
+    let (heads, announced) = channel();
+    let watcher = bob.clone();
+    std::thread::spawn(move || watcher.watch(|h| heads.send(h).is_ok()));
+    assert_eq!(
+        announced.recv_timeout(Duration::from_secs(5)).unwrap(),
+        head,
+        "the stream starts with the head"
+    );
+    run(
+        &ada_team,
+        Command::AddBoardElements {
+            board_id: board.id.clone(),
+            elements: vec![element(ElementKind::Sticky)],
+        },
+    );
+    let start = Instant::now();
+    sync(&ada, &ada_team).unwrap();
+    let next = announced.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert!(next > head);
+    sync(&bob, &bob_team).unwrap();
+    assert_eq!(on_board(&bob_team, &board).len(), 1);
+    println!("pushed, announced and pulled in {:?}", start.elapsed());
+}
+
+// ---------------------------------------------------------------------------------------
+// The live layer (ADR 043, W6)
+
+/// A team board the server knows.
+fn live_board(t: &Team) -> Board {
+    let device = team_device(&t.ada.0);
+    let board = run(
+        &device,
+        Command::CreateBoard {
+            board: NewBoard::default(),
+        },
+    )
+    .boards
+    .remove(0);
+    let ada = Client::new(&t.url, Some(t.ada.1.clone())).team();
+    sync(&ada, &device).unwrap();
+    board
+}
+
+/// Joins a board in the background; what its stream says, until the receiver is dropped.
+fn join(client: &Client, board: &Id, peer: &str) -> Receiver<LiveEvent> {
+    let (events, received) = channel();
+    let (client, board, peer) = (client.clone(), board.clone(), peer.to_owned());
+    std::thread::spawn(move || client.watch_live(&board, &peer, |e| events.send(e).is_ok()));
+    received
+}
+
+/// The next roster, as the members' ids with their devices.
+fn roster(events: &Receiver<LiveEvent>) -> Vec<(String, String)> {
+    loop {
+        match events.recv_timeout(Duration::from_secs(10)).unwrap() {
+            LiveEvent::Roster(peers) => {
+                return peers.into_iter().map(|p| (p.peer, p.user)).collect();
+            }
+            LiveEvent::Frames(_) | LiveEvent::Alive => {}
+        }
+    }
+}
+
+fn frames(events: &Receiver<LiveEvent>) -> LiveFrames {
+    loop {
+        match events.recv_timeout(Duration::from_secs(10)).unwrap() {
+            LiveEvent::Frames(frames) => return frames,
+            LiveEvent::Roster(_) | LiveEvent::Alive => {}
+        }
+    }
+}
+
+fn post(peer: &str, frames: Vec<serde_json::Value>) -> LivePost {
+    LivePost {
+        peer: peer.into(),
+        frames,
+        leave: false,
+    }
+}
+
+#[test]
+fn members_see_each_other_on_a_board() {
+    let t = team_server();
+    let board = live_board(&t);
+    let ada = Client::new(&t.url, Some(t.ada.1.clone()));
+    let bob = Client::new(&t.url, Some(t.bob.1.clone()));
+    let (pa, pb) = (
+        ("pa".to_owned(), t.ada.0.clone()),
+        ("pb".to_owned(), t.bob.0.clone()),
+    );
+
+    let ada_sees = join(&ada, &board.id, "pa");
+    assert_eq!(roster(&ada_sees), std::slice::from_ref(&pa));
+    let bob_sees = join(&bob, &board.id, "pb");
+    assert_eq!(roster(&bob_sees), [pa.clone(), pb.clone()]);
+    assert_eq!(roster(&ada_sees), [pa.clone(), pb]);
+
+    // The server says who sent them, and the sender does not hear its own.
+    let cursor = serde_json::json!({"t": "cursor", "x": 1.5, "y": -2});
+    ada.live_send(&board.id, &post("pa", vec![cursor.clone()]))
+        .unwrap();
+    let got = frames(&bob_sees);
+    assert_eq!((got.peer.as_str(), &got.user), ("pa", &t.ada.0));
+    assert_eq!(got.frames, [cursor]);
+    bob.live_send(
+        &board.id,
+        &post("pb", vec![serde_json::json!({"t": "bob"})]),
+    )
+    .unwrap();
+    assert_eq!(frames(&ada_sees).peer, "pb");
+
+    // Nobody speaks through another's device, or without one.
+    for (peer, client) in [("pa", &bob), ("nobody", &ada)] {
+        let refused = client.live_send(&board.id, &post(peer, vec![serde_json::json!(1)]));
+        assert!(
+            matches!(
+                refused,
+                Err(ClientError::Unauthorized(_) | ClientError::Http(410, _))
+            ),
+            "{refused:?}"
+        );
+    }
+
+    // Closing the board says so at once.
+    let leave = LivePost {
+        leave: true,
+        ..post("pb", Vec::new())
+    };
+    bob.live_send(&board.id, &leave).unwrap();
+    assert_eq!(roster(&ada_sees), [pa]);
+}
+
+#[test]
+fn the_live_layer_is_for_members_and_their_boards() {
+    let t = team_server();
+    let board = live_board(&t);
+    let ada = Client::new(&t.url, Some(t.ada.1.clone()));
+    let nobody = t.state.tokens.add("plain", Scope::Sync).unwrap();
+    for client in [Client::new(&t.url, None), Client::new(&t.url, Some(nobody))] {
+        let refused = client.watch_live(&board.id, "p", |_| true);
+        assert!(matches!(refused, Err(ClientError::Unauthorized(_))));
+        let refused = client.live_send(&board.id, &post("p", Vec::new()));
+        assert!(matches!(refused, Err(ClientError::Unauthorized(_))));
+    }
+    let unknown = ada.watch_live(&new_id(), "p", |_| true);
+    assert!(matches!(unknown, Err(ClientError::Http(404, _))));
+    let odd = ada.watch_live(&board.id, "a%20b", |_| true);
+    assert!(matches!(odd, Err(ClientError::Http(400, _))));
+
+    // Too much in one go, or too often.
+    let _events = join(&ada, &board.id, "pa");
+    while t.state.live.open_boards() == 0 {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let big = serde_json::json!({"t": "x".repeat(LIVE_MAX_BYTES)});
+    let refused = ada.live_send(&board.id, &post("pa", vec![big]));
+    assert!(
+        matches!(refused, Err(ClientError::Http(413, _))),
+        "{refused:?}"
+    );
+    let refused = (0..60)
+        .map(|i| ada.live_send(&board.id, &post("pa", vec![serde_json::json!(i)])))
+        .find_map(|r| r.err());
+    assert!(
+        matches!(refused, Some(ClientError::Http(429, _))),
+        "{refused:?}"
+    );
+}
+
+#[test]
+fn a_removed_member_stops_hearing_a_board() {
+    let t = team_server();
+    let board = live_board(&t);
+    let bob = Client::new(&t.url, Some(t.bob.1.clone()));
+    let events = join(&bob, &board.id, "pb");
+    roster(&events);
+    t.state.tokens.remove_user(&t.bob.0).unwrap();
+    let start = Instant::now();
+    while events.recv_timeout(Duration::from_secs(10)).is_ok() {
+        assert!(start.elapsed() < Duration::from_secs(10), "still listening");
+    }
+    assert_eq!(t.state.live.open_boards(), 0);
+}
+
+/// Five members moving at 14 a second each: what the plan asks of one board.
+#[test]
+fn five_members_move_at_once() {
+    const MEMBERS: usize = 5;
+    const SENT: usize = 42;
+    let t = team_server();
+    let board = live_board(&t);
+    let clients: Vec<Client> = (0..MEMBERS)
+        .map(|i| {
+            let user = t.state.tokens.add_user(&format!("Member {i}")).unwrap();
+            let token = t
+                .state
+                .tokens
+                .add_for(&format!("device-{i}"), Scope::Sync, Some(&user.id))
+                .unwrap();
+            Client::new(&t.url, Some(token))
+        })
+        .collect();
+    let streams: Vec<_> = clients
+        .iter()
+        .enumerate()
+        .map(|(i, c)| {
+            let events = join(c, &board.id, &format!("p{i}"));
+            roster(&events);
+            events
+        })
+        .collect();
+
+    let start = Instant::now();
+    let senders: Vec<_> = clients
+        .iter()
+        .cloned()
+        .enumerate()
+        .map(|(i, client)| {
+            let board = board.id.clone();
+            std::thread::spawn(move || {
+                for _ in 0..SENT {
+                    let at = u64::try_from(start.elapsed().as_micros()).unwrap();
+                    let frame = serde_json::json!({"t": "cursor", "at": at});
+                    client
+                        .live_send(&board, &post(&format!("p{i}"), vec![frame]))
+                        .unwrap();
+                    std::thread::sleep(Duration::from_millis(70));
+                }
+            })
+        })
+        .collect();
+    let readers: Vec<_> = streams
+        .into_iter()
+        .map(|events| {
+            std::thread::spawn(move || {
+                (0..SENT * (MEMBERS - 1))
+                    .map(|_| {
+                        let sent = frames(&events).frames[0]["at"].as_u64().unwrap();
+                        let now = u64::try_from(start.elapsed().as_micros()).unwrap();
+                        now - sent
+                    })
+                    .collect::<Vec<u64>>()
+            })
+        })
+        .collect();
+    for sender in senders {
+        sender.join().unwrap();
+    }
+    let mut took: Vec<u64> = readers
+        .into_iter()
+        .flat_map(|r| r.join().unwrap())
+        .collect();
+    took.sort_unstable();
+    assert_eq!(took.len(), MEMBERS * (MEMBERS - 1) * SENT, "none was lost");
+    let at = |part: usize| took[(took.len() - 1) * part / 100];
+    println!(
+        "{} frames: median {} µs, p95 {} µs, max {} µs",
+        took.len(),
+        at(50),
+        at(95),
+        at(100)
+    );
+    assert!(at(95) < 150_000, "a cursor within 150 ms");
 }

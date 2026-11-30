@@ -7,6 +7,7 @@ use std::sync::mpsc::Receiver;
 use rusqlite::{Connection, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 
+use crate::boards::{BoardCard, BoardContent, BoardHit};
 use crate::clock::{Hlc, now_ms};
 use crate::commands::{self, Command};
 use crate::error::{Error, Result};
@@ -24,7 +25,7 @@ use crate::{db, query};
 
 /// Entities changed by one batch, as they are after it (deleted ones have `deleted_at` set),
 /// so a front end can reconcile its optimistic state.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct Changes {
     /// `None` when nothing changed (no op was written).
@@ -60,8 +61,19 @@ pub struct Changes {
     /// Comments written (ADR 033).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub comments: Vec<crate::model::Comment>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub board_folders: Vec<crate::boards::BoardFolder>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub boards: Vec<crate::boards::Board>,
+    /// Elements and comments of boards written (ADR 043): not in the snapshot, read per
+    /// board.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub board_elements: Vec<crate::boards::BoardElement>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub board_comments: Vec<crate::boards::BoardComment>,
     /// Ids of the entities above that live in the team space (ADR 033), so a front end
-    /// knows where each row is. Empty without a team.
+    /// knows where each row is. Empty without a team. Board elements and comments are not
+    /// listed: they live where their board does.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub team_ids: Vec<Id>,
 }
@@ -112,6 +124,8 @@ pub struct Store {
     own_batches: HashSet<String>,
     /// Team rows the next write may point at ([`Store::execute_linked`]).
     linked: HashSet<Id>,
+    /// Whether the next write may bring back deleted rows ([`Store::execute_sharing`]).
+    revive: bool,
     /// The user this store writes as (ADR 033): the team member, in a team space.
     author: Option<Id>,
     /// Whether applying remote ops repairs the merged state here (ADR 015). A device's
@@ -158,6 +172,7 @@ impl Store {
             seen_seq,
             own_batches: HashSet::new(),
             linked: HashSet::new(),
+            revive: false,
             author: None,
             repairs: true,
             conn,
@@ -243,6 +258,16 @@ impl Store {
         self.linked = linked;
         let result = self.execute_all(commands);
         self.linked = HashSet::new();
+        result
+    }
+
+    /// Like [`Store::execute_all`], for rows shared to this team space: those shared before
+    /// and taken back with an undo are still here, deleted, under the same ids. Creating
+    /// them again brings them back.
+    pub(crate) fn execute_sharing(&mut self, commands: Vec<Command>) -> Result<Changes> {
+        self.revive = true;
+        let result = self.execute_all(commands);
+        self.revive = false;
         result
     }
 
@@ -488,6 +513,10 @@ impl Store {
             "notes",
             "task_marks",
             "comments",
+            "board_folders",
+            "boards",
+            "board_elements",
+            "board_comments",
         ];
         let live = if live_only {
             " AND deleted_at IS NULL"
@@ -541,6 +570,47 @@ impl Store {
         crate::notes::search_notes(&self.conn, text, limit)
     }
 
+    /// Everything live on a live board (ADR 043; not part of the snapshot).
+    pub fn board_elements(&self, board_id: &str) -> Result<BoardContent> {
+        crate::boards::content(&self.conn, board_id)
+    }
+
+    /// Whether there is a live board with this id.
+    pub fn has_board(&self, board_id: &str) -> Result<bool> {
+        Ok(self.conn.query_row(
+            "SELECT EXISTS (SELECT 1 FROM boards WHERE id = ?1 AND deleted_at IS NULL)",
+            [board_id],
+            |r| r.get(0),
+        )?)
+    }
+
+    /// What ops after `after_seq` (the `head` of an earlier read) changed on a board,
+    /// deleted elements and comments included.
+    pub fn board_changes(&self, board_id: &str, after_seq: i64) -> Result<BoardContent> {
+        crate::boards::changes(&self.conn, board_id, after_seq)
+    }
+
+    /// Live boards matching every word of `text`, by title, then by an element's text.
+    pub fn search_boards(&self, text: &str, limit: u32) -> Result<Vec<BoardHit>> {
+        crate::boards::search(&self.conn, text, limit)
+    }
+
+    /// The live boards with a card of a task or a note.
+    pub fn boards_showing(&self, ref_id: &str) -> Result<Vec<BoardCard>> {
+        crate::boards::showing(&self.conn, ref_id)
+    }
+
+    /// Whether `id` is a live task (`note`: a live note) here: what a card on a board of
+    /// another space may show.
+    pub(crate) fn is_live_card(&self, id: &str, note: bool) -> Result<bool> {
+        let table = if note { "notes" } else { "tasks" };
+        Ok(self.conn.query_row(
+            &format!("SELECT EXISTS (SELECT 1 FROM {table} WHERE id = ?1 AND deleted_at IS NULL)"),
+            [id],
+            |r| r.get(0),
+        )?)
+    }
+
     /// Live meetings by start; with `link` (`("project" | "epic" | "task", id)`), only
     /// those linked to it.
     pub fn meetings(&self, link: Option<(&str, &str)>) -> Result<Vec<Meeting>> {
@@ -580,19 +650,21 @@ impl Store {
         Ok(missing)
     }
 
-    /// Whether a live attachment of a live task, meeting or note uses the content with
-    /// `hash`. A file only used by deleted attachments, or by attachments of deleted tasks,
-    /// meetings and notes, can be purged.
+    /// Whether a live attachment of a live task, meeting, note or board uses the content
+    /// with `hash`. A file only used by deleted attachments, or by attachments of deleted
+    /// tasks, meetings, notes and boards, can be purged.
     pub fn file_in_use(&self, hash: &str) -> Result<bool> {
         Ok(self.conn.query_row(
             "SELECT EXISTS (SELECT 1 FROM attachments a \
              LEFT JOIN tasks t ON t.id = a.task_id \
              LEFT JOIN meetings m ON m.id = a.meeting_id \
              LEFT JOIN notes n ON n.id = a.note_id \
+             LEFT JOIN boards b ON b.id = a.board_id \
              WHERE a.hash = ?1 AND a.deleted_at IS NULL \
                AND (t.id IS NOT NULL AND t.deleted_at IS NULL \
                     OR m.id IS NOT NULL AND m.deleted_at IS NULL \
-                    OR n.id IS NOT NULL AND n.deleted_at IS NULL))",
+                    OR n.id IS NOT NULL AND n.deleted_at IS NULL \
+                    OR b.id IS NOT NULL AND b.deleted_at IS NULL))",
             [hash],
             |r| r.get(0),
         )?)
@@ -958,6 +1030,7 @@ impl Store {
             let mut batch = Batch::new(&tx, &mut self.clock, &self.device_id, now);
             batch.linked = std::mem::take(&mut self.linked);
             batch.author.clone_from(&self.author);
+            batch.revive = self.revive;
             f(&mut batch)?;
             (batch.batch_id, batch.touched, batch.last_seq)
         };
@@ -1045,6 +1118,20 @@ fn load_changes(
             EntityKind::Note => changes.notes.push(crate::notes::note(conn, id)?),
             EntityKind::Member => changes.members.push(query::member(conn, id)?),
             EntityKind::Comment => changes.comments.push(query::comment(conn, id)?),
+            EntityKind::BoardFolder => {
+                changes.board_folders.push(crate::boards::folder(conn, id)?);
+            }
+            EntityKind::Board => changes.boards.push(crate::boards::board(conn, id)?),
+            EntityKind::BoardElement => {
+                changes
+                    .board_elements
+                    .push(crate::boards::element(conn, id)?);
+            }
+            EntityKind::BoardComment => {
+                changes
+                    .board_comments
+                    .push(crate::boards::comment(conn, id)?);
+            }
             EntityKind::TaskMark => changes.task_marks.push(
                 query::task_mark(conn, id)?.ok_or_else(|| Error::not_found("task mark", id))?,
             ),

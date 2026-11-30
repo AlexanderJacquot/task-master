@@ -1,4 +1,4 @@
-# ADR 043: Choosing what goes to the connected calendar
+# ADR 044: Choosing what goes to the connected calendar
 
 Date: 2026-11-30 · Status: accepted. Follows ADR 014, ADR 030 and ADR 037.
 
@@ -12,7 +12,7 @@ choose which tasks appear in Outlook, and picked a choice per item over a switch
 ## Decision
 
 Each item carries a flag, off by default, so everything is sent unless the user says
-otherwise (migration 25, `0025_calendar_skip`):
+otherwise (migration 26, `0026_calendar_skip`):
 
 - `time_blocks.skip_calendar`, set with `TimeBlockChange::SkipCalendar`;
 - `tasks.plan_skip_calendar` and `tasks.due_skip_calendar`, set with
@@ -39,6 +39,5 @@ Meetings are not covered: they have their own show-as and privacy (ADR 038).
 - A task's flag belongs to its plan or due date, not to a date: moving either keeps the
   choice, and so does clearing it and setting it again. The mark shows it.
 - The MCP server neither shows nor sets the flags.
-- Schema 25: the sync server must be updated with the desktops. Boards (`w1-board-core` and
-  the branches on it) used ADR 043 and migration 25 before this landed; they renumber to
-  ADR 044 and migration 26.
+- Schema 26: the sync server must be updated with the desktops. Boards reached `main` first and
+  keep ADR 043 and migration 25 (`0025_boards`).

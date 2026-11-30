@@ -20,8 +20,8 @@ use std::time::Duration;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use taskmaster_core::{
-    BlobList, IssuedToken, MAX_ATTACHMENT_BYTES, OidcExchange, PullPage, PushRequest, PushResult,
-    ServerInfo, Store, now_ms,
+    BlobList, IssuedToken, LiveFrames, LivePeer, LivePost, MAX_ATTACHMENT_BYTES, OidcExchange,
+    PullPage, PushRequest, PushResult, ServerInfo, Store, now_ms,
 };
 
 /// Ops per push or pull request.
@@ -31,6 +31,19 @@ const CLOCK_NOISE_MS: i64 = 1_000;
 /// The event stream is reopened at least this often, so a connection that died silently
 /// is noticed.
 const STREAM_LIFETIME: Duration = Duration::from_secs(10 * 60);
+
+/// A live frame that takes longer is not worth having.
+const LIVE_SEND: Duration = Duration::from_secs(4);
+
+/// What the stream of a team board's live layer says ([`Client::watch_live`]).
+#[derive(Debug, Clone, PartialEq)]
+pub enum LiveEvent {
+    /// Who is on the board now, this device included.
+    Roster(Vec<LivePeer>),
+    Frames(LiveFrames),
+    /// The connection is still there.
+    Alive,
+}
 
 #[derive(Debug)]
 pub enum Error {
@@ -84,6 +97,7 @@ pub struct Client {
     token: Option<String>,
     agent: ureq::Agent,
     stream: ureq::Agent,
+    live: ureq::Agent,
 }
 
 impl Client {
@@ -101,12 +115,18 @@ impl Client {
             .timeout_global(Some(STREAM_LIFETIME))
             .build()
             .into();
+        let live = ureq::Agent::config_builder()
+            .http_status_as_error(false)
+            .timeout_global(Some(LIVE_SEND))
+            .build()
+            .into();
         Self {
             base: base_url.trim().trim_end_matches('/').to_owned(),
             space: "",
             token: token.filter(|t| !t.is_empty()),
             agent,
             stream,
+            live,
         }
     }
 
@@ -347,6 +367,58 @@ impl Client {
                 && let Ok(head) = data.trim().parse::<i64>()
                 && !on_head(head)
             {
+                return Ok(());
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Client {
+    /// Sends frames to the others on a team board (ADR 043). Gives up soon.
+    pub fn live_send(&self, board: &str, post: &LivePost) -> Result<()> {
+        let body = serde_json::to_vec(post).map_err(|e| Error::Protocol(e.to_string()))?;
+        let req = self
+            .auth(self.live.post(self.url(&format!("/team/live/{board}"))))
+            .header("content-type", "application/json");
+        self.check(req.send(&body[..])).map(|_| ())
+    }
+
+    /// Joins a team board as `peer` and follows the others on it, starting with the roster.
+    /// Returns like [`Client::watch`]; the board is left when the connection ends.
+    pub fn watch_live(
+        &self,
+        board: &str,
+        peer: &str,
+        mut on_event: impl FnMut(LiveEvent) -> bool,
+    ) -> Result<()> {
+        let path = format!("/team/live/{board}/events?peer={peer}");
+        let resp = self.check(
+            self.auth(self.stream.get(self.url(&path)))
+                .header("accept", "text/event-stream")
+                .call(),
+        )?;
+        let reader = BufReader::new(resp.into_body().into_reader());
+        let mut named = String::new();
+        for line in reader.lines() {
+            let line = line.map_err(|e| Error::Unreachable(e.to_string()))?;
+            let event = if let Some(name) = line.strip_prefix("event:") {
+                named = name.trim().to_owned();
+                continue;
+            } else if let Some(data) = line.strip_prefix("data:") {
+                // Events of a newer server are passed over.
+                let read = match named.as_str() {
+                    "roster" => serde_json::from_str(data).map(LiveEvent::Roster),
+                    "frames" => serde_json::from_str(data).map(LiveEvent::Frames),
+                    _ => continue,
+                };
+                read.map_err(|e| Error::Protocol(e.to_string()))?
+            } else if line.starts_with(':') {
+                LiveEvent::Alive
+            } else {
+                continue;
+            };
+            if !on_event(event) {
                 return Ok(());
             }
         }

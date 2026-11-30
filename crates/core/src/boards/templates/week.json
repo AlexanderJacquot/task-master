@@ -1,0 +1,76 @@
+{
+  "name": "Weekly plan",
+  "about": "Five days, the weekend, and the week's focus.",
+  "background": "dots",
+  "elements": [
+    { "id": "day0", "kind": "frame", "x": 0, "y": 0, "w": 240, "h": 480, "text": "Monday" },
+    {
+      "kind": "sticky",
+      "x": 40,
+      "y": 30,
+      "w": 160,
+      "h": 160,
+      "fill_color": "yellow",
+      "frame_id": "day0"
+    },
+    { "id": "day1", "kind": "frame", "x": 260, "y": 0, "w": 240, "h": 480, "text": "Tuesday" },
+    {
+      "kind": "sticky",
+      "x": 300,
+      "y": 30,
+      "w": 160,
+      "h": 160,
+      "fill_color": "yellow",
+      "frame_id": "day1"
+    },
+    { "id": "day2", "kind": "frame", "x": 520, "y": 0, "w": 240, "h": 480, "text": "Wednesday" },
+    {
+      "kind": "sticky",
+      "x": 560,
+      "y": 30,
+      "w": 160,
+      "h": 160,
+      "fill_color": "yellow",
+      "frame_id": "day2"
+    },
+    { "id": "day3", "kind": "frame", "x": 780, "y": 0, "w": 240, "h": 480, "text": "Thursday" },
+    {
+      "kind": "sticky",
+      "x": 820,
+      "y": 30,
+      "w": 160,
+      "h": 160,
+      "fill_color": "yellow",
+      "frame_id": "day3"
+    },
+    { "id": "day4", "kind": "frame", "x": 1040, "y": 0, "w": 240, "h": 480, "text": "Friday" },
+    {
+      "kind": "sticky",
+      "x": 1080,
+      "y": 30,
+      "w": 160,
+      "h": 160,
+      "fill_color": "yellow",
+      "frame_id": "day4"
+    },
+    {
+      "id": "focus",
+      "kind": "frame",
+      "x": 0,
+      "y": 560,
+      "w": 760,
+      "h": 220,
+      "text": "Focus of the week"
+    },
+    {
+      "kind": "sticky",
+      "x": 30,
+      "y": 590,
+      "w": 160,
+      "h": 160,
+      "fill_color": "pink",
+      "frame_id": "focus"
+    },
+    { "id": "weekend", "kind": "frame", "x": 780, "y": 560, "w": 500, "h": 220, "text": "Weekend" }
+  ]
+}

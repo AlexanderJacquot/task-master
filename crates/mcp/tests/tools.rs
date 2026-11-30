@@ -150,18 +150,22 @@ async fn lists_its_tools_and_names_the_session_task() {
     assert_eq!(
         names,
         [
+            "add_board_elements",
             "add_note",
             "attach_file",
             "complete_session",
+            "create_board",
             "create_epic",
             "create_note",
             "create_project",
             "create_task",
+            "delete_board_elements",
             "delete_epic",
             "delete_note",
             "delete_project",
             "delete_tag",
             "delete_task",
+            "get_board",
             "get_calendar",
             "get_lineage",
             "get_meeting",
@@ -171,11 +175,13 @@ async fn lists_its_tools_and_names_the_session_task() {
             "link_tasks",
             "list_agent_sessions",
             "list_attachments",
+            "list_boards",
             "list_meetings",
             "list_notes",
             "list_projects",
             "list_tags",
             "list_tasks",
+            "make_tasks_from_stickies",
             "read_attachment",
             "remove_agent_session",
             "remove_attachment",
@@ -185,6 +191,7 @@ async fn lists_its_tools_and_names_the_session_task() {
             "set_meeting_summary",
             "undo",
             "update_block",
+            "update_board_elements",
             "update_epic",
             "update_note",
             "update_project",
@@ -2417,5 +2424,348 @@ async fn meetings_are_filed_once_and_consistently() {
         json!({ "meeting_id": empty, "epic_id": "missing" }),
     )
     .await;
+    client.cancel().await.unwrap();
+}
+
+// ---------------------------------------------------------------------------------------
+// Boards (ADR 043, W9)
+
+fn on_board(server: &TaskServer, board: &str) -> Vec<BoardElement> {
+    server
+        .with_store_for_tests(|s| s.board_elements(board))
+        .unwrap()
+        .elements
+}
+
+fn named<'a>(elements: &'a [BoardElement], text: &str) -> &'a BoardElement {
+    elements
+        .iter()
+        .find(|e| e.text.as_deref() == Some(text))
+        .unwrap_or_else(|| panic!("no {text}"))
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn boards_are_read_and_filled() {
+    let f = fixture();
+    let (task, project) = (f.task.clone(), f.project.clone());
+    let server = TaskServer::new(f.store, None).unwrap();
+    let client = connect(server.clone()).await;
+    let listed = ok(&client, "list_boards", json!({})).await;
+    assert!(listed.starts_with("No boards match."), "{listed}");
+    assert!(listed.contains("retrospective (What went well"), "{listed}");
+
+    let made = ok(
+        &client,
+        "create_board",
+        json!({ "title": "Launch", "project_id": project }),
+    )
+    .await;
+    assert!(made.starts_with("Created board Launch"), "{made}");
+    let board = id_in(&made);
+
+    // A frame with stickies and a task's card, and an arrow: no coordinates given.
+    let added = ok(
+        &client,
+        "add_board_elements",
+        json!({ "board_id": board, "elements": [
+            { "kind": "sticky", "key": "a", "text": "First\nthing", "frame": "f" },
+            { "kind": "sticky", "text": "Second", "frame": "f", "color": "Blue" },
+            { "kind": "task", "key": "t", "task_id": task, "frame": "f" },
+            { "kind": "frame", "key": "f", "text": "Ideas" },
+            { "kind": "connector", "from": "a", "to": "t", "text": "leads to" },
+            { "kind": "text", "text": "Beside", "color": "red" },
+        ] }),
+    )
+    .await;
+    assert!(added.starts_with("Added 6 elements to Launch:"), "{added}");
+    assert!(
+        added.contains("card of task Spawn Claude sessions"),
+        "{added}"
+    );
+    let elements = on_board(&server, &board);
+    let frame = named(&elements, "Ideas");
+    let inside: Vec<_> = elements
+        .iter()
+        .filter(|e| e.frame_id.as_ref() == Some(&frame.id))
+        .collect();
+    assert_eq!(inside.len(), 3);
+    for e in &inside {
+        assert!(e.x >= frame.x && e.x + e.w <= frame.x + frame.w, "{e:?}");
+        assert!(e.y >= frame.y && e.y + e.h <= frame.y + frame.h, "{e:?}");
+        assert!(e.rank > frame.rank, "the frame is under it");
+    }
+    let beside = named(&elements, "Beside");
+    assert!(beside.x > frame.x + frame.w);
+    assert_eq!(beside.stroke_color.as_deref(), Some("red"));
+    let second = named(&elements, "Second");
+    assert_eq!(second.fill_color.as_deref(), Some("blue"));
+
+    let read = ok(&client, "get_board", json!({ "board_id": board })).await;
+    assert!(read.contains("- Belongs to project task-master"), "{read}");
+    assert!(read.contains("## Frame Ideas at"), "{read}");
+    assert!(read.contains("yellow sticky \"First\\nthing\""), "{read}");
+    assert!(read.contains("## Outside frames"), "{read}");
+    assert!(read.contains("→"), "{read}");
+    assert!(read.contains("\"leads to\""), "{read}");
+    let one = ok(
+        &client,
+        "get_board",
+        json!({ "board_id": board, "frame": "ideas" }),
+    )
+    .await;
+    assert!(!one.contains("Beside") && one.contains("Second"), "{one}");
+
+    // More in the frame, by its name: around what is there, and it grows.
+    let more: Vec<_> = (0..6)
+        .map(|i| json!({ "kind": "sticky", "text": format!("More {i}") }))
+        .collect();
+    ok(
+        &client,
+        "add_board_elements",
+        json!({ "board_id": board, "frame": "Ideas", "elements": more }),
+    )
+    .await;
+    let after = on_board(&server, &board);
+    let grown = named(&after, "Ideas");
+    assert!(grown.h > frame.h);
+    let boxes: Vec<_> = after
+        .iter()
+        .filter(|e| e.frame_id.as_ref() == Some(&grown.id))
+        .collect();
+    assert_eq!(boxes.len(), 9);
+    for (i, a) in boxes.iter().enumerate() {
+        assert!(a.y + a.h <= grown.y + grown.h, "{a:?}");
+        for b in &boxes[i + 1..] {
+            let apart =
+                a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y;
+            assert!(apart, "{a:?} on {b:?}");
+        }
+    }
+    // Drawn inside a frame, it is part of it.
+    ok(
+        &client,
+        "add_board_elements",
+        json!({ "board_id": board, "elements": [
+            { "kind": "shape", "shape": "ellipse", "text": "In", "x": grown.x + 10.0, "y": grown.y + 10.0 },
+        ] }),
+    )
+    .await;
+    let shape = on_board(&server, &board);
+    assert_eq!(named(&shape, "In").frame_id.as_ref(), Some(&grown.id));
+
+    let found = ok(&client, "list_boards", json!({ "query": "secon" })).await;
+    assert!(
+        found.contains("Launch") && found.contains("[Second]"),
+        "{found}"
+    );
+    client.cancel().await.unwrap();
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn board_elements_are_changed_and_removed() {
+    let f = fixture();
+    let server = TaskServer::new(f.store, None).unwrap();
+    let client = connect(server.clone()).await;
+    let board = id_in(
+        &ok(
+            &client,
+            "create_board",
+            json!({ "template": "Kanban sketch" }),
+        )
+        .await,
+    );
+    let read = ok(&client, "get_board", json!({ "board_id": board })).await;
+    assert!(read.starts_with("# Kanban sketch"), "{read}");
+    let before = on_board(&server, &board);
+    let todo = named(&before, "To do");
+    let inside = |all: &[BoardElement]| -> Vec<(Id, f64, f64)> {
+        let mut list: Vec<_> = all
+            .iter()
+            .filter(|e| e.frame_id.as_ref() == Some(&todo.id))
+            .map(|e| (e.id.clone(), e.x, e.y))
+            .collect();
+        list.sort_by(|a, b| a.0.cmp(&b.0));
+        list
+    };
+    let was = inside(&before);
+    let changed = ok(
+        &client,
+        "update_board_elements",
+        json!({ "board_id": board, "updates": [
+            { "id": todo.id, "text": "Next", "x": todo.x - 500.0 },
+            { "id": was[0].0, "text": "Buy seeds", "color": "pink", "frame": "" },
+        ] }),
+    )
+    .await;
+    let after = on_board(&server, &board);
+    assert_eq!(named(&after, "Next").x, todo.x - 500.0);
+    // What is in the frame went along; what was taken out of it did not.
+    for (id, x, y) in inside(&after) {
+        let old = was.iter().find(|w| w.0 == id).unwrap();
+        assert_eq!((x, y), (old.1 - 500.0, old.2));
+    }
+    assert_eq!(inside(&after).len(), was.len() - 1);
+    let seeds = named(&after, "Buy seeds");
+    assert_eq!((seeds.x, &seeds.frame_id), (was[0].1, &None));
+    // One change, undone by its id.
+    let change = changed
+        .split("change_id: ")
+        .nth(1)
+        .and_then(|rest| rest.split(' ').next())
+        .unwrap_or_else(|| panic!("{changed}"));
+    ok(&client, "undo", json!({ "change_id": change })).await;
+    assert_eq!(inside(&on_board(&server, &board)), was);
+
+    ok(
+        &client,
+        "delete_board_elements",
+        json!({ "board_id": board, "ids": [todo.id] }),
+    )
+    .await;
+    let left = on_board(&server, &board);
+    assert_eq!(left.len(), before.len() - 1);
+    // A copy of it, by its id.
+    let copy = id_in(
+        &ok(
+            &client,
+            "create_board",
+            json!({ "template": board, "title": "Copy" }),
+        )
+        .await,
+    );
+    assert_eq!(on_board(&server, &copy).len(), left.len());
+    client.cancel().await.unwrap();
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn stickies_become_tasks() {
+    let f = fixture();
+    let project = f.project.clone();
+    let server = TaskServer::new(f.store, None).unwrap();
+    let client = connect(server.clone()).await;
+    let board = id_in(&ok(&client, "create_board", json!({ "project_id": project })).await);
+    ok(
+        &client,
+        "add_board_elements",
+        json!({ "board_id": board, "elements": [
+            { "kind": "sticky", "text": "Second", "x": 0, "y": 500 },
+            { "kind": "sticky", "text": "First  task\nwith more", "x": 0, "y": 0 },
+            { "kind": "sticky", "x": 500, "y": 0 },
+        ] }),
+    )
+    .await;
+    let all = on_board(&server, &board);
+    let id = |text: &str| named(&all, text).id.clone();
+    let blank = all.iter().find(|e| e.text.is_none()).unwrap().id.clone();
+    refused(
+        &client,
+        "make_tasks_from_stickies",
+        json!({ "board_id": board, "ids": [blank] }),
+    )
+    .await;
+    let made = ok(
+        &client,
+        "make_tasks_from_stickies",
+        json!({ "board_id": board, "ids": [id("Second"), id("First  task\nwith more")] }),
+    )
+    .await;
+    assert!(made.starts_with("Made 2 tasks"), "{made}");
+    let snap = server_snapshot(&server);
+    let task = snap.tasks.iter().find(|t| t.title == "First task").unwrap();
+    assert_eq!(task.description, "with more");
+    assert_eq!(
+        (task.owner, task.project_id.as_ref()),
+        (TaskOwner::Me, Some(&project))
+    );
+    let cards: Vec<_> = on_board(&server, &board)
+        .into_iter()
+        .filter(|e| e.kind == ElementKind::Task)
+        .map(|e| e.ref_id.unwrap())
+        .collect();
+    assert_eq!(cards.len(), 2);
+    assert!(cards.contains(&task.id));
+    client.cancel().await.unwrap();
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn the_users_boards_follow_the_setting() {
+    let mut f = fixture();
+    let theirs = f
+        .store
+        .execute(Command::CreateBoard {
+            board: NewBoard::default(),
+        })
+        .unwrap()
+        .boards
+        .remove(0)
+        .id;
+    let server = TaskServer::new(f.store, None)
+        .unwrap()
+        .with_edit_user_tasks(false);
+    let client = connect(server.clone()).await;
+    let sticky = |board: &str| json!({ "board_id": board, "elements": [{ "kind": "sticky", "text": "Hi" }] });
+    let said = refused(&client, "add_board_elements", sticky(&theirs)).await;
+    assert!(said.contains("Settings → Agents"), "{said}");
+    ok(&client, "get_board", json!({ "board_id": theirs })).await;
+    // Its own board, and a copy of the user's, it may fill.
+    let mine = id_in(&ok(&client, "create_board", json!({})).await);
+    ok(&client, "add_board_elements", sticky(&mine)).await;
+    let copy = id_in(&ok(&client, "create_board", json!({ "template": theirs })).await);
+    ok(&client, "add_board_elements", sticky(&copy)).await;
+    let hi = on_board(&server, &mine)[0].id.clone();
+    let tasks = json!({ "board_id": mine, "ids": [hi] });
+    refused(&client, "make_tasks_from_stickies", tasks).await;
+    let tasks = json!({ "board_id": mine, "ids": [hi], "owner": "agent" });
+    ok(&client, "make_tasks_from_stickies", tasks).await;
+    client.cancel().await.unwrap();
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn board_input_is_checked() {
+    let f = fixture();
+    let server = TaskServer::new(f.store, None).unwrap();
+    let client = connect(server.clone()).await;
+    let board = id_in(&ok(&client, "create_board", json!({})).await);
+    for (elements, why) in [
+        (json!([]), "give 1 to 500"),
+        (json!([{ "kind": "stroke" }]), "cannot be added"),
+        (json!([{ "kind": "banana" }]), "cannot be added"),
+        (json!([{ "kind": "sticky", "x": 1 }]), "x and y"),
+        (
+            json!([{ "kind": "sticky", "frame": "Nowhere" }]),
+            "no frame Nowhere",
+        ),
+        (json!([{ "kind": "connector", "from": "a" }]), "from and to"),
+        (
+            json!([{ "kind": "connector", "from": "a", "to": "b" }]),
+            "nothing on this board",
+        ),
+        (
+            json!([{ "kind": "task", "task_id": "x" }]),
+            "task x not found",
+        ),
+        (json!([{ "kind": "task" }]), "ref_id"),
+        (
+            json!([{ "kind": "shape", "shape": "blob" }]),
+            "unknown shape",
+        ),
+        (
+            json!([{ "kind": "sticky", "key": "a" }, { "kind": "sticky", "key": "a" }]),
+            "two elements",
+        ),
+        (
+            json!([{ "kind": "sticky", "key": "a" }, { "kind": "sticky", "frame": "a" }]),
+            "not a frame",
+        ),
+    ] {
+        let args = json!({ "board_id": board, "elements": elements });
+        let said = refused(&client, "add_board_elements", args).await;
+        assert!(said.contains(why), "{why}: {said}");
+    }
+    assert!(on_board(&server, &board).is_empty());
+    refused(&client, "create_board", json!({ "template": "nothing" })).await;
+    let two = json!({ "project_id": f.project, "task_id": f.task });
+    refused(&client, "create_board", two).await;
+    refused(&client, "get_board", json!({ "board_id": "x" })).await;
     client.cancel().await.unwrap();
 }

@@ -1,12 +1,21 @@
 // User actions: each builds the core command(s) plus the optimistic entities to show
 // immediately. Ids and ranks are computed here and sent, so local and confirmed rows agree.
 
+import { DEFAULT_BOX, makeElement } from "../features/boards/engine/make";
 import { ranksForDrop } from "../lib/board";
+import {
+  type BoardElementPatch,
+  copyElements,
+  elementChanges,
+  newElement,
+  patchElement,
+} from "../lib/boards";
 import type { RestorePlan } from "../lib/history";
 import { applyMeetingChanges, cleanParticipants } from "../lib/meetings";
 import { applyNoteChanges, type NotePlace, tidy } from "../lib/notes";
 import { rankBetween } from "../lib/rank";
 import { playSound } from "../lib/sounds";
+import { isTeamTask } from "../lib/team";
 import {
   dropTimer,
   getTimers,
@@ -21,6 +30,16 @@ import type {
   AgentSession,
   Attachment,
   BlockOutcome,
+  Board,
+  BoardBackground,
+  BoardChange,
+  BoardComment,
+  BoardCommentChange,
+  BoardElement,
+  BoardFolder,
+  BoardFolderChange,
+  BoardOwner,
+  BoardTemplate,
   Capture,
   Command,
   Comment,
@@ -94,6 +113,8 @@ export interface WithTask {
   schedule?: { start_at: number; end_at: number };
   /** Links the new task to an existing one in the same batch (Lineage's plus buttons). */
   link?: { prerequisiteOf: string } | { dependentOf: string };
+  /** Also puts the new task on a board, as this card. */
+  card?: BoardElement;
 }
 
 export async function createTask(
@@ -207,10 +228,17 @@ export async function createTask(
           ]
         : []),
       ...linkCommands,
+      ...(extra.card
+        ? [addCardsCommand(extra.card.board_id, [{ ...extra.card, ref_id: id }])]
+        : []),
     ],
     {
       upsert: {
         ...extra.upsert,
+        ...(extra.card &&
+          s.board?.id === extra.card.board_id && {
+            board_elements: [{ ...extra.card, ref_id: id }],
+          }),
         tasks: [task, ...(linked ? [applyTaskChanges(linked, linkChanges, s.statuses, now)] : [])],
         ...(block && { time_blocks: [block] }),
       },
@@ -1063,6 +1091,7 @@ export async function attachFilesTo(
     task_id,
     meeting_id,
     note_id,
+    board_id: null,
     hash: u.hash,
     name: u.name,
     mime: u.mime,
@@ -1390,7 +1419,7 @@ export function moveBlock(store: TaskStore, id: string, start_at: number, end_at
   });
 }
 
-/** Keeps a block out of the connected calendar, or sends it there (ADR 043). */
+/** Keeps a block out of the connected calendar, or sends it there (ADR 044). */
 export function setBlockSkipsCalendar(store: TaskStore, id: string, skip: boolean) {
   const s = store.getState();
   const block = s.time_blocks[id];
@@ -1694,8 +1723,15 @@ export function nameSpeaker(store: TaskStore, meetingId: string, speaker: string
 // ---------------------------------------------------------------------------------------
 // Notes (ADR 032)
 
-/** The rank after the last live note of a folder (`null`: the top level). */
-function endOfFolder(notes: Record<string, Note>, folderId: string | null): string {
+function byRank<T extends { rank: string; id: string }>(a: T, b: T): number {
+  return a.rank < b.rank ? -1 : a.rank > b.rank ? 1 : a.id < b.id ? -1 : 1;
+}
+
+/** The rank after the last live note (or board) of a folder (`null`: the top level). */
+function endOfFolder(
+  notes: Record<string, { folder_id: string | null; rank: string }>,
+  folderId: string | null,
+): string {
   return rankBetween(
     lastRank(Object.values(notes), (n) => (n.folder_id ?? null) === folderId),
     null,
@@ -1869,8 +1905,6 @@ export function deleteNoteFolder(store: TaskStore, id: string) {
   if (!folder) return Promise.resolve(null);
   const parent = folder.parent_id ?? null;
   const now = Date.now();
-  const byRank = <T extends { rank: string; id: string }>(a: T, b: T) =>
-    a.rank < b.rank ? -1 : a.rank > b.rank ? 1 : a.id < b.id ? -1 : 1;
   let last = lastRank(Object.values(s.notes), (n) => n.folder_id === parent);
   const moved = Object.values(s.notes)
     .filter((n) => n.folder_id === id)
@@ -1939,4 +1973,600 @@ export function deleteComment(store: TaskStore, id: string) {
   const s = store.getState();
   if (!s.comments[id]) return Promise.resolve(null);
   return s.mutate([{ type: "delete_comment", id }], { remove: { comments: [id] } });
+}
+
+// ---------------------------------------------------------------------------------------
+// Boards (ADR 043). The elements of the open board are in the store's `board_elements`.
+
+export interface NewBoardInput {
+  title?: string;
+  folder_id?: string | null;
+  /** The project, epic or task it belongs to. */
+  owner?: BoardOwner;
+  /** Where a board outside any folder goes (ADR 033); its owner's space when absent. */
+  space?: Space;
+  /** What it starts from; the template's name is the title of a board without one. */
+  template?: { from: BoardTemplate; name: string; background: BoardBackground };
+}
+
+/** Adds a board at the end of its folder. Resolves to its id, or null when refused. */
+export function createBoard(store: TaskStore, input: NewBoardInput = {}): Promise<string | null> {
+  return addBoard(store, input, false);
+}
+
+async function addBoard(
+  store: TaskStore,
+  input: NewBoardInput,
+  isTemplate: boolean,
+): Promise<string | null> {
+  const s = store.getState();
+  const now = Date.now();
+  const folderId = input.folder_id ?? null;
+  const { owner, template } = input;
+  const ownerId = owner?.project ?? owner?.epic ?? owner?.task;
+  const team = ownerId !== undefined && s.teamIds[ownerId] === true;
+  const board: Board = {
+    id: uuidv7(now),
+    title: tidy(input.title ?? "") || tidy(template?.name ?? ""),
+    folder_id: folderId,
+    project_id: owner?.project ?? null,
+    epic_id: owner?.epic ?? null,
+    task_id: owner?.task ?? null,
+    background: template?.background ?? "dots",
+    is_template: isTemplate,
+    rank: endOfFolder(s.boards, folderId),
+    created_at: now,
+    updated_at: now,
+    deleted_at: null,
+  };
+  const { id, title, folder_id, rank } = board;
+  const row = {
+    id,
+    title,
+    folder_id,
+    rank,
+    ...(owner && { owner }),
+    ...(isTemplate && { is_template: true }),
+  };
+  const changes = await s.mutate(
+    [
+      template
+        ? { type: "create_board_from_template", template: template.from, board: row }
+        : { type: "create_board", board: row },
+    ],
+    { upsert: { boards: [board] } },
+    input.space ?? (team ? "team" : undefined),
+  );
+  return changes ? id : null;
+}
+
+/** Copies a board, with what is on it, as a template. Resolves to the template's id. */
+export function saveAsTemplate(store: TaskStore, boardId: string): Promise<string | null> {
+  const s = store.getState();
+  const board = s.boards[boardId];
+  if (!board) return Promise.resolve(null);
+  const { title: name, background } = board;
+  const template = { from: { board: boardId }, name, background };
+  const space: Space = s.teamIds[boardId] ? "team" : "personal";
+  return addBoard(store, { template, space }, true);
+}
+
+/**
+ * Copies a board with what is on it, next to it: one undo step. Resolves to the copy's id, or
+ * null when it could not be read or was refused.
+ */
+export async function duplicateBoard(store: TaskStore, boardId: string): Promise<string | null> {
+  const elements = await store.getState().readBoard(boardId);
+  const s = store.getState();
+  const from = s.boards[boardId];
+  if (!from || !elements) return null;
+  const now = Date.now();
+  const next = Object.values(s.boards)
+    .filter((b) => b.folder_id === from.folder_id && b.rank > from.rank)
+    .sort(byRank)[0];
+  const board: Board = {
+    ...from,
+    id: uuidv7(now),
+    title: `${from.title.slice(0, 290) || "Untitled board"} (copy)`,
+    rank: rankBetween(from.rank, next?.rank ?? null),
+    created_at: now,
+    updated_at: now,
+  };
+  const { id, title, folder_id, rank, background, is_template } = board;
+  const owner: BoardOwner | null = from.project_id
+    ? { project: from.project_id }
+    : from.epic_id
+      ? { epic: from.epic_id }
+      : from.task_id
+        ? { task: from.task_id }
+        : null;
+  const { elements: copied, attachments } = ownImages(store, id, copyElements(elements));
+  const changes = await s.mutate(
+    [
+      {
+        type: "create_board",
+        board: { id, title, folder_id, rank, background, is_template, ...(owner && { owner }) },
+      },
+      ...attachments.map(createBoardAttachment),
+      ...(copied.length
+        ? [
+            {
+              type: "add_board_elements" as const,
+              board_id: id,
+              elements: copied.map(newElement),
+            },
+          ]
+        : []),
+    ],
+    { upsert: { boards: [board], ...(attachments.length && { attachments }) } },
+    s.teamIds[boardId] ? "team" : undefined,
+  );
+  return changes ? id : null;
+}
+
+export function updateBoard(store: TaskStore, id: string, changes: BoardChange[]) {
+  const s = store.getState();
+  const board = s.boards[id];
+  if (!board || !changes.length) return Promise.resolve(null);
+  const next = { ...board, updated_at: Date.now() };
+  for (const change of changes) {
+    if ("title" in change && change.title !== undefined) next.title = tidy(change.title);
+    else if ("folder_id" in change) next.folder_id = change.folder_id ?? null;
+    else if ("background" in change && change.background) next.background = change.background;
+    else if ("is_template" in change) next.is_template = change.is_template === true;
+    else if ("rank" in change && change.rank !== undefined) next.rank = change.rank;
+    else if ("owner" in change) {
+      next.project_id = change.owner?.project ?? null;
+      next.epic_id = change.owner?.epic ?? null;
+      next.task_id = change.owner?.task ?? null;
+    }
+  }
+  return s.mutate([{ type: "update_board", id, changes }], { upsert: { boards: [next] } });
+}
+
+/** Moves a board to the end of a folder (`null`: the top level). */
+export function moveBoard(store: TaskStore, id: string, folderId: string | null) {
+  const s = store.getState();
+  const board = s.boards[id];
+  if (!board || board.folder_id === folderId) return Promise.resolve(null);
+  return updateBoard(store, id, [
+    { folder_id: folderId },
+    { rank: endOfFolder(s.boards, folderId) },
+  ]);
+}
+
+export function deleteBoard(store: TaskStore, id: string) {
+  const s = store.getState();
+  if (!s.boards[id]) return Promise.resolve(null);
+  return s.mutate([{ type: "delete_board", id }], { remove: { boards: [id] } });
+}
+
+/** The rank after the last board folder in `parentId`, leaving `except` out. */
+function endOfBoardFolders(
+  s: { board_folders: Record<string, BoardFolder> },
+  parentId: string | null,
+  except?: string,
+) {
+  return rankBetween(
+    lastRank(
+      Object.values(s.board_folders),
+      (f) => f.id !== except && (f.parent_id ?? null) === parentId,
+    ),
+    null,
+  );
+}
+
+/** Adds a folder after the others at its level. Resolves to its id, or null when refused. */
+export async function createBoardFolder(
+  store: TaskStore,
+  name: string,
+  space?: Space,
+  parentId: string | null = null,
+): Promise<string | null> {
+  const s = store.getState();
+  const clean = tidy(name);
+  if (!clean) return null;
+  const now = Date.now();
+  const folder: BoardFolder = {
+    id: uuidv7(now),
+    name: clean,
+    parent_id: parentId,
+    rank: endOfBoardFolders(s, parentId),
+    created_at: now,
+    updated_at: now,
+    deleted_at: null,
+  };
+  const { id, rank } = folder;
+  const changes = await s.mutate(
+    [{ type: "create_board_folder", folder: { id, name: clean, parent_id: parentId, rank } }],
+    { upsert: { board_folders: [folder] } },
+    space,
+  );
+  return changes ? id : null;
+}
+
+export function updateBoardFolder(store: TaskStore, id: string, changes: BoardFolderChange[]) {
+  const s = store.getState();
+  const folder = s.board_folders[id];
+  if (!folder || !changes.length) return Promise.resolve(null);
+  const next = { ...folder, updated_at: Date.now() };
+  for (const change of changes) {
+    if ("name" in change && change.name !== undefined) next.name = tidy(change.name);
+    else if ("parent_id" in change) next.parent_id = change.parent_id ?? null;
+    else if ("rank" in change && change.rank !== undefined) next.rank = change.rank;
+  }
+  // Moved without a rank: after the folders already there, as the core does.
+  if (next.parent_id !== folder.parent_id && !changes.some((c) => "rank" in c)) {
+    next.rank = endOfBoardFolders(s, next.parent_id, id);
+  }
+  return s.mutate([{ type: "update_board_folder", id, changes }], {
+    upsert: { board_folders: [next] },
+  });
+}
+
+/** Deletes a folder; its boards and subfolders move up one level (undo puts them back). */
+export function deleteBoardFolder(store: TaskStore, id: string) {
+  const s = store.getState();
+  const folder = s.board_folders[id];
+  if (!folder) return Promise.resolve(null);
+  const parent = folder.parent_id;
+  const now = Date.now();
+  let last = lastRank(Object.values(s.boards), (b) => b.folder_id === parent);
+  const boards = Object.values(s.boards)
+    .filter((b) => b.folder_id === id)
+    .sort(byRank)
+    .map((b) => {
+      last = rankBetween(last, null);
+      return { ...b, folder_id: parent, rank: last, updated_at: now };
+    });
+  let lastFolder = lastRank(
+    Object.values(s.board_folders),
+    (f) => f.id !== id && f.parent_id === parent,
+  );
+  const board_folders = Object.values(s.board_folders)
+    .filter((f) => f.parent_id === id)
+    .sort(byRank)
+    .map((f) => {
+      lastFolder = rankBetween(lastFolder, null);
+      return { ...f, parent_id: parent, rank: lastFolder, updated_at: now };
+    });
+  return s.mutate([{ type: "delete_board_folder", id }], {
+    remove: { board_folders: [id] },
+    upsert: { boards, board_folders },
+  });
+}
+
+/** A stored file as an attachment of a board: an image on it. */
+export function boardAttachment(
+  boardId: string,
+  file: Pick<Attachment, "hash" | "name" | "mime" | "size">,
+): Attachment {
+  const now = Date.now();
+  const { hash, name, mime, size } = file;
+  const owner = { task_id: null, meeting_id: null, note_id: null, board_id: boardId };
+  const times = { created_at: now, updated_at: now, deleted_at: null };
+  return { id: uuidv7(now), ...owner, hash, name, mime, size, ...times };
+}
+
+function createBoardAttachment(a: Attachment): Command {
+  const { id, board_id, hash, name, mime, size } = a;
+  return { type: "create_attachment", attachment: { id, board_id, hash, name, mime, size } };
+}
+
+/**
+ * Elements as they go on a board: an image of another board gets an attachment of its own,
+ * with the same content. An image whose file is gone, or a card of a deleted task or note, is
+ * left out: the core would refuse them all.
+ */
+export function ownImages(
+  store: TaskStore,
+  boardId: string,
+  elements: BoardElement[],
+): { elements: BoardElement[]; attachments: Attachment[] } {
+  const { attachments: files, tasks, notes } = store.getState();
+  const made = new Map<string, Attachment>();
+  const own = elements.flatMap((e) => {
+    if (e.kind === "task" && !tasks[e.ref_id ?? ""]) return [];
+    if (e.kind === "note" && !notes[e.ref_id ?? ""]) return [];
+    if (e.kind !== "image") return e;
+    const file = e.ref_id ? files[e.ref_id] : undefined;
+    if (!file) return [];
+    if (file.board_id === boardId) return e;
+    const copy = made.get(file.id) ?? boardAttachment(boardId, file);
+    made.set(file.id, copy);
+    return { ...e, ref_id: copy.id };
+  });
+  return { elements: own, attachments: [...made.values()] };
+}
+
+/** Adds elements to the open board, with the files of new images: one gesture. */
+export function addElements(
+  store: TaskStore,
+  boardId: string,
+  elements: BoardElement[],
+  attachments: Attachment[] = [],
+) {
+  const s = store.getState();
+  if (s.board?.id !== boardId || !elements.length) return Promise.resolve(null);
+  return s.mutate(
+    [
+      ...attachments.map(createBoardAttachment),
+      { type: "add_board_elements", board_id: boardId, elements: elements.map(newElement) },
+    ],
+    { upsert: { board_elements: elements, ...(attachments.length && { attachments }) } },
+  );
+}
+
+function addCardsCommand(board_id: string, cards: BoardElement[]): Command {
+  return { type: "add_board_elements", board_id, elements: cards.map(newElement) };
+}
+
+const CARD_GAP = 24;
+
+/**
+ * Puts cards of tasks on a board, open or not, to the right of what is on it. A team board takes
+ * the team's tasks (ADR 033).
+ */
+export async function addTaskCards(store: TaskStore, boardId: string, taskIds: readonly string[]) {
+  const there = await store.getState().readBoard(boardId);
+  if (!there) return null;
+  const s = store.getState();
+  const allowed = taskIds.flatMap((id) => {
+    const task = s.tasks[id];
+    return task && (!s.teamIds[boardId] || isTeamTask(task, s.teamIds)) ? [id] : [];
+  });
+  if (allowed.length < taskIds.length) {
+    store.setState({ lastError: "A team board shows only the team's tasks" });
+  }
+  if (!allowed.length) return null;
+  const right = there.length ? Math.max(...there.map((e) => e.x + e.w)) + 2 * CARD_GAP : 0;
+  const top = there.length ? Math.min(...there.map((e) => e.y)) : 0;
+  let rank = lastRank(there, () => true);
+  const cards = allowed.map((ref_id, i) => {
+    rank = rankBetween(rank, null);
+    const { w, h } = DEFAULT_BOX.task;
+    const box = { x: right, y: top + i * (h + CARD_GAP), w, h };
+    return makeElement(boardId, "task", box, rank, { ref_id });
+  });
+  return s.mutate([addCardsCommand(boardId, cards)], {
+    ...(s.board?.id === boardId && { upsert: { board_elements: cards } }),
+  });
+}
+
+/** Where tasks made from a board go. */
+export interface TaskFields {
+  project_id: string | null;
+  epic_id: string | null;
+  status_id: string | null;
+  tag_ids: string[];
+}
+
+/** Tasks made from a board go with what it belongs to. */
+export function taskDefaults(store: TaskStore, boardId: string): TaskFields {
+  const s = store.getState();
+  const board = s.boards[boardId];
+  const task = board?.task_id ? s.tasks[board.task_id] : undefined;
+  const epicId = board?.epic_id ?? task?.epic_id ?? null;
+  const epic = epicId ? s.epics[epicId] : undefined;
+  return {
+    project_id: board?.project_id ?? task?.project_id ?? epic?.project_id ?? null,
+    epic_id: epic ? epicId : null,
+    status_id: null,
+    tag_ids: [],
+  };
+}
+
+/**
+ * Turns elements of the open board into tasks shown as cards in their place: the first line of
+ * each is the title, the rest the description. One step: one undo puts the elements back.
+ */
+export function makeTasks(
+  store: TaskStore,
+  boardId: string,
+  elementIds: string[],
+  fields: TaskFields,
+) {
+  const s = store.getState();
+  const team =
+    s.teamIds[boardId] === true ||
+    (fields.project_id !== null && s.teamIds[fields.project_id] === true);
+  const statuses = (team && s.team?.statuses) || s.statuses;
+  const status =
+    statuses.find((x) => x.id === fields.status_id) ?? firstStatus(statuses, "todo") ?? statuses[0];
+  if (s.board?.id !== boardId || !status) return Promise.resolve(null);
+  const now = Date.now();
+  const reporter = team ? s.team?.info?.me?.id : undefined;
+  let rank = lastRank(Object.values(s.tasks), (t) => t.status_id === status.id);
+  const tasks: Task[] = [];
+  const board_elements: BoardElement[] = [];
+  // In reading order, so the list reads as the board does.
+  const chosen = elementIds
+    .flatMap((id) => s.board_elements[id] ?? [])
+    .sort((a, b) => a.y - b.y || a.x - b.x);
+  for (const e of chosen) {
+    const [title = "", ...rest] = (e.text ?? "").trim().split("\n");
+    if (!title.trim()) continue;
+    rank = rankBetween(rank, null);
+    const task: Task = {
+      id: uuidv7(now),
+      owner: "me",
+      project_id: fields.project_id,
+      epic_id: fields.epic_id,
+      parent_id: null,
+      status_id: status.id,
+      title: tidy(title),
+      description: rest.join("\n").trim(),
+      priority: "normal",
+      due_date: null,
+      today_on: null,
+      estimate_min: null,
+      rank,
+      dependency_ids: [],
+      tag_ids: [...fields.tag_ids].sort(),
+      created_at: now,
+      updated_at: now,
+      completed_at: status.category === "done" ? now : null,
+      deleted_at: null,
+      ...(reporter && { reporter_id: reporter }),
+    };
+    tasks.push(task);
+    board_elements.push({
+      ...e,
+      kind: "task",
+      ref_id: task.id,
+      text: null,
+      font_size: null,
+      text_align: null,
+      shape: null,
+      updated_at: now,
+    });
+  }
+  if (!tasks.length) return Promise.resolve(null);
+  return s.mutate(
+    [
+      ...tasks.map(
+        (t): Command => ({
+          type: "create_task",
+          task: {
+            id: t.id,
+            title: t.title,
+            project_id: t.project_id,
+            epic_id: t.epic_id,
+            status_id: t.status_id,
+            rank: t.rank,
+            tag_ids: t.tag_ids,
+            ...(t.description && { description: t.description }),
+          },
+        }),
+      ),
+      {
+        type: "update_board_elements",
+        board_id: boardId,
+        updates: board_elements.map((e) => ({
+          id: e.id,
+          changes: [{ kind: "task" as const }, { ref_id: e.ref_id ?? "" }],
+        })),
+      },
+    ],
+    { upsert: { tasks, board_elements } },
+    team ? "team" : undefined,
+  );
+}
+
+/** Changes elements of the open board: one gesture, one undo step. */
+export function updateElements(
+  store: TaskStore,
+  boardId: string,
+  patches: Array<{ id: string; patch: BoardElementPatch }>,
+) {
+  const s = store.getState();
+  if (s.board?.id !== boardId) return Promise.resolve(null);
+  const now = Date.now();
+  const updates: Array<{ id: string; changes: ReturnType<typeof elementChanges> }> = [];
+  const board_elements: BoardElement[] = [];
+  for (const { id, patch } of patches) {
+    const before = s.board_elements[id];
+    if (!before) continue;
+    const changes = elementChanges(before, patch);
+    if (!changes.length) continue;
+    updates.push({ id, changes });
+    board_elements.push(patchElement(before, patch, now));
+  }
+  if (!updates.length) return Promise.resolve(null);
+  return s.mutate([{ type: "update_board_elements", board_id: boardId, updates }], {
+    upsert: { board_elements },
+  });
+}
+
+/** Where a thread is: on an element (at a part of its box) or at a point of the board. */
+export interface CommentPin {
+  element_id: string | null;
+  x: number | null;
+  y: number | null;
+}
+
+/** Comments on the open board: a new thread, or a reply to one. Resolves to its id. */
+export async function addBoardComment(
+  store: TaskStore,
+  boardId: string,
+  where: CommentPin | { parent_id: string },
+  rawBody: string,
+): Promise<string | null> {
+  const s = store.getState();
+  const body = rawBody.trim();
+  if (s.board?.id !== boardId || !body) return null;
+  const now = Date.now();
+  const comment: BoardComment = {
+    id: uuidv7(now),
+    board_id: boardId,
+    element_id: null,
+    x: null,
+    y: null,
+    parent_id: null,
+    ...where,
+    body,
+    author_id: (s.teamIds[boardId] && s.team?.info?.me?.id) || null,
+    resolved_at: null,
+    created_at: now,
+    updated_at: now,
+    deleted_at: null,
+  };
+  const { id, element_id, x, y, parent_id } = comment;
+  const changes = await s.mutate(
+    [
+      {
+        type: "create_board_comment",
+        comment: { id, board_id: boardId, element_id, x, y, parent_id, body },
+      },
+    ],
+    { upsert: { board_comments: [comment] } },
+  );
+  return changes ? id : null;
+}
+
+function updateBoardComment(
+  store: TaskStore,
+  id: string,
+  change: BoardCommentChange,
+  shown: Partial<BoardComment>,
+) {
+  const s = store.getState();
+  const comment = s.board_comments[id];
+  if (!comment) return Promise.resolve(null);
+  return s.mutate([{ type: "update_board_comment", id, changes: [change] }], {
+    upsert: { board_comments: [{ ...comment, ...shown, updated_at: Date.now() }] },
+  });
+}
+
+export function editBoardComment(store: TaskStore, id: string, rawBody: string) {
+  const body = rawBody.trim();
+  if (!body || body === store.getState().board_comments[id]?.body) return Promise.resolve(null);
+  return updateBoardComment(store, id, { body }, { body });
+}
+
+/** Resolves a thread, or opens it again. */
+export function resolveThread(store: TaskStore, id: string, resolved: boolean) {
+  const resolved_at = resolved ? Date.now() : null;
+  return updateBoardComment(store, id, { resolved }, { resolved_at });
+}
+
+/** Deletes a comment; the first of a thread takes its replies along. */
+export function deleteBoardComment(store: TaskStore, id: string) {
+  const s = store.getState();
+  if (!s.board_comments[id]) return Promise.resolve(null);
+  return s.mutate([{ type: "delete_board_comment", id }], { remove: { board_comments: [id] } });
+}
+
+/** Removes elements of the open board; what sat in a removed frame stays where it is. */
+export function deleteElements(store: TaskStore, boardId: string, ids: string[]) {
+  const s = store.getState();
+  const gone = new Set(ids.filter((id) => s.board_elements[id]));
+  if (s.board?.id !== boardId || !gone.size) return Promise.resolve(null);
+  const freed = Object.values(s.board_elements)
+    .filter((e) => e.frame_id && gone.has(e.frame_id) && !gone.has(e.id))
+    .map((e) => ({ ...e, frame_id: null }));
+  return s.mutate([{ type: "delete_board_elements", board_id: boardId, ids: [...gone] }], {
+    remove: { board_elements: [...gone] },
+    upsert: { board_elements: freed },
+  });
 }

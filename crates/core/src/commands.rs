@@ -12,10 +12,10 @@ use crate::model::{
     ViewScope, ViewSpec,
 };
 use crate::ops::{Batch, Change, Entity, OpKind};
-use crate::{files, query, rank};
+use crate::{boards, files, query, rank};
 
 /// A user action. Several commands sent together form one undoable batch.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Command {
@@ -263,6 +263,63 @@ pub enum Command {
     DeleteComment {
         id: Id,
     },
+    CreateBoardFolder {
+        folder: crate::boards::NewBoardFolder,
+    },
+    UpdateBoardFolder {
+        id: Id,
+        changes: Vec<crate::boards::BoardFolderChange>,
+    },
+    /// Moves the folder's boards and subfolders up one level, then deletes it.
+    DeleteBoardFolder {
+        id: Id,
+    },
+    /// Adds a board (ADR 043).
+    CreateBoard {
+        board: crate::boards::NewBoard,
+    },
+    UpdateBoard {
+        id: Id,
+        changes: Vec<crate::boards::BoardChange>,
+    },
+    /// Removes a board with everything on it; undo brings it back.
+    DeleteBoard {
+        id: Id,
+    },
+    /// Adds a board with a template's elements. A blank title is the template's.
+    CreateBoardFromTemplate {
+        template: crate::boards::BoardTemplate,
+        board: crate::boards::NewBoard,
+    },
+    /// Adds elements to a board: one gesture.
+    AddBoardElements {
+        board_id: Id,
+        elements: Vec<crate::boards::NewBoardElement>,
+    },
+    /// Changes elements of a board: one gesture. Elements deleted since are skipped.
+    UpdateBoardElements {
+        board_id: Id,
+        updates: Vec<crate::boards::BoardElementUpdate>,
+    },
+    /// Removes elements of a board; those already deleted are skipped. Connectors attached
+    /// to them stay, with a free end.
+    DeleteBoardElements {
+        board_id: Id,
+        ids: Vec<Id>,
+    },
+    /// Comments on a board, as the store's author: a thread, or a reply to one.
+    CreateBoardComment {
+        comment: crate::boards::NewBoardComment,
+    },
+    UpdateBoardComment {
+        id: Id,
+        changes: Vec<crate::boards::BoardCommentChange>,
+    },
+    /// Removes a comment, with its replies if it starts a thread; in a team space only its
+    /// author may. Undo brings it back.
+    DeleteBoardComment {
+        id: Id,
+    },
 }
 
 /// Longest comment, in characters.
@@ -383,7 +440,7 @@ pub enum TaskChange {
     Priority(Priority),
     DueDate(Option<IsoDate>),
     TodayOn(Option<IsoDate>),
-    /// Keeps the day plan out of the connected calendar, or sends it (ADR 043).
+    /// Keeps the day plan out of the connected calendar, or sends it (ADR 044).
     PlanSkipCalendar(bool),
     /// Keeps the due date out of the connected calendar, or sends it.
     DueSkipCalendar(bool),
@@ -507,13 +564,15 @@ pub enum ViewChange {
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct NewAttachment {
     pub id: Option<Id>,
-    /// The task, meeting or note it is attached to: exactly one of the three.
+    /// The task, meeting, note or board it is attached to: exactly one of the four.
     #[serde(default)]
     pub task_id: Option<Id>,
     #[serde(default)]
     pub meeting_id: Option<Id>,
     #[serde(default)]
     pub note_id: Option<Id>,
+    #[serde(default)]
+    pub board_id: Option<Id>,
     /// From `FileStore::put_*`.
     pub hash: String,
     /// Folders are stripped.
@@ -554,7 +613,7 @@ pub enum TimeBlockChange {
     StartAt(Timestamp),
     EndAt(Timestamp),
     Outcome(BlockOutcome),
-    /// Keeps the block out of the connected calendar, or sends it (ADR 043).
+    /// Keeps the block out of the connected calendar, or sends it (ADR 044).
     SkipCalendar(bool),
 }
 
@@ -729,6 +788,27 @@ pub(crate) fn run(b: &mut Batch<'_, '_>, command: Command) -> Result<()> {
         Command::CreateComment { comment } => create_comment(b, comment),
         Command::UpdateComment { id, body } => update_comment(b, &id, &body),
         Command::DeleteComment { id } => delete_comment(b, &id),
+        Command::CreateBoardFolder { folder } => boards::create_folder(b, folder),
+        Command::UpdateBoardFolder { id, changes } => boards::update_folder(b, &id, changes),
+        Command::DeleteBoardFolder { id } => boards::delete_folder(b, &id),
+        Command::CreateBoard { board } => boards::create_board(b, board),
+        Command::UpdateBoard { id, changes } => boards::update_board(b, &id, changes),
+        Command::DeleteBoard { id } => boards::delete_board(b, &id),
+        Command::AddBoardElements { board_id, elements } => {
+            boards::add_elements(b, &board_id, elements)
+        }
+        Command::UpdateBoardElements { board_id, updates } => {
+            boards::update_elements(b, &board_id, updates)
+        }
+        Command::DeleteBoardElements { board_id, ids } => {
+            boards::delete_elements(b, &board_id, ids)
+        }
+        Command::CreateBoardFromTemplate { template, board } => {
+            boards::create_from_template(b, template, board)
+        }
+        Command::CreateBoardComment { comment } => boards::create_comment(b, comment),
+        Command::UpdateBoardComment { id, changes } => boards::update_comment(b, &id, changes),
+        Command::DeleteBoardComment { id } => boards::delete_comment(b, &id),
     }
 }
 
@@ -1036,6 +1116,7 @@ fn delete_task(b: &mut Batch<'_, '_>, id: &str) -> Result<()> {
     let mut ids = vec![id.to_owned()];
     ids.extend(descendants(b, id)?);
     for task_id in ids {
+        boards::release_owned(b, "task_id", &task_id)?;
         b.apply(Change::new(
             Entity::Task,
             &task_id,
@@ -1201,6 +1282,7 @@ fn delete_project(b: &mut Batch<'_, '_>, id: &str) -> Result<()> {
             project.name
         )));
     }
+    boards::release_owned(b, "project_id", id)?;
     b.apply(Change::new(
         Entity::Project,
         id,
@@ -1306,6 +1388,7 @@ fn delete_epic(b: &mut Batch<'_, '_>, id: &str) -> Result<()> {
             json!({ "epic_id": null, "updated_at": b.now }),
         ))?;
     }
+    boards::release_owned(b, "epic_id", id)?;
     b.apply(Change::new(
         Entity::Epic,
         id,
@@ -1707,13 +1790,15 @@ enum Owner {
     Task(Id),
     Meeting(Id),
     Note(Id),
+    Board(Id),
 }
 
 fn attachment_owner(a: &crate::model::Attachment) -> Result<Owner> {
-    match (&a.task_id, &a.meeting_id, &a.note_id) {
-        (Some(task_id), None, None) => Ok(Owner::Task(task_id.clone())),
-        (None, Some(meeting_id), None) => Ok(Owner::Meeting(meeting_id.clone())),
-        (None, None, Some(note_id)) => Ok(Owner::Note(note_id.clone())),
+    match (&a.task_id, &a.meeting_id, &a.note_id, &a.board_id) {
+        (Some(task_id), None, None, None) => Ok(Owner::Task(task_id.clone())),
+        (None, Some(meeting_id), None, None) => Ok(Owner::Meeting(meeting_id.clone())),
+        (None, None, Some(note_id), None) => Ok(Owner::Note(note_id.clone())),
+        (None, None, None, Some(board_id)) => Ok(Owner::Board(board_id.clone())),
         _ => Err(Error::invalid(format!(
             "attachment {} has no single owner",
             a.id
@@ -1737,27 +1822,37 @@ fn touch_owner(b: &mut Batch<'_, '_>, owner: &Owner) -> Result<()> {
             OpKind::Update,
             json!({ "updated_at": b.now }),
         )),
+        Owner::Board(id) => b.apply(Change::new(
+            Entity::Board,
+            id,
+            OpKind::Update,
+            json!({ "updated_at": b.now }),
+        )),
     }
 }
 
-fn create_attachment(b: &mut Batch<'_, '_>, n: NewAttachment) -> Result<()> {
+pub(crate) fn create_attachment(b: &mut Batch<'_, '_>, n: NewAttachment) -> Result<()> {
     let id = client_id(n.id)?;
-    let owner = match (&n.task_id, &n.meeting_id, &n.note_id) {
-        (Some(task_id), None, None) => {
+    let owner = match (&n.task_id, &n.meeting_id, &n.note_id, &n.board_id) {
+        (Some(task_id), None, None, None) => {
             live_task(b, task_id)?;
             Owner::Task(task_id.clone())
         }
-        (None, Some(meeting_id), None) => {
+        (None, Some(meeting_id), None, None) => {
             live_meeting(b, meeting_id)?;
             Owner::Meeting(meeting_id.clone())
         }
-        (None, None, Some(note_id)) => {
+        (None, None, Some(note_id), None) => {
             crate::notes::live_note(b, note_id)?;
             Owner::Note(note_id.clone())
         }
+        (None, None, None, Some(board_id)) => {
+            boards::live_board(b, board_id)?;
+            Owner::Board(board_id.clone())
+        }
         _ => {
             return Err(Error::invalid(
-                "an attachment belongs to exactly one task, meeting or note",
+                "an attachment belongs to exactly one task, meeting, note or board",
             ));
         }
     };
@@ -1785,6 +1880,7 @@ fn create_attachment(b: &mut Batch<'_, '_>, n: NewAttachment) -> Result<()> {
             "task_id": n.task_id,
             "meeting_id": n.meeting_id,
             "note_id": n.note_id,
+            "board_id": n.board_id,
             "hash": n.hash,
             "name": name,
             "mime": mime,
@@ -2571,7 +2667,7 @@ fn check_estimate(minutes: Option<i64>) -> Result<()> {
     }
 }
 
-fn comment_body(body: &str) -> Result<String> {
+pub(crate) fn comment_body(body: &str) -> Result<String> {
     let body = non_empty("comment", body)?;
     if body.chars().count() > MAX_COMMENT_CHARS {
         return Err(Error::invalid(format!(
@@ -2766,14 +2862,14 @@ pub(crate) fn linked_task(b: &Batch<'_, '_>, id: &str) -> Result<()> {
     live_task(b, id).map(|_| ())
 }
 
-fn linked_project(b: &Batch<'_, '_>, id: &str) -> Result<()> {
+pub(crate) fn linked_project(b: &Batch<'_, '_>, id: &str) -> Result<()> {
     if b.linked.contains(id) {
         return Ok(());
     }
     live_project(b, id).map(|_| ())
 }
 
-fn linked_epic(b: &Batch<'_, '_>, id: &str) -> Result<()> {
+pub(crate) fn linked_epic(b: &Batch<'_, '_>, id: &str) -> Result<()> {
     if b.linked.contains(id) {
         return Ok(());
     }

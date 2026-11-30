@@ -59,6 +59,10 @@ pub enum EntityKind {
     TaskMark,
     Member,
     Comment,
+    BoardFolder,
+    Board,
+    BoardElement,
+    BoardComment,
 }
 
 /// What an op targets. `TaskTag` rows are links: `entity_id` is the task, the patch holds
@@ -84,6 +88,10 @@ pub(crate) enum Entity {
     TaskMark,
     Member,
     Comment,
+    BoardFolder,
+    Board,
+    BoardElement,
+    BoardComment,
 }
 
 impl Entity {
@@ -108,6 +116,10 @@ impl Entity {
             Self::TaskMark => "task_mark",
             Self::Member => "member",
             Self::Comment => "comment",
+            Self::BoardFolder => "board_folder",
+            Self::Board => "board",
+            Self::BoardElement => "board_element",
+            Self::BoardComment => "board_comment",
         }
     }
 
@@ -132,6 +144,10 @@ impl Entity {
             "task_mark" => Self::TaskMark,
             "member" => Self::Member,
             "comment" => Self::Comment,
+            "board_folder" => Self::BoardFolder,
+            "board" => Self::Board,
+            "board_element" => Self::BoardElement,
+            "board_comment" => Self::BoardComment,
             other => return Err(Error::invalid(format!("unknown op entity '{other}'"))),
         })
     }
@@ -157,6 +173,10 @@ impl Entity {
             Self::TaskMark => "task_marks",
             Self::Member => "members",
             Self::Comment => "comments",
+            Self::BoardFolder => "board_folders",
+            Self::Board => "boards",
+            Self::BoardElement => "board_elements",
+            Self::BoardComment => "board_comments",
         }
     }
 
@@ -247,6 +267,7 @@ impl Entity {
                 "task_id",
                 "meeting_id",
                 "note_id",
+                "board_id",
                 "hash",
                 "name",
                 "mime",
@@ -386,6 +407,74 @@ impl Entity {
                 "updated_at",
                 "deleted_at",
             ],
+            Self::BoardFolder => &[
+                "id",
+                "name",
+                "parent_id",
+                "rank",
+                "created_at",
+                "updated_at",
+                "deleted_at",
+            ],
+            Self::Board => &[
+                "id",
+                "title",
+                "folder_id",
+                "project_id",
+                "epic_id",
+                "task_id",
+                "background",
+                "is_template",
+                "rank",
+                "created_at",
+                "updated_at",
+                "deleted_at",
+            ],
+            Self::BoardElement => &[
+                "id",
+                "board_id",
+                "kind",
+                "rank",
+                "frame_id",
+                "x",
+                "y",
+                "w",
+                "h",
+                "rotation",
+                "shape",
+                "stroke_color",
+                "fill_color",
+                "stroke_width",
+                "font_size",
+                "text_align",
+                "style",
+                "text",
+                "points",
+                "ref_id",
+                "from_id",
+                "from_anchor",
+                "to_id",
+                "to_anchor",
+                "locked",
+                "author_id",
+                "created_at",
+                "updated_at",
+                "deleted_at",
+            ],
+            Self::BoardComment => &[
+                "id",
+                "board_id",
+                "element_id",
+                "x",
+                "y",
+                "parent_id",
+                "body",
+                "author_id",
+                "resolved_at",
+                "created_at",
+                "updated_at",
+                "deleted_at",
+            ],
         }
     }
 
@@ -409,6 +498,10 @@ impl Entity {
             Self::TaskMark => EntityKind::TaskMark,
             Self::Member => EntityKind::Member,
             Self::Comment => EntityKind::Comment,
+            Self::BoardFolder => EntityKind::BoardFolder,
+            Self::Board => EntityKind::Board,
+            Self::BoardElement => EntityKind::BoardElement,
+            Self::BoardComment => EntityKind::BoardComment,
         }
     }
 }
@@ -498,6 +591,9 @@ pub(crate) struct Batch<'t, 'c> {
     /// The user writing this batch (ADR 033): recorded on every op. `None` in a personal
     /// space.
     pub author: Option<Id>,
+    /// A create whose row is here, deleted, brings it back as the create describes it
+    /// (ADR 043): what was shared to the team, taken back with an undo, and shared again.
+    pub revive: bool,
 }
 
 impl<'t, 'c> Batch<'t, 'c> {
@@ -517,6 +613,7 @@ impl<'t, 'c> Batch<'t, 'c> {
             last_seq: None,
             linked: HashSet::new(),
             author: None,
+            revive: false,
         }
     }
 
@@ -531,9 +628,13 @@ impl<'t, 'c> Batch<'t, 'c> {
         let Change {
             entity,
             entity_id,
-            kind,
-            patch,
+            mut kind,
+            mut patch,
         } = change;
+        if self.revive && kind == OpKind::Create && self.comes_back(entity, &entity_id)? {
+            kind = OpKind::Restore;
+            patch = self.whole_row(entity, &entity_id, patch)?;
+        }
         let allowed = entity.columns();
         if let Some(bad) = patch.keys().find(|k| !allowed.contains(&k.as_str())) {
             return Err(Error::invalid(format!(
@@ -627,6 +728,53 @@ impl<'t, 'c> Batch<'t, 'c> {
         self.last_seq = Some(self.tx.last_insert_rowid());
         self.touched.insert((entity.kind(), entity_id));
         Ok(())
+    }
+
+    /// Whether a row is here to bring back: deleted, or an element an undo left alone on a
+    /// deleted board, as a teammate had deleted and restored it.
+    fn comes_back(&self, entity: Entity, id: &str) -> Result<bool> {
+        if entity == Entity::TaskTag || !entity.columns().contains(&"deleted_at") {
+            return Ok(false);
+        }
+        let row = read_row(self.tx, entity, id, &["deleted_at"])?;
+        Ok(row
+            .is_some_and(|row| entity == Entity::BoardElement || row["deleted_at"] != Value::Null))
+    }
+
+    /// A create's patch with the columns it leaves out at their defaults, where the row
+    /// holds something else: the row as the create alone would have made it.
+    fn whole_row(&self, entity: Entity, id: &str, mut patch: Patch) -> Result<Patch> {
+        let mut stmt = self
+            .tx
+            .prepare_cached("SELECT name, dflt_value, \"notnull\" FROM pragma_table_info(?1)")?;
+        let defaults = stmt
+            .query_map([entity.table()], |r| {
+                Ok((r.get::<_, String>(0)?, r.get(1)?, r.get(2)?))
+            })?
+            .collect::<rusqlite::Result<Vec<(String, Option<String>, bool)>>>()?;
+        let columns = entity.columns();
+        let current = read_row(self.tx, entity, id, columns)?.unwrap_or_default();
+        for (name, default, required) in defaults {
+            if name == "id" || patch.contains_key(&name) || !columns.contains(&name.as_str()) {
+                continue;
+            }
+            let value = match default {
+                None if required => continue,
+                None => Value::Null,
+                Some(literal) => match literal.strip_prefix('\'') {
+                    Some(text) => Value::String(text.trim_end_matches('\'').replace("''", "'")),
+                    None => serde_json::from_str(&literal.to_lowercase()).unwrap_or(Value::Null),
+                },
+            };
+            let same = match (current.get(&name).and_then(Value::as_f64), value.as_f64()) {
+                (Some(a), Some(b)) => a == b,
+                _ => current.get(&name) == Some(&value),
+            };
+            if !same {
+                patch.insert(name, value);
+            }
+        }
+        Ok(patch)
     }
 
     /// Current values of the patched columns: the op's inverse.

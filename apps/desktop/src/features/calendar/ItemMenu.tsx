@@ -1,6 +1,6 @@
 // The right-click menu of a task's items on the calendar (time blocks, day plans and
 // deadlines): open the task, grey the item out or show it normally again, keep it out of the
-// connected calendar or send it there (ADR 043).
+// connected calendar or send it there (ADR 044).
 
 // Eye, EyeOff, CalendarOff and CalendarCheck have no glyph in the app's icon set yet.
 import { CalendarCheck, CalendarOff, Eye, EyeOff } from "lucide-react";

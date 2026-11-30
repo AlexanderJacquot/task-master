@@ -10,6 +10,7 @@ import { RegionZoomContext } from "../../lib/zoom";
 import type { AppSearch } from "../../router";
 import type { NewTaskInput } from "../../store/actions";
 import { useStoreState } from "../../store/context";
+import { NewBoardHost } from "../boards/NewBoardHost";
 import { CaptureBox } from "../capture/CaptureBox";
 import { AssetLab } from "../ornaments/AssetLab";
 import { FaviconSync, MainDecor } from "../ornaments/Ornaments";
@@ -18,6 +19,7 @@ import { RecordingBar } from "../scribe/Recording";
 import { SIDEBAR_WIDTH, Sidebar } from "../sidebar/Sidebar";
 import { useProjectOrder } from "../sidebar/useProjectOrder";
 import { TaskDetail } from "../task-detail/TaskDetail";
+import { ShareHost } from "../team/ShareHost";
 import { ErrorToast } from "./ErrorToast";
 import { type ShellActions, ShellContext } from "./shellContext";
 import { customTitleBarStyle, TitleBar, tauriWindowControls } from "./TitleBar";
@@ -172,6 +174,8 @@ export function Layout() {
           )}
         </ZoomRegion>
         <ErrorToast />
+        <ShareHost />
+        <NewBoardHost />
         {import.meta.env.DEV && <AssetLab />}
         <FaviconSync />
         <CommandPalette open={palette} onOpenChange={setPalette} />

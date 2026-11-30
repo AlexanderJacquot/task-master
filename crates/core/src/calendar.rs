@@ -385,7 +385,7 @@ struct Local {
 
 /// The pushable state of `block:<id>`, `plan:<task id>`, `due:<task id>` or
 /// `meeting:<id>`; `None` when it should not be in the calendar (deleted, cancelled or
-/// missed, no longer planned or due, kept out by the user (ADR 043), a meeting still being
+/// missed, no longer planned or due, kept out by the user (ADR 044), a meeting still being
 /// recorded).
 fn local_item(conn: &Connection, key: &str) -> Result<Option<Local>> {
     let Some((kind, id)) = key.split_once(':') else {

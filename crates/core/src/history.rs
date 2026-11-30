@@ -17,13 +17,17 @@ pub(crate) fn invert_batch(b: &mut Batch<'_, '_>, batch_id: &str, guarded: bool)
             let tag_link = op.entity == ops::Entity::TaskTag;
             for field in ops::clock_fields(op.entity, &patch) {
                 let clock = ops::field_clock(b.tx, op.entity, &op.entity_id, field)?;
-                if clock.as_deref() == Some(op.hlc.as_str()) && tag_link {
+                // A create may leave fields out (a board element's `deleted_at`): while
+                // nobody wrote one since, it is still as the create made it.
+                let latest = match &clock {
+                    Some(clock) => *clock == op.hlc,
+                    None => op.kind == ops::OpKind::Create,
+                };
+                if latest && tag_link {
                     kept = patch.clone();
                     break;
                 }
-                if clock.as_deref() == Some(op.hlc.as_str())
-                    && let Some(value) = patch.get(field)
-                {
+                if latest && let Some(value) = patch.get(field) {
                     kept.insert(field.to_owned(), value.clone());
                 }
             }

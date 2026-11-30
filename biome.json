@@ -19,6 +19,37 @@
       "preset": "recommended"
     }
   },
+  "overrides": [
+    {
+      "includes": ["apps/desktop/src/features/boards/engine/**"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "patterns": [
+                  {
+                    "group": [
+                      "react",
+                      "react-dom",
+                      "react/**",
+                      "@tauri-apps/**",
+                      "zustand",
+                      "**/store/**",
+                      "**/bindings",
+                      "**/lib/api"
+                    ],
+                    "message": "The board engine also runs outside the app (ADR 043): no React, Tauri or store."
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    }
+  ],
   "assist": {
     "actions": {
       "source": {

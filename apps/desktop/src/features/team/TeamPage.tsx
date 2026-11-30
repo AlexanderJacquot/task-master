@@ -5,6 +5,7 @@ import { useNavigate } from "@tanstack/react-router";
 import { Plus } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { cx, FOCUS, INPUT } from "../../components/ui";
+import { boardTitle } from "../../lib/boards";
 import { formatAgo, isoDate } from "../../lib/dates";
 import {
   initials,
@@ -14,10 +15,11 @@ import {
   memberName,
   teamWork,
 } from "../../lib/team";
-import type { Member, Note, Notice, Task } from "../../lib/types";
+import type { Member, Notice, Task } from "../../lib/types";
 import type { ViewContext } from "../../lib/views";
 import { createTask } from "../../store/actions";
 import { useStoreState, useTaskStore } from "../../store/context";
+import type { Entities } from "../../store/store";
 import { useOpenTask } from "../shell/useOpenTask";
 
 export default function TeamPage() {
@@ -93,7 +95,15 @@ export default function TeamPage() {
 }
 
 /** What a notice is about, in words: "mentioned you on <title>" and so on. */
-function noticeText(n: Notice, tasks: Record<string, Task>, notes: Record<string, Note>) {
+function noticeText(
+  n: Notice,
+  { tasks, notes, boards }: Pick<Entities, "tasks" | "notes" | "boards">,
+) {
+  const board = n.board_id ? boards[n.board_id] : undefined;
+  if (board) {
+    const verb = n.kind === "reply" ? " answered you on " : " mentioned you on ";
+    return { verb, title: boardTitle(board) };
+  }
   if (n.note_id)
     return { verb: " mentioned you in ", title: notes[n.note_id]?.title || "Untitled" };
   const title = (n.task_id && tasks[n.task_id]?.title) || "";
@@ -101,7 +111,7 @@ function noticeText(n: Notice, tasks: Record<string, Task>, notes: Record<string
   return { verb: n.comment_id ? " mentioned you on " : " mentioned you in ", title };
 }
 
-/** Mentions and assignments by teammates (ADR 033, T5), newest first. */
+/** Mentions, replies and assignments by teammates (ADR 033, T5), newest first. */
 function ForYou({
   notices,
   members,
@@ -114,8 +124,12 @@ function ForYou({
   const open = useOpenTask();
   const navigate = useNavigate();
   const notes = useStoreState((s) => s.notes);
+  const boards = useStoreState((s) => s.boards);
   const shown = notices
-    .filter((n) => (n.note_id ? notes[n.note_id] : n.task_id && tasks[n.task_id]))
+    .filter((n) => {
+      if (n.board_id) return boards[n.board_id];
+      return n.note_id ? notes[n.note_id] : n.task_id && tasks[n.task_id];
+    })
     .slice(0, 8);
   if (!shown.length) return null;
   return (
@@ -126,13 +140,19 @@ function ForYou({
       <h2 className="mb-1 text-[12px] font-medium tracking-wide text-ink-3 uppercase">For you</h2>
       <ul className="flex flex-col gap-px">
         {shown.map((n) => {
-          const { verb, title } = noticeText(n, tasks, notes);
+          const { verb, title } = noticeText(n, { tasks, notes, boards });
           return (
             <li key={n.seq}>
               <button
                 type="button"
                 onClick={() => {
-                  if (n.note_id) {
+                  if (n.board_id) {
+                    void navigate({
+                      to: "/board/$boardId",
+                      params: { boardId: n.board_id },
+                      search: n.thread_id ? { thread: n.thread_id } : {},
+                    });
+                  } else if (n.note_id) {
                     void navigate({
                       to: "/note/$noteId",
                       params: { noteId: n.note_id },

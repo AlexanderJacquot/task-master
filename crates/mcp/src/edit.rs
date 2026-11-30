@@ -487,6 +487,7 @@ impl TaskServer {
                 task_id: owner.task_id(),
                 meeting_id: None,
                 note_id: owner.note_id(),
+                board_id: None,
                 hash: stored.hash,
                 name,
                 mime: None,

@@ -8,6 +8,9 @@ import type {
   AgentSession,
   AgentSettings,
   AgentStart,
+  BoardCard,
+  BoardContent,
+  BoardHit,
   CalendarEvent,
   CalendarStatus,
   Capture,
@@ -19,6 +22,7 @@ import type {
   EventRange,
   GitInfo,
   JoinMode,
+  LiveUpdate,
   McpSetup,
   NoteHit,
   Notice,
@@ -64,6 +68,8 @@ export interface Api {
   teamSnapshot?(): Promise<Snapshot | null>;
   /** Moves a personal project to the team space (ADR 033). */
   shareProject?(projectId: string): Promise<Changes>;
+  /** Moves a personal board there, with the projects of its cards that go along (ADR 043). */
+  shareBoard?(boardId: string, projectIds: string[]): Promise<Changes>;
   /** Mentions and assignments by teammates after op `after`, newest first (ADR 033). */
   teamNotices?(after: number, limit: number): Promise<Notice[]>;
   undo(): Promise<Changes | null>;
@@ -78,6 +84,14 @@ export interface Api {
   searchTranscripts?(text: string, limit: number): Promise<TranscriptHit[]>;
   /** Notes matching every word of their title or body, best first (ADR 032). */
   searchNotes?(text: string, limit: number): Promise<NoteHit[]>;
+  /** Boards matching every word, by title, then by an element's text (ADR 043). */
+  searchBoards?(text: string, limit: number): Promise<BoardHit[]>;
+  /** Everything on a board; absent in tests that do not need it. */
+  boardElements?(boardId: string): Promise<BoardContent>;
+  /** The boards with a card of a task or note. */
+  boardsShowing?(refId: string): Promise<BoardCard[]>;
+  /** What changed on a board since an earlier read's `head`. */
+  boardChanges?(boardId: string, afterSeq: number): Promise<BoardContent>;
   onChanged(handler: (event: Changed) => void): Promise<() => void>;
   /** Attachments and links; absent where there is no file system (some tests). */
   files?: FilesApi;
@@ -87,7 +101,32 @@ export interface Api {
   sync?: SyncApi;
   /** Claude Code sessions (ADR 017); absent in tests that do not need it. */
   agents?: AgentsApi;
+  /** The live layer of team boards (ADR 043); absent in tests that do not need it. */
+  live?: LiveApi;
 }
+
+/** What the others on a team board are doing right now; nothing of it is stored. */
+export interface LiveApi {
+  /** Joins a board's live layer, leaving the one joined before. Goes on trying. */
+  join(boardId: string): Promise<void>;
+  /** Sends frames (a JSON array); done when the server has them. */
+  send(boardId: string, frames: string): Promise<void>;
+  leave(boardId: string): Promise<void>;
+  onUpdate(handler: (update: LiveUpdate) => void): Promise<() => void>;
+}
+
+export const tauriLive: LiveApi = {
+  join: async (boardId) => {
+    await unwrap(commands.liveJoin(boardId));
+  },
+  send: async (boardId, frames) => {
+    await unwrap(commands.liveSend(boardId, frames));
+  },
+  leave: async (boardId) => {
+    await commands.liveLeave(boardId);
+  },
+  onUpdate: (handler) => events.liveUpdate.listen((event) => handler(event.payload)),
+};
 
 /** Claude Code sessions started from tasks, their settings and project folders. */
 export interface AgentsApi {
@@ -288,6 +327,7 @@ export const tauriApi: Api = {
   execute: (list, space) => unwrap(commands.execute(list, space ?? null)),
   teamSnapshot: () => unwrap(commands.teamSnapshot()),
   shareProject: (projectId) => unwrap(commands.shareProject(projectId)),
+  shareBoard: (boardId, projectIds) => unwrap(commands.shareBoard(boardId, projectIds)),
   teamNotices: (after, limit) => unwrap(commands.teamNotices(after, limit)),
   undo: () => unwrap(commands.undo()),
   redo: () => unwrap(commands.redo()),
@@ -297,9 +337,14 @@ export const tauriApi: Api = {
   transcript: (meetingId) => unwrap(commands.meetingTranscript(meetingId)),
   searchTranscripts: (text, limit) => unwrap(commands.searchTranscripts(text, limit)),
   searchNotes: (text, limit) => unwrap(commands.searchNotes(text, limit)),
+  searchBoards: (text, limit) => unwrap(commands.searchBoards(text, limit)),
+  boardElements: (boardId) => unwrap(commands.boardElements(boardId)),
+  boardsShowing: (refId) => unwrap(commands.boardsShowing(refId)),
+  boardChanges: (boardId, afterSeq) => unwrap(commands.boardChanges(boardId, afterSeq)),
   onChanged: (handler) => events.storeChanged.listen((event) => handler(event.payload)),
   files: tauriFiles,
   calendar: tauriCalendar,
   sync: tauriSync,
   agents: tauriAgents,
+  live: tauriLive,
 };

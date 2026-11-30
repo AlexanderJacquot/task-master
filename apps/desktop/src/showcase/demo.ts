@@ -1,6 +1,7 @@
 // Sample data for the demo page (README screenshots). Development only.
-import type { Epic, Project, Snapshot, Tag, Task } from "../lib/types";
-import { note, noteFolder, STATUS, snapshot, task } from "../test/fixtures";
+import { makeElement } from "../features/boards/engine/make";
+import type { BoardElement, Epic, Project, Snapshot, Tag, Task } from "../lib/types";
+import { board, note, noteFolder, STATUS, snapshot, task } from "../test/fixtures";
 
 const day = 86_400_000;
 const now = Date.now();
@@ -245,5 +246,45 @@ export const notes = [
 ];
 
 export function demoSnapshot(): Snapshot {
-  return snapshot({ tasks, projects, epics, tags, notes, note_folders: [siteFolder] });
+  return snapshot({
+    tasks,
+    projects,
+    epics,
+    tags,
+    notes,
+    note_folders: [siteFolder],
+    boards: [demoBoard],
+  });
+}
+
+const demoBoard = board({ title: "Launch brainstorm" });
+
+/** What is on the demo board. */
+export function demoBoardElements(boardId: string): BoardElement[] {
+  if (boardId !== demoBoard.id) return [];
+  const frame = makeElement(boardId, "frame", { x: 0, y: 0, w: 760, h: 420 }, "Zz", {
+    text: "Ideas",
+  });
+  const make = (
+    kind: BoardElement["kind"],
+    x: number,
+    y: number,
+    w: number,
+    h: number,
+    i: number,
+    over: Partial<BoardElement>,
+  ) => makeElement(boardId, kind, { x, y, w, h }, `a${i}`, { frame_id: frame.id, ...over });
+  return [
+    frame,
+    make("sticky", 40, 60, 180, 140, 0, { text: "Invite the beta group", fill_color: "yellow" }),
+    make("sticky", 250, 60, 180, 140, 1, { text: "Changelog page", fill_color: "green" }),
+    make("sticky", 460, 60, 180, 140, 2, {
+      text: "Short demo video",
+      fill_color: "pink",
+      rotation: 0.06,
+    }),
+    make("shape", 40, 260, 200, 110, 3, { text: "Decide", shape: "diamond", fill_color: "blue" }),
+    make("shape", 290, 260, 200, 110, 4, { text: "Ship", shape: "round", fill_color: "white" }),
+    make("text", 530, 290, 200, 52, 5, { text: "Everything else waits for the next one" }),
+  ];
 }

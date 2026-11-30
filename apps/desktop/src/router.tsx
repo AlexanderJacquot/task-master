@@ -11,6 +11,7 @@ import { lazy, Suspense } from "react";
 import { MoreIcon as MoreHorizontal } from "./components/TaskIcons";
 import { IconButton } from "./components/ui";
 import { AgentsPage } from "./features/agents/AgentsPage";
+import { useDuplicateBoard, useFromTemplate, useSaveAsTemplate } from "./features/boards/useBoards";
 import { CalendarPage } from "./features/calendar/CalendarPage";
 import { LineagePage, SavedLineagePage } from "./features/lineage/LineagePage";
 import { MetricsPage } from "./features/metrics/MetricsPage";
@@ -23,6 +24,7 @@ import { MeetingPage } from "./features/scribe/MeetingPage";
 import { ScribePage } from "./features/scribe/ScribePage";
 import { SettingsPage } from "./features/settings/SettingsPage";
 import { Layout } from "./features/shell/Layout";
+import { useOpenTask } from "./features/shell/useOpenTask";
 import { SavedViewPage, ViewPage } from "./features/shell/ViewPage";
 import { TaskPage } from "./features/task-detail/TaskDetail";
 import { TodayPage } from "./features/today/TodayPage";
@@ -30,6 +32,8 @@ import { useStoreState } from "./store/context";
 
 // The team's screens load only on a team server (ADR 033).
 const TeamPage = lazy(() => import("./features/team/TeamPage"));
+// The board and its engine load when a board is opened (ADR 043).
+const BoardPage = lazy(() => import("./features/boards/BoardPage"));
 
 export type AppSearch = { task?: string; plan?: "1"; focus?: "description" };
 
@@ -136,6 +140,48 @@ const noteRoute = createRoute({
   component: function NoteView() {
     const { noteId } = noteRoute.useParams();
     return <NotePage key={noteId} noteId={noteId} />;
+  },
+});
+
+const boardRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "board/$boardId",
+  // ?element=<element id> opens on that element (a search result), ?thread=<comment id> on that
+  // thread (a notice).
+  validateSearch: (search: Record<string, unknown>): { element?: string; thread?: string } => ({
+    ...(typeof search.element === "string" && search.element && { element: search.element }),
+    ...(typeof search.thread === "string" && search.thread && { thread: search.thread }),
+  }),
+  component: function BoardRouteView() {
+    const { boardId } = boardRoute.useParams();
+    const { element, thread } = boardRoute.useSearch();
+    const duplicate = useDuplicateBoard();
+    const saveAsTemplate = useSaveAsTemplate();
+    const fromTemplate = useFromTemplate();
+    const openTask = useOpenTask();
+    const navigate = useNavigate();
+    return (
+      <Suspense fallback={null}>
+        <BoardPage
+          key={boardId}
+          boardId={boardId}
+          {...(element && { element })}
+          {...(thread && { thread })}
+          nav={{
+            duplicate: () => void duplicate(boardId),
+            saveAsTemplate: () => void saveAsTemplate(boardId),
+            useTemplate: () => void fromTemplate(boardId),
+            openTask,
+            openNote: (noteId) =>
+              void navigate({ to: "/note/$noteId", params: { noteId }, search: {} }),
+            openProject: (projectId) =>
+              void navigate({ to: "/project/$projectId", params: { projectId }, search: {} }),
+            openEpic: (epicId) =>
+              void navigate({ to: "/epic/$epicId", params: { epicId }, search: {} }),
+          }}
+        />
+      </Suspense>
+    );
   },
 });
 
@@ -267,6 +313,7 @@ const routeTree = rootRoute.addChildren([
   scribeRoute,
   meetingRoute,
   noteRoute,
+  boardRoute,
   allRoute,
   projectRoute,
   epicRoute,

@@ -36,7 +36,8 @@ const MIGRATIONS: &[M<'static>] = &[
     M::up(include_str!("../migrations/0022_comments.sql")),
     M::up(include_str!("../migrations/0023_meeting_show_as.sql")),
     M::up(include_str!("../migrations/0024_nested_note_folders.sql")),
-    M::up(include_str!("../migrations/0025_calendar_skip.sql")),
+    M::up(include_str!("../migrations/0025_boards.sql")),
+    M::up(include_str!("../migrations/0026_calendar_skip.sql")),
 ];
 
 pub(crate) fn migrations() -> Migrations<'static> {
@@ -374,6 +375,45 @@ mod tests {
         assert!(
             conn.execute("UPDATE note_folders SET parent_id = 'missing'", [])
                 .is_err()
+        );
+    }
+
+    #[test]
+    fn boards_migration_keeps_attachments_and_their_one_owner() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        configure(&conn).unwrap();
+        migrations().to_version(&mut conn, 24).unwrap();
+        conn.execute_batch(
+            "INSERT INTO notes (id, title, rank, created_at, updated_at)
+               VALUES ('n', 'Kept', 'a0', 1, 1);
+             INSERT INTO attachments (id, note_id, hash, name, mime, size, created_at, updated_at)
+               VALUES ('a', 'n', 'h', 'x.png', 'image/png', 3, 1, 2);",
+        )
+        .unwrap();
+        migrations().to_latest(&mut conn).unwrap();
+        let row: (Option<String>, Option<String>, String, i64) = conn
+            .query_row(
+                "SELECT note_id, board_id, name, updated_at FROM attachments",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )
+            .unwrap();
+        assert_eq!(row, (Some("n".into()), None, "x.png".into(), 2));
+        conn.execute_batch(
+            "INSERT INTO boards (id, rank, created_at, updated_at) VALUES ('b', 'a0', 1, 1);
+             INSERT INTO attachments (id, board_id, hash, name, mime, size, created_at, updated_at)
+               VALUES ('c', 'b', 'h', 'y.png', 'image/png', 3, 1, 1);",
+        )
+        .unwrap();
+        assert!(
+            conn.execute("UPDATE attachments SET note_id = 'n' WHERE id = 'c'", [])
+                .is_err(),
+            "two owners"
+        );
+        assert!(
+            conn.execute("UPDATE boards SET task_id = 't', epic_id = 'e'", [])
+                .is_err(),
+            "a board has at most one owner"
         );
     }
 
