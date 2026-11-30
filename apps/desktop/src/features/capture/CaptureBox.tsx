@@ -5,6 +5,7 @@ import { formatDue, isoDate } from "../../lib/dates";
 import type { Capture } from "../../lib/types";
 import { captureTask, missingContainers, type NewTaskInput } from "../../store/actions";
 import { useApi, useTaskStore } from "../../store/context";
+import { type CapturePick, CapturePickers, defaultsWithPick, withPick } from "./CapturePickers";
 
 export const CAPTURE_HINT = "#tag  @Project  +epic:Name  !high  ^fri";
 
@@ -58,7 +59,8 @@ function Preview({ capture, today }: { capture: Capture; today: string }) {
 
 /**
  * The capture input used everywhere (every view and the quick-capture window): plain text
- * plus inline markers, previewed live. An unknown project or epic needs a second Enter.
+ * plus inline markers, previewed live. An unknown project or epic needs a second Enter. The
+ * large variants also pick the project and epic from lists (a new epic can be made there).
  */
 export const CaptureBox = forwardRef<
   HTMLInputElement,
@@ -89,6 +91,7 @@ export const CaptureBox = forwardRef<
   const [capture, setCapture] = useState<Capture | null>(null);
   const [confirming, setConfirming] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [pick, setPick] = useState<CapturePick>({});
   const seq = useRef(0);
   const today = isoDate();
 
@@ -124,8 +127,9 @@ export const CaptureBox = forwardRef<
       setConfirming(true);
       return;
     }
-    const id = await captureTask(store, result, p.defaults);
+    const id = await captureTask(store, withPick(result, pick), defaultsWithPick(p.defaults, pick));
     setText("");
+    setPick({});
     setCapture(null);
     setConfirming(false);
     if (id) p.onCaptured?.(id, { open, timer: timer && !!p.withTimer });
@@ -137,7 +141,14 @@ export const CaptureBox = forwardRef<
   const big = variant !== "inline";
 
   return (
-    <div className={cx("flex flex-col", big ? "gap-0" : "gap-1.5", p.className)}>
+    <div
+      className={cx(
+        "flex flex-col",
+        big ? "gap-0" : "gap-1.5",
+        variant === "window" && "min-h-0 flex-1",
+        p.className,
+      )}
+    >
       <div
         className={cx(
           "flex items-center gap-3",
@@ -187,6 +198,16 @@ export const CaptureBox = forwardRef<
           </Button>
         )}
       </div>
+      {big && (
+        <div className="px-4 pt-2.5">
+          <CapturePickers
+            capture={text.trim() ? capture : null}
+            defaults={p.defaults}
+            pick={pick}
+            onPick={setPick}
+          />
+        </div>
+      )}
       <div className={cx("flex flex-col gap-1.5", big && "px-5 py-3", !big && "px-1")}>
         {capture && text.trim() && hasMarkers(capture) ? (
           <Preview capture={capture} today={today} />
@@ -205,7 +226,7 @@ export const CaptureBox = forwardRef<
         )}
       </div>
       {big && (
-        <div className="flex items-center gap-2.5 border-t border-line bg-hover/50 px-5 py-3 text-[12.5px] text-ink-3">
+        <div className="mt-auto flex items-center gap-2.5 border-t border-line bg-hover/50 px-5 py-3 text-[12.5px] text-ink-3">
           <span className="flex-1">
             {p.footer ?? "Enter adds · Shift+Enter adds and opens · Esc closes"}
           </span>

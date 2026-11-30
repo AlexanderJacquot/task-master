@@ -1,7 +1,8 @@
 // The order of the sidebar's entries and which ones are hidden, remembered per machine.
 // Two lists: the pages at the top (Inbox, Today, ...) and the sections below them
 // (Projects, Epics, ...). Pages are reordered by dragging them in the sidebar; both lists
-// are ordered and shown or hidden in Settings → Sidebar.
+// are ordered and shown or hidden in Settings → Sidebar, which also says where the running
+// timers show.
 
 import { create } from "zustand";
 
@@ -35,16 +36,23 @@ export interface SidebarList<T extends string> {
   hidden: T[];
 }
 
-export interface SidebarLayout {
+/** Running timers: under the New task button, or at the bottom above Settings. */
+export type TimerPlace = "top" | "bottom";
+
+interface SidebarLists {
   pages: SidebarList<SidebarPage>;
   sections: SidebarList<SidebarSection>;
 }
 
-export type SidebarListKey = keyof SidebarLayout;
+export interface SidebarLayout extends SidebarLists {
+  timers: TimerPlace;
+}
+
+export type SidebarListKey = keyof SidebarLists;
 
 const KEY = "task-master.sidebar-layout";
 
-const DEFAULTS: { [K in SidebarListKey]: readonly SidebarLayout[K]["order"][number][] } = {
+const DEFAULTS: { [K in SidebarListKey]: readonly SidebarLists[K]["order"][number][] } = {
   pages: SIDEBAR_PAGES.map((p) => p.id),
   sections: SIDEBAR_SECTIONS.map((s) => s.id),
 };
@@ -53,6 +61,7 @@ export function defaultLayout(): SidebarLayout {
   return {
     pages: { order: [...DEFAULTS.pages], hidden: [] },
     sections: { order: [...DEFAULTS.sections], hidden: [] },
+    timers: "bottom",
   };
 }
 
@@ -82,7 +91,9 @@ function normalizeList<T extends string>(
 }
 
 export function loadLayout(): SidebarLayout {
-  let saved: Partial<Record<SidebarListKey, { order?: unknown; hidden?: unknown }>> = {};
+  let saved: Partial<Record<SidebarListKey, { order?: unknown; hidden?: unknown }>> & {
+    timers?: unknown;
+  } = {};
   try {
     saved = JSON.parse(localStorage.getItem(KEY) ?? "{}") ?? {};
   } catch {
@@ -91,6 +102,7 @@ export function loadLayout(): SidebarLayout {
   return {
     pages: normalizeList(DEFAULTS.pages, saved.pages),
     sections: normalizeList(DEFAULTS.sections, saved.sections),
+    timers: saved.timers === "top" ? "top" : "bottom",
   };
 }
 
@@ -122,6 +134,7 @@ interface SidebarLayoutStore {
   layout: SidebarLayout;
   move(list: SidebarListKey, id: string, over: string): void;
   setHidden(list: SidebarListKey, id: string, hidden: boolean): void;
+  setTimers(place: TimerPlace): void;
   reset(): void;
 }
 
@@ -143,6 +156,9 @@ export const useSidebarLayout = create<SidebarLayoutStore>((set, get) => {
       const current = layout[list] as SidebarList<string>;
       const others = current.hidden.filter((h) => h !== id);
       update({ ...layout, [list]: { ...current, hidden: hidden ? [...others, id] : others } });
+    },
+    setTimers(timers) {
+      update({ ...get().layout, timers });
     },
     reset() {
       try {

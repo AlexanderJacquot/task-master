@@ -915,9 +915,10 @@ export async function captureTask(
         lastRank(Object.values(s.epics), () => true),
         null,
       );
+      // The task's project is the new epic's home.
       const epic: Epic = {
         id: uuidv7(now),
-        project_id: null,
+        project_id: projectId,
         name: capture.epic.name,
         description: null,
         target_date: null,
@@ -929,7 +930,15 @@ export async function captureTask(
         updated_at: now,
         deleted_at: null,
       };
-      commands.push({ type: "create_epic", epic: { id: epic.id, name: epic.name, rank } });
+      commands.push({
+        type: "create_epic",
+        epic: {
+          id: epic.id,
+          name: epic.name,
+          rank,
+          ...(projectId && { project_id: projectId }),
+        },
+      });
       upsert.epics.push(epic);
       epicId = epic.id;
     }
@@ -940,6 +949,8 @@ export async function captureTask(
     title,
     project_id: projectId,
     epic_id: epicId,
+    // A new epic of a team project is made in the team's space, and the task with it.
+    ...(projectId && s.teamIds[projectId] && { space: "team" as const }),
     priority: capture.priority ?? defaults.priority,
     due_date: capture.due_date ?? defaults.due_date ?? null,
     tag_ids: [...new Set([...(defaults.tag_ids ?? []), ...tagIds])],

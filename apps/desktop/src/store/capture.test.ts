@@ -87,6 +87,26 @@ describe("captureTask", () => {
     );
   });
 
+  it("gives a new epic the task's project as its home", async () => {
+    const { store, executed } = await setup();
+    await captureTask(store, parse("Wire the rack +epic:Cabling @Homelab"));
+    const [createEpic, createTask] = executed[0] ?? [];
+    expect(createEpic).toMatchObject({
+      type: "create_epic",
+      epic: { name: "Cabling", project_id: homelab.id },
+    });
+    const epicId = createEpic?.type === "create_epic" ? createEpic.epic.id : null;
+    expect(createTask).toMatchObject({ task: { epic_id: epicId, project_id: homelab.id } });
+    expect(store.getState().epics[epicId ?? ""]?.project_id).toBe(homelab.id);
+  });
+
+  it("makes a new epic loose when the task goes to the Inbox", async () => {
+    const { store, executed } = await setup();
+    await captureTask(store, parse("Plan +epic:Summer"));
+    expect(executed[0]?.[0]).toMatchObject({ type: "create_epic", epic: { name: "Summer" } });
+    expect(Object.values(store.getState().epics)[0]?.project_id).toBeNull();
+  });
+
   it("refuses a line with no title", async () => {
     const { store, executed } = await setup();
     expect(await captureTask(store, parse("#quick !high"))).toBeNull();
