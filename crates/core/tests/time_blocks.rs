@@ -238,6 +238,12 @@ fn block_changes_show_in_the_task_activity() {
         changes: vec![TimeBlockChange::Outcome(BlockOutcome::Done)],
     })
     .unwrap();
+    // Keeping it out of the calendar (ADR 044) is not a reschedule: it logs nothing.
+    s.execute(Command::UpdateTimeBlock {
+        id: block.id.clone(),
+        changes: vec![TimeBlockChange::SkipCalendar(true)],
+    })
+    .unwrap();
     s.execute(Command::DeleteTimeBlock {
         id: block.id.clone(),
     })

@@ -17,6 +17,7 @@ import { mentionAt, mentionText } from "../../lib/mentions";
 import type { Attachment, Member } from "../../lib/types";
 import { FILE_DROP_EVENT, type FileDropDetail } from "../shell/useFileDrop";
 import { type LinkPick, LinkPicker } from "./LinkPicker";
+import { MarkdownHelp } from "./MarkdownHelp";
 import { type MarkdownActions, MarkdownView } from "./MarkdownView";
 import { markdownHeadings } from "./markdownHeadings";
 
@@ -94,6 +95,7 @@ export function DescriptionEditor({
 }) {
   const [editing, setEditing] = useState(autoFocus);
   const [uploading, setUploading] = useState(0);
+  const [help, setHelp] = useState(false);
   const host = useRef<HTMLDivElement>(null);
   const frame = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
@@ -350,6 +352,14 @@ export function DescriptionEditor({
       <p className="mt-3 text-[17px] text-ink-3 italic">Keep writing… Markdown works.</p>
     ) : null;
 
+  const helpProps = {
+    open: help,
+    onOpenChange: setHelp,
+    keepOpenOver: frame,
+    taskLinks,
+    attach: upload !== undefined,
+  };
+
   return (
     <div
       ref={frame}
@@ -363,7 +373,16 @@ export function DescriptionEditor({
       )}
     >
       {editing ? (
-        <div ref={host} />
+        <>
+          <div ref={host} />
+          <div className={cx("flex justify-end", page ? "pb-1" : "px-1 pb-1")}>
+            <MarkdownHelp
+              {...helpProps}
+              label="Markdown help"
+              className="px-1.5 py-0.5 text-[12px]"
+            />
+          </div>
+        </>
       ) : (
         // Clicking the text edits it; links, images, checkboxes and selections do not.
         // biome-ignore lint/a11y/useKeyWithClickEvents lint/a11y/noStaticElementInteractions: the pencil button is the keyboard path
@@ -381,15 +400,21 @@ export function DescriptionEditor({
         </div>
       )}
       {!editing && (
-        <button
-          type="button"
-          aria-label="Edit description"
-          title="Edit description"
-          onClick={() => setEditing(true)}
-          className="absolute top-1 right-1 inline-flex size-7 items-center justify-center rounded-md text-ink-3 opacity-0 transition-opacity group-hover:opacity-100 hover:bg-hover hover:text-ink focus-visible:opacity-100"
-        >
-          <Pencil size={14} />
-        </button>
+        <div className="absolute top-1 right-1 flex">
+          <MarkdownHelp
+            {...helpProps}
+            className="size-7 justify-center opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100"
+          />
+          <button
+            type="button"
+            aria-label="Edit description"
+            title="Edit description"
+            onClick={() => setEditing(true)}
+            className="inline-flex size-7 items-center justify-center rounded-md text-ink-3 opacity-0 transition-opacity group-hover:opacity-100 hover:bg-hover hover:text-ink focus-visible:opacity-100"
+          >
+            <Pencil size={14} />
+          </button>
+        </div>
       )}
       {linkPick && editing && (
         <LinkPicker

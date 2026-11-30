@@ -65,6 +65,8 @@ function EntryList({ list, note }: { list: SidebarListKey; note?: Record<string,
 
 export function SidebarSettings() {
   const reset = useSidebarLayout((s) => s.reset);
+  const timers = useSidebarLayout((s) => s.layout.timers);
+  const setTimers = useSidebarLayout((s) => s.setTimers);
   return (
     <>
       <Section
@@ -78,6 +80,17 @@ export function SidebarSettings() {
         hint="The folding sections under the pages. Drag them to reorder; untick one to hide it."
       >
         <EntryList list="sections" note={{ team: "(when you are in a team)" }} />
+      </Section>
+      <Section title="Timers" hint="Where the running timers show in the sidebar.">
+        <label className="flex items-center gap-2">
+          <input
+            type="checkbox"
+            checked={timers === "top"}
+            onChange={(e) => setTimers(e.target.checked ? "top" : "bottom")}
+            className="size-4 shrink-0 cursor-pointer accent-accent"
+          />
+          Show running timers at the top, under New task
+        </label>
       </Section>
       <div className="pt-4">
         <Button size="sm" onClick={reset}>

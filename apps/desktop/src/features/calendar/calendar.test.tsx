@@ -4,6 +4,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, describe, expect, it } from "vitest";
 import type { Api } from "../../lib/api";
 import { addDays, atMinute } from "../../lib/calendar";
+import { useCalendarView } from "../../lib/calendarView";
 import { isoDate } from "../../lib/dates";
 import type { Changes, Command, Task, TimeBlock } from "../../lib/types";
 import { createAppRouter } from "../../router";
@@ -80,6 +81,7 @@ async function renderCalendar(path = "/calendar", extra: Partial<Api> = {}) {
 afterEach(() => {
   cleanup();
   localStorage.clear();
+  useCalendarView.getState().reload();
 });
 
 describe("the calendar", () => {
@@ -779,5 +781,163 @@ describe("planning the calendar", () => {
     // Month view has no plan.
     fireEvent.click(screen.getByRole("button", { name: "month" }));
     expect(screen.queryByRole("region", { name: "Plan" })).toBeNull();
+  });
+});
+
+describe("greying items out", () => {
+  const menuItem = async (target: HTMLElement, name: string) => {
+    fireEvent.contextMenu(target);
+    fireEvent.click(await screen.findByRole("menuitem", { name }));
+  };
+
+  it("fades a block with a right click, remembers it, and shows it normally again", async () => {
+    await renderCalendar();
+    const column = await screen.findByTestId(`time-column-${today}`);
+    const dentist = () => within(column).getByRole("button", { name: /^Dentist, / });
+    expect(dentist().dataset.greyed).toBeUndefined();
+    await menuItem(dentist(), "Grey out");
+    expect(dentist().dataset.greyed).toBe("true");
+    expect(dentist().className).toContain("opacity-25");
+    // Drawing only: nothing is written.
+    expect(fake.executed).toHaveLength(0);
+    expect(localStorage.getItem("task-master.calendar-greyed")).toContain(block.id);
+    act(() => useCalendarView.getState().reload());
+    expect(dentist().dataset.greyed).toBe("true");
+    await menuItem(dentist(), "Show normally");
+    expect(dentist().dataset.greyed).toBeUndefined();
+  });
+
+  it("fades a day plan on its day, not its block", async () => {
+    await renderCalendar();
+    const lane = await screen.findByTestId(`day-lane-${today}`);
+    const chip = () => within(lane).getByRole("button", { name: /Write the report/ });
+    await menuItem(chip(), "Grey out");
+    expect(chip().dataset.greyed).toBe("true");
+    expect(localStorage.getItem("task-master.calendar-greyed")).toContain(today);
+  });
+
+  it("fades blocks in the month view too", async () => {
+    await renderCalendar();
+    fireEvent.click(await screen.findByRole("button", { name: "month" }));
+    const cell = await screen.findByTestId(`month-cell-${today}`);
+    const chip = () => within(cell).getByRole("button", { name: /Dentist/ });
+    await menuItem(chip(), "Grey out");
+    expect(chip().dataset.greyed).toBe("true");
+  });
+});
+
+describe("choosing what goes to the connected calendar", () => {
+  const outlook = () => fakeCalendar({ connected: true, outlook: "me@company.example" });
+  const openMenu = async (target: HTMLElement) => {
+    fireEvent.contextMenu(target);
+    await screen.findByRole("menuitem", { name: /Grey out|Show normally/ });
+  };
+  const choose = async (target: HTMLElement, name: string) => {
+    await openMenu(target);
+    fireEvent.click(screen.getByRole("menuitem", { name }));
+  };
+
+  it("offers no choice without a connected calendar", async () => {
+    await renderCalendar();
+    const column = await screen.findByTestId(`time-column-${today}`);
+    await openMenu(within(column).getByRole("button", { name: /^Dentist, / }));
+    expect(screen.queryByRole("menuitem", { name: /out of|Send/ })).toBeNull();
+  });
+
+  it("keeps a block out of Outlook, marks it, and sends it again", async () => {
+    await renderCalendar("/calendar", { calendar: outlook().api });
+    const column = await screen.findByTestId(`time-column-${today}`);
+    const dentist = () => within(column).getByRole("button", { name: /^Dentist, / });
+    await screen.findByText(/Outlook (synced|connected)/);
+    await choose(dentist(), "Keep out of Outlook");
+    expect(fake.executed).toEqual([
+      [{ type: "update_time_block", id: block.id, changes: [{ skip_calendar: true }] }],
+    ]);
+    await within(dentist()).findByLabelText("Kept out of Outlook");
+    await choose(dentist(), "Send to Outlook");
+    expect(fake.executed[1]).toEqual([
+      { type: "update_time_block", id: block.id, changes: [{ skip_calendar: false }] },
+    ]);
+    await waitFor(() =>
+      expect(within(dentist()).queryByLabelText("Kept out of Outlook")).toBeNull(),
+    );
+  });
+
+  it("keeps a day plan out on its own", async () => {
+    await renderCalendar("/calendar", { calendar: outlook().api });
+    const lane = await screen.findByTestId(`day-lane-${today}`);
+    const chip = () => within(lane).getByRole("button", { name: /Write the report/ });
+    await screen.findByText(/Outlook (synced|connected)/);
+    await choose(chip(), "Keep out of Outlook");
+    expect(fake.executed).toHaveLength(1);
+    expect(fake.executed[0]?.[0]).toMatchObject({
+      type: "update_task",
+      changes: [{ plan_skip_calendar: true }],
+    });
+    await within(chip()).findByLabelText("Kept out of Outlook");
+  });
+});
+
+describe("the calendar's Show menu", () => {
+  const event = {
+    id: "ev1",
+    calendar_id: "me",
+    title: "Standup",
+    start_at: atMinute(today, 14 * 60),
+    end_at: atMinute(today, 15 * 60),
+    start_date: null,
+    end_date: null,
+    location: null,
+    link: null,
+    color: null,
+    show_as: "busy" as const,
+    private: false,
+  };
+  const open = async () => {
+    const button = await screen.findByRole("button", { name: /^Show/ });
+    fireEvent.keyDown(button, { key: "Enter" });
+  };
+
+  it("leaves only the calendar's own events, and brings tasks back", async () => {
+    const calendar = fakeCalendar({ connected: true, outlook: "me@company.example" }, [event]);
+    await renderCalendar("/calendar", { calendar: calendar.api });
+    const column = await screen.findByTestId(`time-column-${today}`);
+    await within(column).findByRole("button", { name: /^Standup, / });
+    await open();
+    expect(await screen.findByRole("menuitemcheckbox", { name: "Outlook events" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("menuitem", { name: "Only the calendar, no tasks" }));
+    await waitFor(() =>
+      expect(within(column).queryByRole("button", { name: /^Dentist, / })).toBeNull(),
+    );
+    expect(within(column).getByRole("button", { name: /^Standup, / })).toBeTruthy();
+    const lane = screen.getByTestId(`day-lane-${today}`);
+    expect(within(lane).queryByText("Write the report")).toBeNull();
+    // Remembered, and said on the button.
+    expect(localStorage.getItem("task-master.calendar-show")).toContain('"tasks":false');
+    expect(screen.getByRole("button", { name: /Show\s*· 1 hidden/ })).toBeTruthy();
+
+    await open();
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Show everything" }));
+    expect(await within(column).findByRole("button", { name: /^Dentist, / })).toBeTruthy();
+  });
+
+  it("hides events and stays open to change several kinds", async () => {
+    const calendar = fakeCalendar({ connected: true }, [event]);
+    await renderCalendar("/calendar", { calendar: calendar.api });
+    const column = await screen.findByTestId(`time-column-${today}`);
+    await within(column).findByRole("button", { name: /^Standup, / });
+    await open();
+    fireEvent.click(await screen.findByRole("menuitemcheckbox", { name: "Calendar events" }));
+    expect(within(column).queryByRole("button", { name: /^Standup, / })).toBeNull();
+    expect(within(column).getByRole("button", { name: /^Dentist, / })).toBeTruthy();
+    expect(screen.getByRole("menuitemcheckbox", { name: "Meetings" })).toBeTruthy();
+  });
+
+  it("shows tasks again when one is put on the calendar", async () => {
+    useCalendarView.getState().setShow({ tasks: false });
+    await renderCalendar();
+    const tray = await screen.findByRole("complementary", { name: "Tasks to schedule" });
+    fireEvent.click(within(tray).getAllByRole("button", { name: /^Schedule/ })[0] as HTMLElement);
+    await waitFor(() => expect(useCalendarView.getState().show.tasks).toBe(true));
   });
 });

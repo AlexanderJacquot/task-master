@@ -267,6 +267,10 @@ export function applyTaskChanges(
     else if ("priority" in change && change.priority !== undefined) next.priority = change.priority;
     else if ("due_date" in change) next.due_date = change.due_date ?? null;
     else if ("today_on" in change) next.today_on = change.today_on ?? null;
+    else if ("plan_skip_calendar" in change && change.plan_skip_calendar !== undefined)
+      next.plan_skip_calendar = change.plan_skip_calendar;
+    else if ("due_skip_calendar" in change && change.due_skip_calendar !== undefined)
+      next.due_skip_calendar = change.due_skip_calendar;
     else if ("assignee_id" in change) next.assignee_id = change.assignee_id ?? undefined;
     else if ("estimate_min" in change) next.estimate_min = change.estimate_min ?? null;
     else if ("project_id" in change) next.project_id = change.project_id ?? null;
@@ -943,9 +947,10 @@ export async function captureTask(
         lastRank(Object.values(s.epics), () => true),
         null,
       );
+      // The task's project is the new epic's home.
       const epic: Epic = {
         id: uuidv7(now),
-        project_id: null,
+        project_id: projectId,
         name: capture.epic.name,
         description: null,
         target_date: null,
@@ -957,7 +962,15 @@ export async function captureTask(
         updated_at: now,
         deleted_at: null,
       };
-      commands.push({ type: "create_epic", epic: { id: epic.id, name: epic.name, rank } });
+      commands.push({
+        type: "create_epic",
+        epic: {
+          id: epic.id,
+          name: epic.name,
+          rank,
+          ...(projectId && { project_id: projectId }),
+        },
+      });
       upsert.epics.push(epic);
       epicId = epic.id;
     }
@@ -968,6 +981,8 @@ export async function captureTask(
     title,
     project_id: projectId,
     epic_id: epicId,
+    // A new epic of a team project is made in the team's space, and the task with it.
+    ...(projectId && s.teamIds[projectId] && { space: "team" as const }),
     priority: capture.priority ?? defaults.priority,
     due_date: capture.due_date ?? defaults.due_date ?? null,
     tag_ids: [...new Set([...(defaults.tag_ids ?? []), ...tagIds])],
@@ -1147,12 +1162,17 @@ export function deleteAttachmentsOfFiles(store: TaskStore, hashes: string[]) {
 // ---------------------------------------------------------------------------------------
 // Time blocks (M9, ADR 013)
 
-/** Puts a task on the calendar. Resolves to the new block's id, or null when refused. */
+/**
+ * Puts a task on the calendar. Resolves to the new block's id, or null when refused.
+ * `skipCalendar` keeps the block out of the connected calendar (a replanned block follows
+ * the one it replaces).
+ */
 export async function scheduleTask(
   store: TaskStore,
   taskId: string,
   start_at: number,
   end_at: number,
+  skipCalendar = false,
 ): Promise<string | null> {
   const s = store.getState();
   const task = s.tasks[taskId];
@@ -1164,19 +1184,23 @@ export async function scheduleTask(
     start_at,
     end_at,
     outcome: "planned",
+    ...(skipCalendar && { skip_calendar: true }),
     created_at: now,
     updated_at: now,
     deleted_at: null,
   };
-  const changes = await s.mutate(
-    [
-      {
-        type: "create_time_block",
-        block: { id: block.id, task_id: taskId, start_at, end_at, outcome: "planned" },
-      },
-    ],
-    { upsert: { time_blocks: [block], tasks: [{ ...task, updated_at: now }] } },
-  );
+  const commands: Command[] = [
+    {
+      type: "create_time_block",
+      block: { id: block.id, task_id: taskId, start_at, end_at, outcome: "planned" },
+    },
+  ];
+  if (skipCalendar) {
+    commands.push({ type: "update_time_block", id: block.id, changes: [{ skip_calendar: true }] });
+  }
+  const changes = await s.mutate(commands, {
+    upsert: { time_blocks: [block], tasks: [{ ...task, updated_at: now }] },
+  });
   return changes ? block.id : null;
 }
 
@@ -1392,6 +1416,16 @@ export function moveBlock(store: TaskStore, id: string, start_at: number, end_at
       time_blocks: [{ ...block, start_at, end_at, updated_at: now }],
       ...(task && { tasks: [{ ...task, updated_at: now }] }),
     },
+  });
+}
+
+/** Keeps a block out of the connected calendar, or sends it there (ADR 044). */
+export function setBlockSkipsCalendar(store: TaskStore, id: string, skip: boolean) {
+  const s = store.getState();
+  const block = s.time_blocks[id];
+  if (!block || Boolean(block.skip_calendar) === skip) return Promise.resolve(null);
+  return s.mutate([{ type: "update_time_block", id, changes: [{ skip_calendar: skip }] }], {
+    upsert: { time_blocks: [{ ...block, skip_calendar: skip, updated_at: Date.now() }] },
   });
 }
 

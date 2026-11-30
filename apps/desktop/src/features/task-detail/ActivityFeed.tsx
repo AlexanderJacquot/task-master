@@ -103,6 +103,12 @@ function describe(entry: Activity, lookup: Lookup): string[] {
       return entry.fields.flatMap((f: FieldChange) => {
         if (f.field === "description") return [DESCRIPTION_LINE];
         if (f.field === "rank") return ["Reordered"];
+        if (f.field === "plan_skip_calendar" || f.field === "due_skip_calendar") {
+          const item = f.field === "plan_skip_calendar" ? "day plan" : "due date";
+          return f.after === "1"
+            ? [`Kept the ${item} out of the calendar`]
+            : [`Sent the ${item} to the calendar`];
+        }
         if (f.field === "completed_at" || f.field === "deleted_at") return [];
         const label = LABELS[f.field] ?? f.field;
         return [

@@ -440,6 +440,10 @@ pub enum TaskChange {
     Priority(Priority),
     DueDate(Option<IsoDate>),
     TodayOn(Option<IsoDate>),
+    /// Keeps the day plan out of the connected calendar, or sends it (ADR 044).
+    PlanSkipCalendar(bool),
+    /// Keeps the due date out of the connected calendar, or sends it.
+    DueSkipCalendar(bool),
     EstimateMin(Option<i64>),
     /// A live member of the team space, or `None` (ADR 033).
     AssigneeId(Option<Id>),
@@ -609,6 +613,8 @@ pub enum TimeBlockChange {
     StartAt(Timestamp),
     EndAt(Timestamp),
     Outcome(BlockOutcome),
+    /// Keeps the block out of the connected calendar, or sends it (ADR 044).
+    SkipCalendar(bool),
 }
 
 /// Most participants a meeting may list.
@@ -935,6 +941,8 @@ fn update_task(b: &mut Batch<'_, '_>, id: &str, changes: Vec<TaskChange>) -> Res
                 check_optional_date("today_on", d.as_deref())?;
                 ("today_on", json!(d))
             }
+            TaskChange::PlanSkipCalendar(skip) => ("plan_skip_calendar", json!(i64::from(skip))),
+            TaskChange::DueSkipCalendar(skip) => ("due_skip_calendar", json!(i64::from(skip))),
             TaskChange::EstimateMin(m) => {
                 check_estimate(m)?;
                 ("estimate_min", json!(m))
@@ -2007,6 +2015,9 @@ fn update_time_block(b: &mut Batch<'_, '_>, id: &str, changes: Vec<TimeBlockChan
             }
             TimeBlockChange::Outcome(o) => {
                 patch.insert("outcome".into(), json!(o.as_str()));
+            }
+            TimeBlockChange::SkipCalendar(skip) => {
+                patch.insert("skip_calendar".into(), json!(i64::from(skip)));
             }
         }
     }

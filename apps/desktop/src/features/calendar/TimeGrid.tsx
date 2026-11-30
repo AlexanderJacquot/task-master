@@ -35,6 +35,7 @@ import {
   snapMinute,
   timedSpans,
 } from "../../lib/calendar";
+import { greyKey, useGreyed } from "../../lib/calendarView";
 import type { ProposedBlock } from "../../lib/planner";
 import type { CalendarEvent, Task, TimeBlock } from "../../lib/types";
 import { zoomOf } from "../../lib/zoom";
@@ -42,6 +43,7 @@ import { deleteBlock, moveBlock } from "../../store/actions";
 import { useTaskStore } from "../../store/context";
 import { BlockOutcomes } from "./BlockOutcome";
 import { EventChip, EventView } from "./events";
+import { GREYED_CLASS, ItemMenu, KeptOut } from "./ItemMenu";
 import { type MeetingSpan, MeetingView, useMeetingSpans } from "./meetings";
 import { DraftBlock, useDrawBlock } from "./NewBlock";
 import { blockStyle, DayChip, type DragData, dayTasks, projectColor, useCalendar } from "./shared";
@@ -75,10 +77,10 @@ export function TimeGrid({
   proposals?: ProposedBlock[];
   onDropProposal?(id: string): void;
 }) {
-  const { tasks, statuses, today, now } = useCalendar();
+  const { tasks, statuses, today, now, show } = useCalendar();
   const scroller = useRef<HTMLDivElement>(null);
   const showsToday = days.includes(today);
-  const allTasks = useMemo(() => Object.values(tasks), [tasks]);
+  const allTasks = useMemo(() => (show.tasks ? Object.values(tasks) : []), [tasks, show.tasks]);
   const spans = useMemo(() => timedSpans(events), [events]);
 
   // Open on the working day, or just before now when today is shown.
@@ -243,8 +245,8 @@ function TimeColumn({
   preview: DropPreview | null;
   showNow: boolean;
 }) {
-  const { now } = useCalendar();
-  const meetings = useMeetingSpans(now);
+  const { now, show } = useCalendar();
+  const meetings = useMeetingSpans(now, show.meetings);
   const { setNodeRef } = useDroppable({ id: dropId.time(iso) });
   const { draft, setDraft, onPointerDown } = useDrawBlock();
   // Blocks, meetings, events and proposals share the day's width where they overlap.
@@ -317,6 +319,8 @@ function BlockView({ iso, placed }: { iso: string; placed: Placed<TimeBlock> }) 
   const block = placed.item;
   const task = tasks[block.task_id];
   const color = projectColor(task, projects);
+  const itemKey = greyKey.block(block);
+  const greyed = useGreyed(itemKey);
   const [open, setOpen] = useState(false);
   // The edge being dragged and where it is, until the pointer is released.
   const [resize, setResize] = useState<{ edge: "start" | "end"; minute: number } | null>(null);
@@ -382,73 +386,77 @@ function BlockView({ iso, placed }: { iso: string; placed: Placed<TimeBlock> }) 
 
   return (
     <Popover.Root open={open} onOpenChange={setOpen}>
-      <Popover.Anchor asChild>
-        <button
-          type="button"
-          ref={setNodeRef}
-          {...attributes}
-          {...listeners}
-          aria-label={label}
-          data-testid="time-block"
-          onClick={() => {
-            if (justDragged() || Date.now() - resizedAt.current < 250) return;
-            setOpen(true);
-          }}
-          onKeyDown={(e) => {
-            if (resizeByKey(e)) return;
-            listeners?.onKeyDown?.(e);
-            if (e.key === "Enter") setOpen(true);
-            if (e.key === "Delete" || e.key === "Backspace") void deleteBlock(store, block.id);
-          }}
-          className={cx(
-            "absolute flex flex-col items-stretch overflow-hidden rounded-md border-l-[3px] px-1.5 py-0.5 text-left text-[12px] leading-4 text-ink shadow-sm",
-            "group cursor-grab select-none hover:brightness-110",
-            resize && "z-20 shadow-md",
-            block.outcome === "cancelled" && "text-ink-3 line-through",
-            block.outcome === "missed" && "text-ink-3",
-            block.outcome === "done" && "text-ink-2",
-            isDragging && "opacity-40",
-            FOCUS,
-          )}
-          style={{
-            top,
-            height,
-            left: `calc(${(placed.column / placed.columns) * 100}% + 2px)`,
-            width: `calc(${100 / placed.columns}% - 4px)`,
-            ...blockStyle(color, block.outcome),
-          }}
-        >
-          <span className="flex items-start gap-1">
-            {block.outcome === "done" && <Check size={12} className="mt-0.5 shrink-0" />}
-            {block.outcome === "worked" && <Clock size={12} className="mt-0.5 shrink-0" />}
-            <span className="min-w-0 flex-1 truncate font-medium">{title}</span>
-          </span>
-          {height >= 34 && (
-            <span className="truncate text-[11px] text-ink-2 tabular-nums">
-              {resize
-                ? `${formatTime(shownStart)} – ${formatTime(shownEnd)} · ${formatDuration(
-                    Math.round((shownEnd - shownStart) / 60_000),
-                  )}`
-                : formatRange(block.start_at, block.end_at)}
+      <ItemMenu itemKey={itemKey} task={task} block={block}>
+        <Popover.Anchor asChild>
+          <button
+            type="button"
+            data-greyed={greyed || undefined}
+            ref={setNodeRef}
+            {...attributes}
+            {...listeners}
+            aria-label={label}
+            data-testid="time-block"
+            onClick={() => {
+              if (justDragged() || Date.now() - resizedAt.current < 250) return;
+              setOpen(true);
+            }}
+            onKeyDown={(e) => {
+              if (resizeByKey(e)) return;
+              listeners?.onKeyDown?.(e);
+              if (e.key === "Enter") setOpen(true);
+              if (e.key === "Delete" || e.key === "Backspace") void deleteBlock(store, block.id);
+            }}
+            className={cx(
+              "absolute flex flex-col items-stretch overflow-hidden rounded-md border-l-[3px] px-1.5 py-0.5 text-left text-[12px] leading-4 text-ink shadow-sm",
+              "group cursor-grab select-none hover:brightness-110",
+              resize && "z-20 shadow-md",
+              block.outcome === "cancelled" && "text-ink-3 line-through",
+              block.outcome === "missed" && "text-ink-3",
+              block.outcome === "done" && "text-ink-2",
+              isDragging ? "opacity-40" : greyed && GREYED_CLASS,
+              FOCUS,
+            )}
+            style={{
+              top,
+              height,
+              left: `calc(${(placed.column / placed.columns) * 100}% + 2px)`,
+              width: `calc(${100 / placed.columns}% - 4px)`,
+              ...blockStyle(color, block.outcome),
+            }}
+          >
+            <span className="flex items-start gap-1">
+              {block.outcome === "done" && <Check size={12} className="mt-0.5 shrink-0" />}
+              {block.outcome === "worked" && <Clock size={12} className="mt-0.5 shrink-0" />}
+              <span className="min-w-0 flex-1 truncate font-medium">{title}</span>
+              <KeptOut when={block.skip_calendar} className="mt-0.5" />
             </span>
-          )}
-          {/* Short blocks keep their middle free to move them: only the bottom edge resizes. */}
-          {!placed.continuesBefore && height >= 28 && (
-            <ResizeHandle
-              edge="start"
-              active={resize?.edge === "start"}
-              onPointerDown={startResize("start")}
-            />
-          )}
-          {!placed.continuesAfter && (
-            <ResizeHandle
-              edge="end"
-              active={resize?.edge === "end"}
-              onPointerDown={startResize("end")}
-            />
-          )}
-        </button>
-      </Popover.Anchor>
+            {height >= 34 && (
+              <span className="truncate text-[11px] text-ink-2 tabular-nums">
+                {resize
+                  ? `${formatTime(shownStart)} – ${formatTime(shownEnd)} · ${formatDuration(
+                      Math.round((shownEnd - shownStart) / 60_000),
+                    )}`
+                  : formatRange(block.start_at, block.end_at)}
+              </span>
+            )}
+            {/* Short blocks keep their middle free to move them: only the bottom edge resizes. */}
+            {!placed.continuesBefore && height >= 28 && (
+              <ResizeHandle
+                edge="start"
+                active={resize?.edge === "start"}
+                onPointerDown={startResize("start")}
+              />
+            )}
+            {!placed.continuesAfter && (
+              <ResizeHandle
+                edge="end"
+                active={resize?.edge === "end"}
+                onPointerDown={startResize("end")}
+              />
+            )}
+          </button>
+        </Popover.Anchor>
+      </ItemMenu>
       <Popover.Portal>
         <Popover.Content
           side="right"

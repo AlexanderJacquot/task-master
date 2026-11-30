@@ -14,6 +14,7 @@ import {
   type ReactNode,
   type PointerEvent as ReactPointerEvent,
   useMemo,
+  useRef,
   useState,
 } from "react";
 import { NO_ROW_DRAG, SortableList } from "../../components/SortableList";
@@ -74,6 +75,7 @@ import { BoardsTree } from "../boards/BoardsTree";
 import { newBoard } from "../boards/NewBoardHost";
 import { NotesTree, useNewNote } from "../notes/NotesTree";
 import { EpicMark } from "../organize/EpicMark";
+import { useNewEpic } from "../organize/NewEpic";
 import { ProjectMark } from "../organize/ProjectMark";
 import { PROJECT_COLORS } from "../organize/projectColors";
 import { TagMenu } from "../organize/TagMenu";
@@ -512,22 +514,26 @@ function ProjectMenu({
   open,
   onOpenChange,
   onRename,
+  onNewEpic,
 }: {
   project: Project;
   open: boolean;
   onOpenChange(open: boolean): void;
   onRename(): void;
+  onNewEpic(): void;
 }) {
   const store = useTaskStore();
   const navigate = useNavigate();
   const shareable = useStoreState((s) => s.team !== null && !s.teamIds[project.id]);
   const archived = project.archived_at !== null;
   const item = MENU_ITEM;
+  // The name field that "New epic" opens keeps the focus the closing menu would take back.
+  const naming = useRef(false);
   return (
     <DropdownMenu.Root open={open} onOpenChange={onOpenChange} modal={false}>
       <DropdownMenu.Trigger
         aria-label={`${project.name} actions`}
-        title="Rename, color, metrics, archive, delete"
+        title="New epic, rename, color, metrics, archive, delete"
         className={cx(
           "inline-flex size-6 shrink-0 items-center justify-center rounded-md text-ink-3 hover:bg-hover hover:text-ink",
           "opacity-0 group-hover:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100",
@@ -537,7 +543,24 @@ function ProjectMenu({
         <MoreHorizontal size={15} />
       </DropdownMenu.Trigger>
       <DropdownMenu.Portal>
-        <DropdownMenu.Content align="start" sideOffset={4} className={cx(MENU, "min-w-48")}>
+        <DropdownMenu.Content
+          align="start"
+          sideOffset={4}
+          onCloseAutoFocus={(e) => {
+            if (naming.current) e.preventDefault();
+            naming.current = false;
+          }}
+          className={cx(MENU, "min-w-48")}
+        >
+          <DropdownMenu.Item
+            className={item}
+            onSelect={() => {
+              naming.current = true;
+              onNewEpic();
+            }}
+          >
+            <CrownIcon size={14} /> New epic
+          </DropdownMenu.Item>
           <DropdownMenu.Item className={item} onSelect={onRename}>
             <Pencil size={14} /> Rename
           </DropdownMenu.Item>
@@ -602,6 +625,8 @@ function ProjectRow({
   const shell = useShell();
   const [renaming, setRenaming] = useState(false);
   const [menu, setMenu] = useState(false);
+  const [addingEpic, setAddingEpic] = useState(false);
+  const newEpic = useNewEpic();
   const active = useRouterState({
     select: (r) => r.location.pathname === `/project/${project.id}`,
   });
@@ -625,7 +650,7 @@ function ProjectRow({
     );
   }
 
-  return (
+  const row = (
     <div
       {...drop.props}
       className={cx(
@@ -666,11 +691,29 @@ function ProjectRow({
         open={menu}
         onOpenChange={setMenu}
         onRename={() => setRenaming(true)}
+        onNewEpic={() => setAddingEpic(true)}
       />
       <span className="w-5 text-right text-[12.5px] text-ink-3 tabular-nums">
         {count > 0 ? count : ""}
       </span>
     </div>
+  );
+  if (!addingEpic) return row;
+  return (
+    <>
+      {row}
+      <InlineInput
+        initial=""
+        placeholder={`New epic in ${project.name}`}
+        autoFocus
+        className="my-px ml-5 w-[calc(100%-1.25rem)]"
+        onCommit={(name) => {
+          setAddingEpic(false);
+          void newEpic(name, project.id);
+        }}
+        onCancel={() => setAddingEpic(false)}
+      />
+    </>
   );
 }
 
@@ -835,6 +878,7 @@ export function Sidebar({
   };
 
   const layout = useSidebarLayout((s) => s.layout);
+  const timersOnTop = layout.timers === "top";
   const moveLayout = useSidebarLayout((s) => s.move);
   const pages = visibleEntries(layout.pages);
   const sectionIds = visibleEntries(layout.sections);
@@ -1274,6 +1318,11 @@ export function Sidebar({
         >
           <Plus size={18} />
         </button>
+        {timersOnTop && (
+          <div className="mb-2 flex flex-col empty:hidden">
+            <TimerPill compact />
+          </div>
+        )}
         {pages.map((id) => (
           <Fragment key={id}>{railRows[id]}</Fragment>
         ))}
@@ -1293,7 +1342,7 @@ export function Sidebar({
           );
         })}
         <div className="flex-1" />
-        <TimerPill compact />
+        {!timersOnTop && <TimerPill compact />}
         <UpdatePill compact />
         <ShortcutsButton onClick={shell.showShortcuts} className="mb-1" />
         <RailLink to="/settings" label="Settings">
@@ -1349,6 +1398,12 @@ export function Sidebar({
           </button>
         </div>
 
+        {timersOnTop && (
+          <div className="px-0.5 pb-4 empty:hidden">
+            <TimerPill />
+          </div>
+        )}
+
         <SortableList
           ids={pages}
           onMove={(id, over) => moveLayout("pages", id, over)}
@@ -1372,7 +1427,7 @@ export function Sidebar({
         ))}
 
         <div className="mt-auto flex flex-col gap-1 pt-4">
-          <TimerPill />
+          {!timersOnTop && <TimerPill />}
           <UpdatePill />
           <div className="flex items-stretch gap-1">
             <div className="flex min-w-0 flex-1 flex-col [&>a]:flex-1">

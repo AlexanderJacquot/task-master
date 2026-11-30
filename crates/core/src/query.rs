@@ -13,7 +13,7 @@ use crate::model::{
 
 const TASK_COLS: &str = "id, project_id, epic_id, parent_id, status_id, title, description, \
     priority, due_date, today_on, estimate_min, rank, created_at, updated_at, completed_at, deleted_at, dependency_ids, \
-    owner, assignee_id, reporter_id";
+    owner, assignee_id, reporter_id, plan_skip_calendar, due_skip_calendar";
 const PROJECT_COLS: &str =
     "id, parent_id, name, color, icon, rank, archived_at, created_at, updated_at, deleted_at";
 const EPIC_COLS: &str = "id, project_id, name, description, target_date, state, rank, \
@@ -33,7 +33,7 @@ const SEGMENT_COLS: &str =
     "id, meeting_id, start_ms, end_ms, speaker, text, edited, created_at, updated_at, deleted_at";
 
 const TIME_BLOCK_COLS: &str =
-    "id, task_id, start_at, end_at, outcome, created_at, updated_at, deleted_at";
+    "id, task_id, start_at, end_at, outcome, created_at, updated_at, deleted_at, skip_calendar";
 
 const SESSION_COLS: &str = "s.id, s.task_id, s.device_id, s.claude_session_id, s.folder, \
     s.runtime, s.permission_mode, s.prompt, s.state, s.started_at, s.ended_at, s.summary, \
@@ -79,6 +79,8 @@ fn task_row(r: &Row<'_>) -> rusqlite::Result<Task> {
         deleted_at: r.get(15)?,
         assignee_id: r.get(18)?,
         reporter_id: r.get(19)?,
+        plan_skip_calendar: r.get(20)?,
+        due_skip_calendar: r.get(21)?,
     })
 }
 
@@ -292,6 +294,7 @@ fn time_block_row(r: &Row<'_>) -> rusqlite::Result<TimeBlock> {
         created_at: r.get(5)?,
         updated_at: r.get(6)?,
         deleted_at: r.get(7)?,
+        skip_calendar: r.get(8)?,
     })
 }
 
@@ -835,7 +838,7 @@ pub(crate) fn snapshot_with(conn: &Connection, keep_task_rows: bool) -> Result<S
             conn,
             &format!(
                 "SELECT b.id, b.task_id, b.start_at, b.end_at, b.outcome, b.created_at,
-                    b.updated_at, b.deleted_at
+                    b.updated_at, b.deleted_at, b.skip_calendar
              FROM time_blocks b LEFT JOIN tasks t ON t.id = b.task_id
              WHERE b.deleted_at IS NULL AND {task_live}
              ORDER BY b.start_at, b.id"

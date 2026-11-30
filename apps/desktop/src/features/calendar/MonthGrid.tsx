@@ -15,8 +15,10 @@ import {
   segmentsOn,
   timedSpans,
 } from "../../lib/calendar";
+import { greyKey, useGreyed } from "../../lib/calendarView";
 import type { CalendarEvent, Task, TimeBlock } from "../../lib/types";
 import { EventChip } from "./events";
+import { GREYED_CLASS, ItemMenu, KeptOut } from "./ItemMenu";
 import { MeetingChip, type MeetingSpan, useMeetingSpans } from "./meetings";
 import { blockStyle, DayChip, type DragData, dayTasks, projectColor, useCalendar } from "./shared";
 
@@ -35,10 +37,10 @@ export function MonthGrid({
   events?: CalendarEvent[];
   onPickDay(iso: string): void;
 }) {
-  const { tasks } = useCalendar();
+  const { tasks, show } = useCalendar();
   const spans = useMemo(() => timedSpans(events), [events]);
   const weeks = useMemo(() => monthWeeks(date), [date]);
-  const allTasks = useMemo(() => Object.values(tasks), [tasks]);
+  const allTasks = useMemo(() => (show.tasks ? Object.values(tasks) : []), [tasks, show.tasks]);
   const weekdays = (weeks[0] ?? []).map((iso) =>
     parseIso(iso).toLocaleDateString(undefined, { weekday: "short" }),
   );
@@ -89,8 +91,8 @@ function MonthCell({
   spans: EventSpan[];
   onPickDay(iso: string): void;
 }) {
-  const { statuses, today, now } = useCalendar();
-  const meetings = useMeetingSpans(now);
+  const { statuses, today, now, show } = useCalendar();
+  const meetings = useMeetingSpans(now, show.meetings);
   const { setNodeRef, isOver } = useDroppable({ id: dropId.day(iso) });
   // Blocks, meetings and timed events by start time; an item spanning midnight shows on its
   // first day.
@@ -170,24 +172,30 @@ function MonthBlock({ block }: { block: TimeBlock }) {
     id: `month-block:${block.id}`,
     data,
   });
+  const itemKey = greyKey.block(block);
+  const greyed = useGreyed(itemKey);
   return (
-    <button
-      ref={setNodeRef}
-      type="button"
-      {...attributes}
-      {...listeners}
-      onClick={() => !justDragged() && task && openTask(task.id)}
-      className={cx(
-        "flex w-full min-w-0 items-center gap-1.5 rounded-md border-l-[3px] px-1.5 text-left text-[12px] leading-5",
-        block.outcome === "cancelled" && "text-ink-3 line-through",
-        block.outcome === "missed" && "text-ink-3",
-        isDragging && "opacity-40",
-        FOCUS,
-      )}
-      style={blockStyle(color, block.outcome)}
-    >
-      <span className="shrink-0 text-ink-2 tabular-nums">{formatTime(block.start_at)}</span>
-      <span className="min-w-0 flex-1 truncate">{title}</span>
-    </button>
+    <ItemMenu itemKey={itemKey} task={task} block={block}>
+      <button
+        ref={setNodeRef}
+        type="button"
+        data-greyed={greyed || undefined}
+        {...attributes}
+        {...listeners}
+        onClick={() => !justDragged() && task && openTask(task.id)}
+        className={cx(
+          "flex w-full min-w-0 items-center gap-1.5 rounded-md border-l-[3px] px-1.5 text-left text-[12px] leading-5",
+          block.outcome === "cancelled" && "text-ink-3 line-through",
+          block.outcome === "missed" && "text-ink-3",
+          isDragging ? "opacity-40" : greyed && GREYED_CLASS,
+          FOCUS,
+        )}
+        style={blockStyle(color, block.outcome)}
+      >
+        <span className="shrink-0 text-ink-2 tabular-nums">{formatTime(block.start_at)}</span>
+        <span className="min-w-0 flex-1 truncate">{title}</span>
+        <KeptOut when={block.skip_calendar} />
+      </button>
+    </ItemMenu>
   );
 }

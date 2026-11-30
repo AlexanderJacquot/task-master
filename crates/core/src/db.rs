@@ -37,6 +37,7 @@ const MIGRATIONS: &[M<'static>] = &[
     M::up(include_str!("../migrations/0023_meeting_show_as.sql")),
     M::up(include_str!("../migrations/0024_nested_note_folders.sql")),
     M::up(include_str!("../migrations/0025_boards.sql")),
+    M::up(include_str!("../migrations/0026_calendar_skip.sql")),
 ];
 
 pub(crate) fn migrations() -> Migrations<'static> {
@@ -445,6 +446,33 @@ mod tests {
             })
             .unwrap();
         assert_eq!(event, ("busy".to_string(), false));
+    }
+
+    #[test]
+    fn calendar_skip_migration_keeps_everything_in_the_calendar() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        configure(&conn).unwrap();
+        migrations().to_version(&mut conn, 24).unwrap();
+        let status: String = conn
+            .query_row("SELECT id FROM statuses LIMIT 1", [], |r| r.get(0))
+            .unwrap();
+        conn.execute_batch(&format!(
+            "INSERT INTO tasks (id, status_id, title, rank, created_at, updated_at)
+               VALUES ('t', '{status}', 'T', 'a0', 1, 1);
+             INSERT INTO time_blocks (id, task_id, start_at, end_at, created_at, updated_at)
+               VALUES ('b', 't', 10, 20, 1, 1);"
+        ))
+        .unwrap();
+        migrations().to_latest(&mut conn).unwrap();
+        let skipped: (bool, bool, bool) = conn
+            .query_row(
+                "SELECT b.skip_calendar, t.plan_skip_calendar, t.due_skip_calendar
+                 FROM time_blocks b JOIN tasks t ON t.id = b.task_id",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!(skipped, (false, false, false));
     }
 
     #[test]

@@ -188,6 +188,12 @@ pub struct Task {
     /// The member who created a team task.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reporter_id: Option<Id>,
+    /// Its day plan is kept out of the connected calendar (ADR 044).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub plan_skip_calendar: bool,
+    /// Its due date is kept out of the connected calendar (ADR 044).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub due_skip_calendar: bool,
 }
 
 /// Where work lives. One level of nesting: areas contain projects.
@@ -326,6 +332,9 @@ pub struct TimeBlock {
     /// After `start_at`.
     pub end_at: Timestamp,
     pub outcome: BlockOutcome,
+    /// Kept out of the connected calendar (ADR 044).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub skip_calendar: bool,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
     pub deleted_at: Option<Timestamp>,

@@ -27,6 +27,7 @@ import { ProjectNotes, useNewProjectNote } from "../notes/ProjectNotes";
 import { MeetingsSection } from "../scribe/MeetingsSection";
 import { EditableTitle } from "../shell/EditableTitle";
 import { ViewPage } from "../shell/ViewPage";
+import { NewEpicButton } from "./NewEpic";
 import { PROJECT_ENGRAVINGS, ProjectMark } from "./ProjectMark";
 import { PROJECT_COLORS } from "./projectColors";
 
@@ -145,6 +146,7 @@ export function ProjectPage({ project }: { project: Project }) {
       }
       actions={
         <>
+          <NewEpicButton project={project} />
           <ProjectFolderButton projectId={project.id} />
           {!isArea && (
             <Select
