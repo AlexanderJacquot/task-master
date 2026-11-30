@@ -1,0 +1,11 @@
+{
+  "description": "Shared vectors for the points of strokes and connectors (crates/core/src/boards/points.rs and the TS engine codec). `points` are [x, y] or [x, y, pressure] as stored: x and y in 1/4096 of the element's box, pressure 0..255. `encoded` is base64 of: a format byte (1 = no pressure, 2 = pressure), then per point zig-zag varints of dx and dy from the previous point (the first from 0, 0) and, in format 2, the pressure byte.",
+  "cases": [
+    { "points": [[0, 0]], "encoded": "AQAA" },
+    { "points": [[0, 0], [4096, 4096]], "encoded": "AQAAgECAQA==" },
+    { "points": [[0, 4096], [4096, 0]], "encoded": "AQCAQIBA/z8=" },
+    { "points": [[10, 20], [13, 18], [13, 18]], "encoded": "ARQoBgMAAA==" },
+    { "points": [[0, 0, 128], [64, 1, 255]], "encoded": "AgAAgIABAv8=" }
+  ],
+  "invalid": ["", "AQ==", "AwAA", "AQAAgA==", "AQAAgECBQA==", "AQEA", "AgAA", "AQA", "A*AA", "AQAB"]
+}

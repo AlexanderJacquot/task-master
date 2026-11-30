@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { BlobList, StoredFileInfo } from "../bindings";
-import { attachment, meeting, note, task } from "../test/fixtures";
+import { attachment, board, meeting, note, task } from "../test/fixtures";
 import { fileRows, fileTotals, filterFiles, sortFiles } from "./files";
 
 const A = "a".repeat(64);
@@ -50,6 +50,17 @@ describe("files overview", () => {
       tasks: {},
     });
     expect(orphan[0]?.attachments).toEqual([]);
+  });
+
+  it("names the board holding an image, which is not unused", () => {
+    const b = board({ title: "Plans" });
+    const held = attachment({ task_id: null, board_id: b.id, hash: A, name: "sketch.png" });
+    const input = { local: [local(A, 10, 1)], server: null, attachments: [held], tasks: {} };
+    const rows = fileRows({ ...input, boards: { [b.id]: b } });
+    expect(rows.map((r) => [r.name, r.board?.title, r.attachments.length])).toEqual([
+      ["sketch.png", "Plans", 1],
+    ]);
+    expect(fileRows(input)[0]?.attachments).toEqual([]);
   });
 
   it("joins duplicate attachments with device and server content, including missing content", () => {

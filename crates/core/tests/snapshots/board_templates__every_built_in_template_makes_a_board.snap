@@ -1,0 +1,151 @@
+---
+source: crates/core/tests/board_templates.rs
+expression: all
+---
+== brainstorm
+Brainstorm (dots)
+#0 text 0,-100 1000x52 "How might we…?"
+#1 frame 0,0 1000x620 "Ideas"
+#2 sticky 40,40 160x160 yellow in #1
+#3 sticky 230,40 160x160 yellow in #1
+#4 sticky 420,40 160x160 yellow in #1
+#5 sticky 610,40 160x160 yellow in #1
+#6 sticky 800,40 160x160 yellow in #1
+#7 sticky 40,230 160x160 blue in #1
+#8 sticky 230,230 160x160 blue in #1
+#9 sticky 420,230 160x160 blue in #1
+#10 sticky 610,230 160x160 blue in #1
+#11 sticky 800,230 160x160 blue in #1
+#12 sticky 40,420 160x160 green in #1
+#13 sticky 230,420 160x160 green in #1
+#14 sticky 420,420 160x160 green in #1
+#15 sticky 610,420 160x160 green in #1
+#16 sticky 800,420 160x160 green in #1
+#17 frame 1040,0 240x620 "Votes"
+#18 text 1060,24 200x42 "Drag a dot onto the ideas you like." in #17
+#19 shape 1070,100 32x32 ellipse red in #17
+#20 shape 1118,100 32x32 ellipse red in #17
+#21 shape 1166,100 32x32 ellipse red in #17
+#22 shape 1214,100 32x32 ellipse red in #17
+#23 shape 1070,148 32x32 ellipse red in #17
+#24 shape 1118,148 32x32 ellipse red in #17
+#25 shape 1166,148 32x32 ellipse red in #17
+#26 shape 1214,148 32x32 ellipse red in #17
+#27 shape 1070,196 32x32 ellipse red in #17
+#28 shape 1118,196 32x32 ellipse red in #17
+#29 shape 1166,196 32x32 ellipse red in #17
+#30 shape 1214,196 32x32 ellipse red in #17
+#31 shape 1070,244 32x32 ellipse red in #17
+#32 shape 1118,244 32x32 ellipse red in #17
+#33 shape 1166,244 32x32 ellipse red in #17
+#34 shape 1214,244 32x32 ellipse red in #17
+#35 shape 1070,292 32x32 ellipse red in #17
+#36 shape 1118,292 32x32 ellipse red in #17
+#37 shape 1166,292 32x32 ellipse red in #17
+#38 shape 1214,292 32x32 ellipse red in #17
+
+== retrospective
+Retrospective (dots)
+#0 text 0,-90 900x41.6 "Retrospective"
+#1 frame 0,0 400x600 "Went well"
+#2 text 30,24 340x23.4 "What should we keep doing?" in #1
+#3 sticky 30,80 160x160 green in #1
+#4 sticky 210,80 160x160 green in #1
+#5 frame 440,0 400x600 "To improve"
+#6 text 470,24 340x23.4 "What held us back?" in #5
+#7 sticky 470,80 160x160 orange in #5
+#8 sticky 650,80 160x160 orange in #5
+#9 frame 880,0 400x600 "Actions"
+#10 text 910,24 340x23.4 "What will we try, and who takes it?" in #9
+#11 sticky 910,80 160x160 blue in #9
+#12 sticky 1090,80 160x160 blue in #9
+
+== kanban
+Kanban sketch (dots)
+#0 frame 0,0 260x700 "To do"
+#1 sticky 30,30 200x160 yellow in #0
+#2 sticky 30,210 200x160 yellow in #0
+#3 sticky 30,390 200x160 yellow in #0
+#4 frame 300,0 260x700 "Doing"
+#5 sticky 330,30 200x160 blue in #4
+#6 sticky 330,210 200x160 blue in #4
+#7 frame 600,0 260x700 "Done"
+#8 sticky 630,30 200x160 green in #7
+
+== mind_map
+Mind map (none)
+#0 shape -130,-60 260x120 ellipse yellow "Main idea"
+#1 shape 340,-240 200x80 round blue "Branch"
+#2 connector 0,0 0x0 #0 -> #1
+#3 shape 620,-260 160x50 round "Detail"
+#4 connector 0,0 0x0 #1 -> #3
+#5 shape 620,-190 160x50 round "Detail"
+#6 connector 0,0 0x0 #1 -> #5
+#7 shape 340,120 200x80 round green "Branch"
+#8 connector 0,0 0x0 #0 -> #7
+#9 shape 620,100 160x50 round "Detail"
+#10 connector 0,0 0x0 #7 -> #9
+#11 shape 620,170 160x50 round "Detail"
+#12 connector 0,0 0x0 #7 -> #11
+#13 shape -540,-240 200x80 round pink "Branch"
+#14 connector 0,0 0x0 #0 -> #13
+#15 shape -780,-260 160x50 round "Detail"
+#16 connector 0,0 0x0 #13 -> #15
+#17 shape -780,-190 160x50 round "Detail"
+#18 connector 0,0 0x0 #13 -> #17
+#19 shape -540,120 200x80 round purple "Branch"
+#20 connector 0,0 0x0 #0 -> #19
+#21 shape -780,100 160x50 round "Detail"
+#22 connector 0,0 0x0 #19 -> #21
+#23 shape -780,170 160x50 round "Detail"
+#24 connector 0,0 0x0 #19 -> #23
+
+== story_map
+User story map (grid)
+#0 text -200,60 180x26 "Activities"
+#1 text -200,230 180x26 "Steps"
+#2 sticky 0,0 380x120 blue "Activity"
+#3 sticky 0,160 180x160 green "Step"
+#4 sticky 200,160 180x160 green "Step"
+#5 sticky 400,0 380x120 blue "Activity"
+#6 sticky 400,160 180x160 green "Step"
+#7 sticky 600,160 180x160 green "Step"
+#8 sticky 800,0 380x120 blue "Activity"
+#9 sticky 800,160 180x160 green "Step"
+#10 sticky 1000,160 180x160 green "Step"
+#11 sticky 1200,0 380x120 blue "Activity"
+#12 sticky 1200,160 180x160 green "Step"
+#13 sticky 1400,160 180x160 green "Step"
+#14 frame -20,400 1620x220 "First release"
+#15 sticky 0,430 160x160 yellow in #14
+#16 sticky 200,430 160x160 yellow in #14
+#17 sticky 400,430 160x160 yellow in #14
+#18 sticky 600,430 160x160 yellow in #14
+#19 sticky 800,430 160x160 yellow in #14
+#20 sticky 1000,430 160x160 yellow in #14
+#21 sticky 1200,430 160x160 yellow in #14
+#22 sticky 1400,430 160x160 yellow in #14
+#23 frame -20,680 1620x220 "Next"
+#24 sticky 0,710 160x160 yellow in #23
+#25 sticky 200,710 160x160 yellow in #23
+#26 sticky 400,710 160x160 yellow in #23
+#27 sticky 600,710 160x160 yellow in #23
+#28 frame -20,960 1620x220 "Later"
+#29 sticky 0,990 160x160 yellow in #28
+#30 sticky 200,990 160x160 yellow in #28
+
+== week
+Weekly plan (dots)
+#0 frame 0,0 240x480 "Monday"
+#1 sticky 40,30 160x160 yellow in #0
+#2 frame 260,0 240x480 "Tuesday"
+#3 sticky 300,30 160x160 yellow in #2
+#4 frame 520,0 240x480 "Wednesday"
+#5 sticky 560,30 160x160 yellow in #4
+#6 frame 780,0 240x480 "Thursday"
+#7 sticky 820,30 160x160 yellow in #6
+#8 frame 1040,0 240x480 "Friday"
+#9 sticky 1080,30 160x160 yellow in #8
+#10 frame 0,560 760x220 "Focus of the week"
+#11 sticky 30,590 160x160 pink in #10
+#12 frame 780,560 500x220 "Weekend"

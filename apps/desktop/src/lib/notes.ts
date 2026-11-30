@@ -11,30 +11,37 @@ export const TASK_SCHEME = "task:";
 export const PROJECT_SCHEME = "project:";
 export const EPIC_SCHEME = "epic:";
 export const MEETING_SCHEME = "meeting:";
+export const BOARD_SCHEME = "board:";
 
 /** What a link in a note can point at. */
-export type EntityKind = "task" | "project" | "epic" | "meeting";
+export type EntityKind = "task" | "project" | "epic" | "meeting" | "board";
 
 const SCHEMES: readonly (readonly [EntityKind, string])[] = [
   ["task", TASK_SCHEME],
   ["project", PROJECT_SCHEME],
   ["epic", EPIC_SCHEME],
   ["meeting", MEETING_SCHEME],
+  ["board", BOARD_SCHEME],
 ];
 
 const schemeOf = (kind: EntityKind) => SCHEMES.find(([k]) => k === kind)?.[1] ?? TASK_SCHEME;
 
 const ID = /^[0-9a-f-]{36}$/i;
 
-/** The task, project, epic or meeting a `<kind>:<id>` link points at, else null. */
+/**
+ * The task, project, epic, meeting or board a `<kind>:<id>` link points at, else null. A board's
+ * may go on to an element of it: `board:<id>#<element id>` (ADR 043).
+ */
 export function entityLink(
   url: string | null | undefined,
-): { kind: EntityKind; id: string } | null {
+): { kind: EntityKind; id: string; element?: string } | null {
   if (!url) return null;
   for (const [kind, scheme] of SCHEMES) {
     if (url.startsWith(scheme)) {
-      const id = url.slice(scheme.length);
-      return ID.test(id) ? { kind, id } : null;
+      const [id = "", element, ...rest] = url.slice(scheme.length).split("#");
+      if (!ID.test(id)) return null;
+      if (element === undefined) return { kind, id };
+      return kind === "board" && !rest.length && ID.test(element) ? { kind, id, element } : null;
     }
   }
   return null;
@@ -50,11 +57,18 @@ const UNTITLED: Record<EntityKind, string> = {
   project: "Untitled project",
   epic: "Untitled epic",
   meeting: "Meeting",
+  board: "Untitled board",
 };
 
-/** The markdown linking a task, project, epic or meeting (what `[[` inserts). */
-export function linkMarkdown(kind: EntityKind, id: string, label: string): string {
-  return `[${linkText(label.trim() || UNTITLED[kind])}](${schemeOf(kind)}${id})`;
+/** The markdown linking a task, project, epic, meeting or board (what `[[` inserts). */
+export function linkMarkdown(
+  kind: EntityKind,
+  id: string,
+  label: string,
+  element?: string,
+): string {
+  const to = element ? `${id}#${element}` : id;
+  return `[${linkText(label.trim() || UNTITLED[kind])}](${schemeOf(kind)}${to})`;
 }
 
 /** The markdown linking a task. */
@@ -120,31 +134,52 @@ export function notesForTask(
   ];
 }
 
-/** A folder with its notes and the folders inside it, each in order (ADR 042). */
-export interface FolderNode {
-  folder: NoteFolder;
-  notes: Note[];
-  children: FolderNode[];
+/** What sits in a folder: a note, or a board (ADR 043). */
+export interface InFolder {
+  id: string;
+  folder_id: string | null;
+  rank: string;
 }
 
-export interface NoteTree {
+/** A folder of notes or of boards. */
+export interface AnyFolder {
+  id: string;
+  name: string;
+  parent_id: string | null;
+  rank: string;
+}
+
+/** A folder with its notes and the folders inside it, each in order (ADR 042). */
+export interface FolderNode<N extends InFolder = Note, F extends AnyFolder = NoteFolder> {
+  folder: F;
+  notes: N[];
+  children: FolderNode<N, F>[];
+}
+
+export interface NoteTree<N extends InFolder = Note, F extends AnyFolder = NoteFolder> {
   /** The top-level folders (or those whose parent no longer exists). */
-  folders: FolderNode[];
+  folders: FolderNode<N, F>[];
   /** Notes at the top level (or in a folder that no longer exists). */
-  loose: Note[];
+  loose: N[];
 }
 
 function compareRank(a: { rank: string; id: string }, b: { rank: string; id: string }) {
   return a.rank < b.rank ? -1 : a.rank > b.rank ? 1 : a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
 }
 
-/** The folder tree in order, with each folder's notes in order, and the top-level notes. */
-export function noteTree(notes: Iterable<Note>, folders: Iterable<NoteFolder>): NoteTree {
+/**
+ * The folder tree in order, with each folder's notes in order, and the top-level notes.
+ * Boards have the same tree (ADR 043).
+ */
+export function noteTree<N extends InFolder, F extends AnyFolder>(
+  notes: Iterable<N>,
+  folders: Iterable<F>,
+): NoteTree<N, F> {
   const list = [...folders].sort(compareRank);
-  const nodes = new Map<string, FolderNode>(
+  const nodes = new Map<string, FolderNode<N, F>>(
     list.map((folder) => [folder.id, { folder, notes: [], children: [] }]),
   );
-  const loose: Note[] = [];
+  const loose: N[] = [];
   for (const note of notes) {
     const node = note.folder_id ? nodes.get(note.folder_id) : undefined;
     (node?.notes ?? loose).push(note);
@@ -153,8 +188,8 @@ export function noteTree(notes: Iterable<Note>, folders: Iterable<NoteFolder>): 
   // Attach each folder under its parent; a missing parent, or a loop a bad merge left,
   // puts it at the top.
   const placed = new Set<string>();
-  const roots: FolderNode[] = [];
-  const attach = (node: FolderNode, seen: Set<string>) => {
+  const roots: FolderNode<N, F>[] = [];
+  const attach = (node: FolderNode<N, F>, seen: Set<string>) => {
     if (placed.has(node.folder.id)) return;
     const parentId = node.folder.parent_id ?? null;
     const parent = parentId && !seen.has(parentId) ? nodes.get(parentId) : undefined;
@@ -176,13 +211,13 @@ export function noteTree(notes: Iterable<Note>, folders: Iterable<NoteFolder>): 
 }
 
 /** A folder's path from the top, `Data / Onboarding`. */
-export function folderPath(folders: Record<string, NoteFolder>, id: string): string {
+export function folderPath(folders: Record<string, AnyFolder>, id: string): string {
   const names: string[] = [];
   const seen = new Set<string>();
   let current: string | null | undefined = id;
   while (current && !seen.has(current)) {
     seen.add(current);
-    const folder: NoteFolder | undefined = folders[current];
+    const folder: AnyFolder | undefined = folders[current];
     if (!folder) break;
     names.unshift(folder.name);
     current = folder.parent_id;
@@ -191,23 +226,23 @@ export function folderPath(folders: Record<string, NoteFolder>, id: string): str
 }
 
 /** Every folder in tree order with its path and depth (0 at the top), for menus. */
-export function folderOptions(
-  folders: Record<string, NoteFolder>,
-): { folder: NoteFolder; path: string; depth: number }[] {
-  const out: { folder: NoteFolder; path: string; depth: number }[] = [];
-  const walk = (nodes: FolderNode[], depth: number, prefix: string) => {
+export function folderOptions<F extends AnyFolder>(
+  folders: Record<string, F>,
+): { folder: F; path: string; depth: number }[] {
+  const out: { folder: F; path: string; depth: number }[] = [];
+  const walk = (nodes: FolderNode<InFolder, F>[], depth: number, prefix: string) => {
     for (const node of nodes) {
       const path = prefix ? `${prefix} / ${node.folder.name}` : node.folder.name;
       out.push({ folder: node.folder, path, depth });
       walk(node.children, depth + 1, path);
     }
   };
-  walk(noteTree([], Object.values(folders)).folders, 0, "");
+  walk(noteTree<InFolder, F>([], Object.values(folders)).folders, 0, "");
   return out;
 }
 
 /** The folder and every folder inside it, at any depth. */
-export function folderAndInside(folders: Record<string, NoteFolder>, id: string): Set<string> {
+export function folderAndInside(folders: Record<string, AnyFolder>, id: string): Set<string> {
   const out = new Set([id]);
   let grew = true;
   while (grew) {
@@ -222,7 +257,7 @@ export function folderAndInside(folders: Record<string, NoteFolder>, id: string)
 }
 
 /** Notes in a folder node and every folder inside it. */
-export function notesInside(node: FolderNode): number {
+export function notesInside(node: FolderNode<InFolder, AnyFolder>): number {
   return node.notes.length + node.children.reduce((n, c) => n + notesInside(c), 0);
 }
 

@@ -7,6 +7,12 @@ import type { Api } from "../lib/api";
 import type {
   AgentSession,
   Attachment,
+  Board,
+  BoardComment,
+  BoardContent,
+  BoardElement,
+  BoardFolder,
+  Changed,
   Changes,
   Command,
   Comment,
@@ -57,6 +63,24 @@ export interface Entities {
   note_folders: ById<NoteFolder>;
   /** Comments on tasks (ADR 033). */
   comments: ById<Comment>;
+  /** Boards and their folders (ADR 043). */
+  boards: ById<Board>;
+  board_folders: ById<BoardFolder>;
+  /** What is on the open board (`board`); not in the snapshot. */
+  board_elements: ById<BoardElement>;
+  /** The comments on it. */
+  board_comments: ById<BoardComment>;
+}
+
+/** The board being looked at: its elements and comments are the ones in the store. */
+export interface OpenBoard {
+  id: string;
+  status: "loading" | "ready" | "failed";
+  /** Where the next catch-up starts, in the log of the space it was read from. */
+  head: number;
+  team?: boolean;
+  /** Tasks and notes shown on it that no space here has: private to someone. */
+  unknown?: string[] | undefined;
 }
 
 /** Local edits shown before the core confirms them. */
@@ -77,6 +101,10 @@ export interface Optimistic {
     notes?: Note[];
     note_folders?: NoteFolder[];
     comments?: Comment[];
+    boards?: Board[];
+    board_folders?: BoardFolder[];
+    board_elements?: BoardElement[];
+    board_comments?: BoardComment[];
   };
   remove?: {
     tasks?: string[];
@@ -94,6 +122,10 @@ export interface Optimistic {
     notes?: string[];
     note_folders?: string[];
     comments?: string[];
+    boards?: string[];
+    board_folders?: string[];
+    board_elements?: string[];
+    board_comments?: string[];
   };
 }
 
@@ -105,6 +137,7 @@ export interface TaskStoreState extends Entities {
   team: { info: TeamInfo | null; statuses: Status[] } | null;
   teamIds: Record<string, true>;
   members: ById<Member>;
+  board: OpenBoard | null;
   /** Mentions and assignments by teammates, newest first (ADR 033). */
   notices: Notice[];
   /** What each running session of this device is doing now, by session id. */
@@ -124,6 +157,8 @@ export interface TaskStoreState extends Entities {
   redo(): Promise<void>;
   /** Moves a personal project to the team space (ADR 033): one undoable action. */
   shareProject(projectId: string): Promise<Changes | null>;
+  /** The same for a board (ADR 043), with the projects of its cards that go along. */
+  shareBoard(boardId: string, projectIds: string[]): Promise<Changes | null>;
   dismissError(): void;
   /** Starts listening for writes made elsewhere (CLI, MCP) and for agent activity. */
   connect(): Promise<() => void>;
@@ -131,6 +166,11 @@ export interface TaskStoreState extends Entities {
   record(changes: Changes | null): void;
   /** Reads a meeting's transcript; kept up to date from then on. */
   loadTranscript(meetingId: string): Promise<void>;
+  /** Reads a board's elements and keeps them up to date until it closes (ADR 043). */
+  openBoard(boardId: string): Promise<void>;
+  closeBoard(boardId: string): void;
+  /** What is on a board, open or not, after the edits on their way. Null when unreadable. */
+  readBoard(boardId: string): Promise<BoardElement[] | null>;
 }
 
 export type TaskStore = StoreApi<TaskStoreState>;
@@ -150,7 +190,11 @@ type Kind =
   | "terminal_sessions"
   | "notes"
   | "note_folders"
-  | "comments";
+  | "comments"
+  | "boards"
+  | "board_folders"
+  | "board_elements"
+  | "board_comments";
 const KINDS: Kind[] = [
   "tasks",
   "projects",
@@ -167,7 +211,21 @@ const KINDS: Kind[] = [
   "notes",
   "note_folders",
   "comments",
+  "boards",
+  "board_folders",
+  "board_elements",
+  "board_comments",
 ];
+
+/** What is on the open board: kept while it is open, and only its own. */
+const ON_BOARD = ["board_elements", "board_comments"] as const;
+type OnBoard = (typeof ON_BOARD)[number];
+const isOnBoard = (kind: string): kind is OnBoard => (ON_BOARD as readonly string[]).includes(kind);
+const NOTHING_ON_BOARD: Pick<Entities, OnBoard> = { board_elements: {}, board_comments: {} };
+
+function onBoard(content: BoardContent): Pick<Entities, OnBoard> {
+  return { board_elements: byId(content.elements), board_comments: byId(content.comments) };
+}
 
 /** Statuses are kept as an array in workflow order; every other kind as a map by id. */
 function mapOf(state: Entities, kind: Kind): ById<{ id: string }> {
@@ -186,8 +244,10 @@ function byId<T extends { id: string }>(list: T[]): ById<T> {
   return Object.fromEntries(list.map((item) => [item.id, item]));
 }
 
-/** Everything but transcripts, which load per meeting. */
-function fromSnapshot(snapshot: Snapshot): Omit<Entities, "transcript_segments"> {
+/** What a snapshot holds: transcripts load per meeting, elements and comments per board. */
+type Hydrated = Omit<Entities, "transcript_segments" | OnBoard>;
+
+function fromSnapshot(snapshot: Snapshot): Hydrated {
   return {
     tasks: byId(snapshot.tasks),
     projects: byId(snapshot.projects),
@@ -203,15 +263,17 @@ function fromSnapshot(snapshot: Snapshot): Omit<Entities, "transcript_segments">
     notes: byId(snapshot.notes ?? []),
     note_folders: byId(snapshot.note_folders ?? []),
     comments: byId(snapshot.comments ?? []),
+    boards: byId(snapshot.boards ?? []),
+    board_folders: byId(snapshot.board_folders ?? []),
   };
 }
 
 /** The personal snapshot's entities with the team space's added (ADR 033). */
 function withTeam(
-  personal: Omit<Entities, "transcript_segments">,
+  personal: Hydrated,
   team: Snapshot | null,
   info: TeamInfo | null,
-): Omit<Entities, "transcript_segments"> & Pick<TaskStoreState, "team" | "teamIds" | "members"> {
+): Hydrated & Pick<TaskStoreState, "team" | "teamIds" | "members"> {
   if (!team) return { ...personal, team: null, teamIds: {}, members: {} };
   const shared = fromSnapshot(team);
   const teamIds: Record<string, true> = {};
@@ -224,6 +286,8 @@ function withTeam(
     team.notes ?? [],
     team.note_folders ?? [],
     team.comments ?? [],
+    team.boards ?? [],
+    team.board_folders ?? [],
   ]) {
     for (const item of list) teamIds[item.id] = true;
   }
@@ -238,17 +302,33 @@ function withTeam(
     notes: { ...personal.notes, ...shared.notes },
     note_folders: { ...personal.note_folders, ...shared.note_folders },
     comments: { ...personal.comments, ...shared.comments },
+    boards: { ...personal.boards, ...shared.boards },
+    board_folders: { ...personal.board_folders, ...shared.board_folders },
     team: { info, statuses: team.statuses },
     teamIds,
     members: byId(team.members ?? []),
   };
 }
 
-/** Upserts live entities and drops deleted ones. */
-function applyChanges(state: Entities, changes: Changes): Partial<Entities> {
+/**
+ * Upserts live entities and drops deleted ones. What is on a board that is not open is
+ * left out (it is read when it opens), as are those in `newer`: a later edit of theirs is
+ * already shown and on its way to the core.
+ */
+function applyChanges(
+  state: Entities & Pick<TaskStoreState, "board">,
+  changes: Changes,
+  newer?: ReadonlyMap<string, number>,
+): Partial<Entities> {
   let next: Partial<Entities> = {};
   for (const kind of KINDS) {
-    const incoming = (changes[kind] ?? []) as Array<{ id: string; deleted_at: number | null }>;
+    const all = (changes[kind] ?? []) as Array<{ id: string; deleted_at: number | null }>;
+    const incoming = isOnBoard(kind)
+      ? all.filter(
+          (e) =>
+            (e as BoardElement | BoardComment).board_id === state.board?.id && !newer?.get(e.id),
+        )
+      : all;
     if (!incoming.length) continue;
     const map = mapOf(state, kind);
     for (const entity of incoming) {
@@ -260,6 +340,27 @@ function applyChanges(state: Entities, changes: Changes): Partial<Entities> {
   return next;
 }
 
+/** What a batch holds. An empty one asks for everything. */
+function held({ entities }: Changed): "elements" | "comments" | "any" {
+  let holds: "elements" | "comments" | "any" = entities.length ? "elements" : "any";
+  for (const { kind } of entities) {
+    if (kind === "board_comment") holds = "comments";
+    else if (kind !== "board_element") return "any";
+  }
+  return holds;
+}
+
+function readyBoard(id: string, content: BoardContent, team: boolean): OpenBoard {
+  const { head, unknown_refs } = content;
+  return {
+    id,
+    status: "ready",
+    head,
+    ...(team && { team }),
+    ...(unknown_refs?.length && { unknown: unknown_refs }),
+  };
+}
+
 function message(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
@@ -268,9 +369,13 @@ export function createTaskStore(api: Api): TaskStore {
   // Writes run one at a time, in order, so rollbacks never interleave.
   let queue: Promise<unknown> = Promise.resolve();
   const ownBatches = new Set<string>();
-  const unseenBatches = new Set<string>();
+  // Batches of others, and what each holds: only what is on boards, comments among it or not,
+  // or anything.
+  const unseenBatches = new Map<string, "elements" | "comments" | "any">();
   // Meetings whose transcript was read: re-read when the data is.
   const transcripts = new Set<string>();
+  // What is on the open board with edits shown but not confirmed yet, and how many.
+  const unconfirmed = new Map<string, number>();
 
   const store = createStore<TaskStoreState>()((set, get) => {
     const record = (changes: Changes | null) => {
@@ -281,7 +386,7 @@ export function createTaskStore(api: Api): TaskStore {
         if (ownBatches.size > 500) ownBatches.delete(ownBatches.values().next().value as string);
       }
       set((s) => {
-        const next: Partial<TaskStoreState> = applyChanges(s, changes);
+        const next: Partial<TaskStoreState> = applyChanges(s, changes, unconfirmed);
         const teamIds = changes.team_ids ?? [];
         if (teamIds.length) {
           next.teamIds = { ...s.teamIds, ...Object.fromEntries(teamIds.map((id) => [id, true])) };
@@ -301,17 +406,35 @@ export function createTaskStore(api: Api): TaskStore {
     /**
      * Once no write is in flight, matches change events against our own batches (an event
      * can arrive before or after `execute` returns) and re-reads everything if any batch
-     * came from someone else.
+     * came from someone else. What a teammate does on a board comes often and is not in the
+     * snapshot: for that the open board catches up, and nothing else is read.
      */
     const settle = () => {
       if (get().pending > 0 || unseenBatches.size === 0) return;
       let foreign = false;
-      for (const batch of unseenBatches) {
-        if (ownBatches.has(batch)) ownBatches.delete(batch);
-        else foreign = true;
+      let onBoards = false;
+      let comments = false;
+      for (const [batch, holds] of unseenBatches) {
+        if (ownBatches.delete(batch)) continue;
+        if (holds === "any") foreign = true;
+        else onBoards = true;
+        if (holds === "comments") comments = true;
       }
       unseenBatches.clear();
       if (foreign) void get().hydrate();
+      else if (onBoards) {
+        // Pages that list the boards showing a task or note look again.
+        set((s) => ({ boards: { ...s.boards } }));
+        if (get().board) void catchUp();
+        // Someone may have mentioned this member.
+        if (comments) void readNotices();
+      }
+    };
+
+    const readNotices = async () => {
+      const read = get().team && api.teamNotices;
+      const notices = read ? await read(0, 50).catch(() => []) : [];
+      set({ notices });
     };
 
     const enqueue = <T>(work: () => Promise<T>): Promise<T> => {
@@ -342,6 +465,53 @@ export function createTaskStore(api: Api): TaskStore {
       });
     };
 
+    /** Shows what was written to the open board elsewhere since it was last read. */
+    const catchUp = () =>
+      enqueue(async () => {
+        const open = get().board;
+        if (open?.status !== "ready" || !api.boardChanges) return;
+        const team = get().teamIds[open.id] === true;
+        // Shared or taken back meanwhile: the other space counts its changes apart.
+        const moved = team !== (open.team === true) && api.boardElements;
+        let content: BoardContent;
+        try {
+          content = moved ? await moved(open.id) : await api.boardChanges(open.id, open.head);
+        } catch {
+          // Deleted meanwhile: the page shows it is gone (it left the boards).
+          return;
+        }
+        set((s) => {
+          if (s.board?.id !== open.id) return {};
+          const board = readyBoard(open.id, content, team);
+          if (moved) return { board, ...onBoard(content) };
+          const changes = {
+            board_elements: content.elements,
+            board_comments: content.comments,
+          } as Changes;
+          return { board, ...applyChanges(s, changes, unconfirmed) };
+        });
+      });
+
+    /**
+     * Runs a move to the team space. The personal copies leave and the team's arrive under
+     * the same ids, so both spaces are read again: once the write is out of the queue, as
+     * an open board catches up through it.
+     */
+    const share = async (run: (() => Promise<Changes> | undefined) | undefined) => {
+      const changes = await enqueue(async () => {
+        try {
+          const changes = (await run?.()) ?? null;
+          if (changes?.batch_id) ownBatches.add(changes.batch_id);
+          return changes;
+        } catch (err) {
+          set({ lastError: message(err) });
+          return null;
+        }
+      });
+      if (changes) await get().hydrate();
+      return changes;
+    };
+
     return {
       tasks: {},
       projects: {},
@@ -362,6 +532,10 @@ export function createTaskStore(api: Api): TaskStore {
       members: {},
       notices: [],
       comments: {},
+      boards: {},
+      board_folders: {},
+      ...NOTHING_ON_BOARD,
+      board: null,
       agentActivity: {},
       ready: false,
       loadError: null,
@@ -381,14 +555,10 @@ export function createTaskStore(api: Api): TaskStore {
               : Promise.resolve(null),
           ]);
           set({ ...withTeam(fromSnapshot(snapshot), team, info), ready: true, loadError: null });
-          if (team && api.teamNotices) {
-            const notices = await api.teamNotices(0, 50).catch(() => []);
-            set({ notices });
-          } else {
-            set({ notices: [] });
-          }
+          await readNotices();
           // Transcripts are not in the snapshot: read the open ones again.
           await readTranscripts([...transcripts]).catch(() => undefined);
+          if (get().board) await catchUp();
         } catch (err) {
           set({ loadError: message(err) });
         }
@@ -397,6 +567,18 @@ export function createTaskStore(api: Api): TaskStore {
       mutate(commands, optimistic, space) {
         // Remember what the optimistic edit replaces, entity by entity.
         const before = new Map<string, unknown>();
+        const elements = ON_BOARD.flatMap((kind) => [
+          ...(optimistic?.upsert?.[kind] ?? []).map((e) => e.id),
+          ...(optimistic?.remove?.[kind] ?? []),
+        ]);
+        for (const id of elements) unconfirmed.set(id, (unconfirmed.get(id) ?? 0) + 1);
+        const confirmed = () => {
+          for (const id of elements) {
+            const left = (unconfirmed.get(id) ?? 1) - 1;
+            if (left > 0) unconfirmed.set(id, left);
+            else unconfirmed.delete(id);
+          }
+        };
         if (optimistic) {
           set((s) => {
             let next: Partial<Entities> = {};
@@ -418,8 +600,9 @@ export function createTaskStore(api: Api): TaskStore {
             }
             // Rows written to the team space show as the team's before the core answers.
             if (space === "team") {
-              const ids = Object.values(optimistic.upsert ?? {}).flatMap((list) =>
-                ((list ?? []) as Array<{ id: string }>).map((e) => e.id),
+              // What is on a board lives where it does: not listed (as in the core).
+              const ids = Object.entries(optimistic.upsert ?? {}).flatMap(([kind, list]) =>
+                isOnBoard(kind) ? [] : ((list ?? []) as Array<{ id: string }>).map((e) => e.id),
               );
               if (ids.length) {
                 return {
@@ -435,13 +618,20 @@ export function createTaskStore(api: Api): TaskStore {
         return enqueue(async () => {
           try {
             const changes = await api.execute(commands, space);
+            confirmed();
             record(changes);
             return changes;
           } catch (err) {
+            confirmed();
             set((s) => {
               const maps: Partial<Record<Kind, ById<unknown>>> = {};
               for (const [key, value] of before) {
                 const [kind, id] = key.split(":") as [Kind, string];
+                // The board it was on has closed, or a later edit is shown: left to that one.
+                if (isOnBoard(kind)) {
+                  const row = value as BoardElement | BoardComment | undefined;
+                  if (unconfirmed.has(id) || (row && row.board_id !== s.board?.id)) continue;
+                }
                 const map = maps[kind] ?? (mapOf(s, kind) as ById<unknown>);
                 maps[kind] = map;
                 if (value === undefined) delete map[id];
@@ -458,27 +648,10 @@ export function createTaskStore(api: Api): TaskStore {
         });
       },
 
-      shareProject: (projectId) =>
-        enqueue(async () => {
-          if (!api.shareProject) return null;
-          try {
-            const changes = await api.shareProject(projectId);
-            // The personal copies leave; the team's arrive under the same ids.
-            set((s) => {
-              const next: Partial<TaskStoreState> = applyChanges(s, changes);
-              const teamIds = { ...s.teamIds };
-              for (const id of changes.team_ids ?? []) teamIds[id] = true;
-              return { ...next, teamIds };
-            });
-            if (changes.batch_id) ownBatches.add(changes.batch_id);
-            // Deleted personal copies and live team rows share ids: read both spaces again.
-            await get().hydrate();
-            return changes;
-          } catch (err) {
-            set({ lastError: message(err) });
-            return null;
-          }
-        }),
+      shareProject: (projectId) => share(api.shareProject && (() => api.shareProject?.(projectId))),
+
+      shareBoard: (boardId, projectIds) =>
+        share(api.shareBoard && (() => api.shareBoard?.(boardId, projectIds))),
 
       undo: () =>
         enqueue(async () => {
@@ -509,10 +682,46 @@ export function createTaskStore(api: Api): TaskStore {
         }
       },
 
+      openBoard(boardId) {
+        set({ board: { id: boardId, status: "loading", head: 0 }, ...NOTHING_ON_BOARD });
+        // Queued: edits of this board still on their way are in what is read.
+        return enqueue(async () => {
+          const isOpen = () => get().board?.id === boardId;
+          if (!isOpen()) return;
+          try {
+            const content = api.boardElements
+              ? await api.boardElements(boardId)
+              : { elements: [], comments: [], head: 0 };
+            if (!isOpen()) return;
+            set({
+              board: readyBoard(boardId, content, get().teamIds[boardId] === true),
+              ...onBoard(content),
+            });
+          } catch {
+            if (isOpen()) set({ board: { id: boardId, status: "failed", head: 0 } });
+          }
+        });
+      },
+
+      closeBoard(boardId) {
+        if (get().board?.id === boardId) set({ board: null, ...NOTHING_ON_BOARD });
+      },
+
+      readBoard(boardId) {
+        return enqueue(async () => {
+          try {
+            return (await api.boardElements?.(boardId))?.elements ?? null;
+          } catch (err) {
+            set({ lastError: message(err) });
+            return null;
+          }
+        });
+      },
+
       async connect() {
         const stopChanges = await api.onChanged((event) => {
           if (get().pending === 0 && ownBatches.delete(event.batch_id)) return;
-          unseenBatches.add(event.batch_id);
+          unseenBatches.set(event.batch_id, held(event));
           settle();
         });
         const agents = api.agents;

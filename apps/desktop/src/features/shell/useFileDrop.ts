@@ -10,6 +10,8 @@ export const FILE_DROP_EVENT = "tm-file-drop";
 
 export interface FileDropDetail {
   paths: string[];
+  /** Where in the window, in CSS px. */
+  at?: [number, number];
 }
 
 /**
@@ -42,10 +44,9 @@ function highlight(target: HTMLElement | null) {
   active?.setAttribute("data-drop-active", "");
 }
 
-export function dispatchFileDrop(target: HTMLElement, paths: string[]) {
-  target.dispatchEvent(
-    new CustomEvent<FileDropDetail>(FILE_DROP_EVENT, { detail: { paths }, bubbles: false }),
-  );
+export function dispatchFileDrop(target: HTMLElement, paths: string[], at?: [number, number]) {
+  const detail: FileDropDetail = { paths, ...(at && { at }) };
+  target.dispatchEvent(new CustomEvent(FILE_DROP_EVENT, { detail, bubbles: false }));
 }
 
 /** Mounted once by the app shell. Outside Tauri (tests, plain browser) it does nothing. */
@@ -60,7 +61,10 @@ export function useFileDrop() {
         const target = dropTargetAt(payload.position.x, payload.position.y);
         if (payload.type === "drop") {
           highlight(null);
-          if (target && payload.paths.length) dispatchFileDrop(target, payload.paths);
+          const { x, y } = payload.position;
+          if (target && payload.paths.length) {
+            dispatchFileDrop(target, payload.paths, dropPointToCss(x, y));
+          }
         } else {
           highlight(target);
         }

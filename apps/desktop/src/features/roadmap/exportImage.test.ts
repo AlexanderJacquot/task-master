@@ -1,12 +1,5 @@
 import { describe, expect, it } from "vitest";
-import {
-  currentImageTheme,
-  imageFileName,
-  imageLinks,
-  imageRows,
-  pngScale,
-  withExtension,
-} from "./exportImage";
+import { currentImageTheme, imageLinks, imageRows, pngScale } from "./exportImage";
 import type { Item, Row } from "./timeline";
 
 function item(id: string, bar: Item["bar"], extra: Partial<Item> = {}): Item {
@@ -107,20 +100,7 @@ describe("imageRows", () => {
   });
 });
 
-describe("files", () => {
-  it("names the file after the title and the day", () => {
-    expect(imageFileName("Q4 Roadmap: Café & more", "2026-11-21", "png")).toBe(
-      "q4-roadmap-cafe-more-2026-11-21.png",
-    );
-    expect(imageFileName("🚀", "2026-11-21", "svg")).toBe("roadmap-2026-11-21.svg");
-  });
-
-  it("adds the extension when the dialog did not", () => {
-    expect(withExtension("/tmp/plan", "png")).toBe("/tmp/plan.png");
-    expect(withExtension("/tmp/plan.PNG", "png")).toBe("/tmp/plan.PNG");
-    expect(withExtension("/tmp/plan.png", "svg")).toBe("/tmp/plan.png.svg");
-  });
-
+describe("the image", () => {
   it("draws the PNG at twice the size unless the canvas would be too large", () => {
     expect(pngScale(1200, 400)).toBe(2);
     expect(pngScale(12_000, 400)).toBeCloseTo(16_384 / 12_000);

@@ -10,7 +10,7 @@
 import { useSyncExternalStore } from "react";
 import { isoDate } from "../../lib/dates";
 import type { Task } from "../../lib/types";
-import { setParent, setParents, updateTasks } from "../../store/actions";
+import { addTaskCards, setParent, setParents, updateTasks } from "../../store/actions";
 import { useTaskStore } from "../../store/context";
 import type { TaskStore } from "../../store/store";
 import { ancestorIds } from "../task-detail/hierarchy";
@@ -19,6 +19,8 @@ export type TaskDropTarget =
   | { kind: "project"; id: string }
   | { kind: "epic"; id: string }
   | { kind: "today" }
+  /** Cards of the dragged tasks go on the board (ADR 043). */
+  | { kind: "board"; id: string }
   /** The dragged task becomes a subtask of `id`. */
   | { kind: "subtask-of"; id: string }
   /** The dragged task becomes the parent of `id`. */
@@ -39,7 +41,13 @@ export function parseDropKey(key: string): TaskDropTarget | null {
   const kind = key.slice(0, at);
   const id = key.slice(at + 1);
   if (at < 0 || !id) return null;
-  if (kind === "project" || kind === "epic" || kind === "subtask-of" || kind === "parent-of")
+  if (
+    kind === "project" ||
+    kind === "epic" ||
+    kind === "subtask-of" ||
+    kind === "parent-of" ||
+    kind === "board"
+  )
     return { kind, id };
   return null;
 }
@@ -55,6 +63,8 @@ export function canDrop(target: TaskDropTarget, taskId: string, tasks: Record<st
       return task.epic_id !== target.id;
     case "today":
       return task.today_on !== isoDate();
+    case "board":
+      return true;
     case "subtask-of":
       return (
         !!tasks[target.id] &&
@@ -103,6 +113,8 @@ export function applyTaskDrop(
       return updateTasks(store, ids, [{ epic_id: target.id }]);
     case "today":
       return updateTasks(store, ids, [{ today_on: isoDate() }]);
+    case "board":
+      return addTaskCards(store, target.id, ids);
     case "subtask-of":
       return setParents(store, ids, target.id);
     case "parent-of":

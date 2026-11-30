@@ -19,6 +19,10 @@
 use std::borrow::{Borrow, BorrowMut};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
+use crate::boards::{
+    Board, BoardCard, BoardComment, BoardCommentChange, BoardContent, BoardHit, BoardOwner,
+    BoardTemplate, ConnectorEnd, ElementKind, NewBoard, NewBoardComment, NewBoardElement,
+};
 use crate::commands::{Command, NewAttachment, NewEpic, NewProject, NewTag, NewTask, TaskChange};
 use crate::error::{Error, Result};
 use crate::model::{Id, Snapshot, Space, StatusCategory, Task};
@@ -218,6 +222,50 @@ where
         Ok(hits)
     }
 
+    /// Everything live on a board, from the space that owns it.
+    pub fn board_elements(&self, board_id: &str) -> Result<BoardContent> {
+        let space = self.space_of(board_id)?.unwrap_or_default();
+        self.known_refs(self.store(space)?.board_elements(board_id)?)
+    }
+
+    /// What changed on a board since an earlier read, from the space that owns it.
+    pub fn board_changes(&self, board_id: &str, after_seq: i64) -> Result<BoardContent> {
+        let space = self.space_of(board_id)?.unwrap_or_default();
+        self.known_refs(self.store(space)?.board_changes(board_id, after_seq)?)
+    }
+
+    /// Takes the rows another space has out of `unknown_refs`.
+    fn known_refs(&self, mut content: BoardContent) -> Result<BoardContent> {
+        let mut unknown = Vec::new();
+        for id in std::mem::take(&mut content.unknown_refs) {
+            if self.space_of(&id)?.is_none() {
+                unknown.push(id);
+            }
+        }
+        content.unknown_refs = unknown;
+        Ok(content)
+    }
+
+    /// Boards matching `text` in both spaces, personal ones first.
+    pub fn search_boards(&self, text: &str, limit: u32) -> Result<Vec<BoardHit>> {
+        let mut hits = self.personal().search_boards(text, limit)?;
+        if let Some(team) = self.team() {
+            hits.extend(team.search_boards(text, limit)?);
+            hits.truncate(limit as usize);
+        }
+        Ok(hits)
+    }
+
+    /// The boards of both spaces with a card of a task or a note: a personal board may show
+    /// the team's.
+    pub fn boards_showing(&self, ref_id: &str) -> Result<Vec<BoardCard>> {
+        let mut cards = self.personal().boards_showing(ref_id)?;
+        if let Some(team) = self.team() {
+            cards.extend(team.boards_showing(ref_id)?);
+        }
+        Ok(cards)
+    }
+
     /// A task's activity, from the space that owns it.
     pub fn task_activity(&self, task_id: &str, limit: u32) -> Result<Vec<crate::Activity>> {
         let space = self.space_of(task_id)?.unwrap_or(Space::Personal);
@@ -238,8 +286,8 @@ where
     // Writes
 
     /// Runs `commands` as one undoable action. `space` says where commands that create
-    /// rows without a container go (a tag, a status, a top-level project or note folder,
-    /// an Inbox task); `None` is the personal space. Everything else follows the rows it
+    /// rows without a container go (a tag, a status, a top-level project, note or board
+    /// folder, a board, an Inbox task); `None` is the personal space. Everything else follows the rows it
     /// names.
     pub fn execute(&mut self, commands: Vec<Command>, space: Option<Space>) -> Result<Changes> {
         if self.team.is_none() {
@@ -404,8 +452,24 @@ where
                 _ => {}
             }
         }
+        // What goes on a board made in the same batch goes where the board does.
+        let mut new_boards: HashMap<Id, Space> = HashMap::new();
         for command in commands {
             let space = match &command {
+                Command::CreateBoard { board } | Command::CreateBoardFromTemplate { board, .. } => {
+                    let space = self.route(&command, default)?;
+                    if let Some(id) = &board.id {
+                        new_boards.insert(id.clone(), space);
+                    }
+                    space
+                }
+                Command::AddBoardElements { board_id, .. }
+                | Command::UpdateBoardElements { board_id, .. }
+                | Command::DeleteBoardElements { board_id, .. }
+                    if new_boards.contains_key(board_id) =>
+                {
+                    new_boards[board_id]
+                }
                 Command::CreateTag { tag }
                     if tag.id.as_ref().is_some_and(|id| team_tags.contains(id)) =>
                 {
@@ -503,14 +567,26 @@ where
             C::CreateNoteFolder { folder } if folder.parent_id.is_some() => {
                 follow(folder.parent_id.as_ref())?
             }
+            C::CreateBoardFolder { folder } => follow(folder.parent_id.as_ref())?,
             C::CreateTag { .. } | C::CreateNoteFolder { .. } => default,
+            C::CreateBoard { board } => follow(board.folder_id.as_ref())?,
+            // A copy of a board is made where that one is.
+            C::CreateBoardFromTemplate { template, board } => match template {
+                BoardTemplate::Board(id) => follow(Some(id))?,
+                BoardTemplate::BuiltIn(_) => follow(board.folder_id.as_ref())?,
+            },
+            C::AddBoardElements { board_id, .. }
+            | C::UpdateBoardElements { board_id, .. }
+            | C::DeleteBoardElements { board_id, .. } => follow(Some(board_id))?,
+            C::CreateBoardComment { comment } => follow(Some(&comment.board_id))?,
             C::CreateNote { note } => follow(note.folder_id.as_ref())?,
             C::CreateAttachment { attachment } => follow(
                 attachment
                     .task_id
                     .as_ref()
                     .or(attachment.meeting_id.as_ref())
-                    .or(attachment.note_id.as_ref()),
+                    .or(attachment.note_id.as_ref())
+                    .or(attachment.board_id.as_ref()),
             )?,
             C::TagTask { task_id, .. } | C::UntagTask { task_id, .. } => follow(Some(task_id))?,
             C::CreateComment { comment } => follow(Some(&comment.task_id))?,
@@ -530,12 +606,19 @@ where
             | C::UpdateNote { id, .. }
             | C::DeleteNote { id }
             | C::UpdateNoteFolder { id, .. }
-            | C::DeleteNoteFolder { id } => follow(Some(id))?,
+            | C::DeleteNoteFolder { id }
+            | C::UpdateBoardFolder { id, .. }
+            | C::DeleteBoardFolder { id }
+            | C::UpdateBoard { id, .. }
+            | C::DeleteBoard { id }
+            | C::UpdateBoardComment { id, .. }
+            | C::DeleteBoardComment { id } => follow(Some(id))?,
         })
     }
 
     /// Team rows that personal commands point at and that are live there.
     fn linked_rows(&self, commands: &[Command]) -> Result<HashSet<Id>> {
+        use crate::boards::{BoardChange, ElementChange};
         use crate::commands::MeetingChange;
         use crate::notes::NoteChange;
         use crate::terminal::TerminalSessionChange;
@@ -543,8 +626,53 @@ where
             return Ok(HashSet::new());
         };
         let mut refs: Vec<Id> = Vec::new();
+        let mut linked = HashSet::new();
+        // Tasks and notes shown as cards on a personal board.
+        let mut card = |id: &Id| -> Result<()> {
+            if team.is_live_card(id, false)? || team.is_live_card(id, true)? {
+                linked.insert(id.clone());
+            }
+            Ok(())
+        };
         for command in commands {
             match command {
+                Command::CreateBoard { board } => {
+                    refs.extend(board.owner.iter().map(|o| o.id().clone()));
+                }
+                Command::CreateBoardFromTemplate { template, board } => {
+                    refs.extend(board.owner.iter().map(|o| o.id().clone()));
+                    if let BoardTemplate::Board(id) = template
+                        && let Ok(content) = self.personal().board_elements(id)
+                    {
+                        for e in (content.elements.iter()).filter(|e| e.kind != ElementKind::Image)
+                        {
+                            if let Some(id) = &e.ref_id {
+                                card(id)?;
+                            }
+                        }
+                    }
+                }
+                Command::UpdateBoard { changes, .. } => {
+                    for change in changes {
+                        if let BoardChange::Owner(Some(owner)) = change {
+                            refs.push(owner.id().clone());
+                        }
+                    }
+                }
+                Command::AddBoardElements { elements, .. } => {
+                    for e in elements.iter().filter(|e| e.kind != ElementKind::Image) {
+                        if let Some(id) = &e.ref_id {
+                            card(id)?;
+                        }
+                    }
+                }
+                Command::UpdateBoardElements { updates, .. } => {
+                    for change in updates.iter().flat_map(|u| &u.changes) {
+                        if let ElementChange::RefId(id) = change {
+                            card(id)?;
+                        }
+                    }
+                }
                 Command::CreateTimeBlock { block } => refs.push(block.task_id.clone()),
                 Command::CreateAgentSession { session } => refs.push(session.task_id.clone()),
                 Command::AddAgentNote { note } => {
@@ -589,7 +717,6 @@ where
                 _ => {}
             }
         }
-        let mut linked = HashSet::new();
         for id in refs {
             if team.is_live_container(&id)? {
                 linked.insert(id);
@@ -635,20 +762,39 @@ where
     // Share to team
 
     /// Moves a personal project to the team space (ADR 033): the project with its areas'
-    /// children, epics, tasks (and subtasks), tag links, attachments and the notes attached
-    /// to its tasks are created in the team space under the same ids, then deleted here.
-    /// Time blocks, agent sessions, meetings and Today picks stay personal and keep
-    /// pointing at the moved tasks. One undoable action.
+    /// children, epics, tasks (and subtasks), tag links, attachments, the notes attached
+    /// to its tasks and the boards any of them owns are created in the team space under the
+    /// same ids, then deleted here. Time blocks, agent sessions, meetings and Today picks
+    /// stay personal and keep pointing at the moved tasks. One undoable action.
     pub fn share_project(&mut self, project_id: &str) -> Result<Changes> {
+        self.share(&[project_id.to_owned()], None)
+    }
+
+    /// Moves a personal board to the team space (ADR 043), as [`Spaces::share_project`] does
+    /// for a project: what is on it and its images go along under the same ids. The projects
+    /// of `project_ids` are shared with it. A card of a task or note that stays personal
+    /// becomes a sticky with its title. One undoable action.
+    pub fn share_board(&mut self, board_id: &str, project_ids: &[Id]) -> Result<Changes> {
+        self.share(project_ids, Some(board_id))
+    }
+
+    fn share(&mut self, project_ids: &[Id], board_id: Option<&str>) -> Result<Changes> {
         let Some(team) = self.team() else {
             return Err(no_team());
         };
-        if self.space_of(project_id)? != Some(Space::Personal) {
-            return Err(Error::not_found("personal project", project_id));
+        for (what, id) in project_ids
+            .iter()
+            .map(|id| ("personal project", id.as_str()))
+            .chain(board_id.map(|id| ("personal board", id)))
+        {
+            if self.space_of(id)? != Some(Space::Personal) {
+                return Err(Error::not_found(what, id));
+            }
         }
-        let personal = self.personal().snapshot()?;
+        let snapshot = self.personal().snapshot()?;
         let team_snap = team.snapshot()?;
-        let plan = SharePlan::new(&personal, &team_snap, project_id)?;
+        let mut plan = SharePlan::new(&snapshot, &team_snap, project_ids)?;
+        plan.add_boards(self.personal(), &snapshot, &team_snap, board_id)?;
 
         // Attachment content goes along (content-addressed: a copy is the same file).
         if let (Ok(from), Ok(to)) = (self.personal().files(), team.files()) {
@@ -664,17 +810,16 @@ where
 
         let team_cmds = plan.team_commands();
         let personal_cmds = plan.personal_commands();
-        let team_changes = mark_team(self.store_mut(Space::Team)?.execute_all(team_cmds)?);
-        let mut marks: Vec<Command> = Vec::new();
+        let team_changes = mark_team(self.store_mut(Space::Team)?.execute_sharing(team_cmds)?);
+        let mut cmds: Vec<Command> = Vec::new();
         for task in &plan.tasks {
             if task.today_on.is_some() {
-                marks.push(Command::SetTaskMark {
+                cmds.push(Command::SetTaskMark {
                     task_id: task.id.clone(),
                     today_on: task.today_on.clone(),
                 });
             }
         }
-        let mut cmds = marks;
         cmds.extend(personal_cmds);
         let linked: HashSet<Id> = plan.tasks.iter().map(|t| t.id.clone()).collect();
         let personal_changes = match self.personal_mut().execute_linked(cmds, linked) {
@@ -696,14 +841,29 @@ where
     }
 }
 
-/// What sharing a project moves, read from both snapshots.
+/// A board being shared, as the team will have it.
+struct SharedBoard {
+    board: Board,
+    owner: Option<BoardOwner>,
+    elements: Vec<NewBoardElement>,
+    /// Threads before their replies.
+    comments: Vec<BoardComment>,
+}
+
+/// Longest text of a sticky made from a card, in characters.
+const MAX_TITLE: usize = crate::boards::MAX_ELEMENT_TEXT_CHARS;
+
+/// What sharing moves, read from both snapshots.
 struct SharePlan {
+    /// The shared projects: they go to the team's top level.
+    roots: HashSet<Id>,
     projects: Vec<crate::model::Project>,
     epics: Vec<crate::model::Epic>,
     /// Parents before children.
     tasks: Vec<Task>,
     attachments: Vec<crate::model::Attachment>,
     notes: Vec<crate::model::Note>,
+    boards: Vec<SharedBoard>,
     /// Personal status id → team status id.
     statuses: HashMap<Id, Id>,
     /// Personal tag id → (team tag id, its name, created here when new).
@@ -711,28 +871,38 @@ struct SharePlan {
 }
 
 impl SharePlan {
-    fn new(personal: &Snapshot, team: &Snapshot, project_id: &str) -> Result<Self> {
-        let root = personal
-            .projects
-            .iter()
-            .find(|p| p.id == project_id)
-            .ok_or_else(|| Error::not_found("project", project_id))?;
-        if root.parent_id.is_some()
-            && personal
+    fn new(personal: &Snapshot, team: &Snapshot, roots: &[Id]) -> Result<Self> {
+        let mut projects = Vec::new();
+        let roots: HashSet<Id> = roots.iter().cloned().collect();
+        for id in &roots {
+            let root = personal
+                .projects
+                .iter()
+                .find(|p| p.id == *id)
+                .ok_or_else(|| Error::not_found("project", id))?;
+            if personal
                 .projects
                 .iter()
                 .any(|p| Some(&p.id) == root.parent_id.as_ref())
-        {
-            return Err(Error::invalid(
-                "share the area this project sits in, or move the project out of it first",
-            ));
+            {
+                return Err(Error::invalid(
+                    "share the area this project sits in, or move the project out of it first",
+                ));
+            }
         }
-        let mut projects = vec![root.clone()];
+        // Parents before children, in the order they are listed.
         projects.extend(
             personal
                 .projects
                 .iter()
-                .filter(|p| p.parent_id.as_deref() == Some(project_id))
+                .filter(|p| roots.contains(&p.id))
+                .cloned(),
+        );
+        projects.extend(
+            personal
+                .projects
+                .iter()
+                .filter(|p| p.parent_id.as_ref().is_some_and(|id| roots.contains(id)))
                 .cloned(),
         );
         let project_ids: HashSet<&str> = projects.iter().map(|p| p.id.as_str()).collect();
@@ -865,14 +1035,133 @@ impl SharePlan {
             }
         }
         Ok(Self {
+            roots,
             projects,
             epics,
             tasks,
             attachments,
             notes,
+            boards: Vec::new(),
             statuses,
             tags,
         })
+    }
+
+    /// Adds the boards owned by what moves, and `shared`, with what is on them.
+    fn add_boards(
+        &mut self,
+        store: &Store,
+        personal: &Snapshot,
+        team: &Snapshot,
+        shared: Option<&str>,
+    ) -> Result<()> {
+        let moved: HashSet<Id> = (self.projects.iter().map(|p| &p.id))
+            .chain(self.epics.iter().map(|e| &e.id))
+            .chain(self.tasks.iter().map(|t| &t.id))
+            .cloned()
+            .collect();
+        // What a team board may point at: what moves now, and what the team has already.
+        let mut owners = moved.clone();
+        owners.extend(team.projects.iter().map(|p| p.id.clone()));
+        owners.extend(team.epics.iter().map(|e| e.id.clone()));
+        owners.extend(team.tasks.iter().map(|t| t.id.clone()));
+        let tasks: HashSet<&Id> = (self.tasks.iter().chain(&team.tasks))
+            .map(|t| &t.id)
+            .collect();
+        let notes: HashSet<&Id> = (self.notes.iter().chain(&team.notes))
+            .map(|n| &n.id)
+            .collect();
+        let titles: HashMap<&Id, &str> = (personal.tasks.iter().map(|t| (&t.id, t.title.as_str())))
+            .chain(personal.notes.iter().map(|n| (&n.id, n.title.as_str())))
+            .collect();
+
+        for board in &personal.boards {
+            let owner = [
+                board.project_id.clone().map(BoardOwner::Project),
+                board.epic_id.clone().map(BoardOwner::Epic),
+                board.task_id.clone().map(BoardOwner::Task),
+            ]
+            .into_iter()
+            .flatten()
+            .next();
+            let goes = owner.as_ref().is_some_and(|o| moved.contains(o.id()));
+            if !goes && shared != Some(board.id.as_str()) {
+                continue;
+            }
+            let images: Vec<_> = personal
+                .attachments
+                .iter()
+                .filter(|a| a.board_id.as_ref() == Some(&board.id))
+                .cloned()
+                .collect();
+            let content = store.board_elements(&board.id)?;
+            let live = content.elements;
+            let mut elements: Vec<NewBoardElement> = Vec::new();
+            for e in &live {
+                let mut new = NewBoardElement::from(e);
+                let known = match (e.kind, &e.ref_id) {
+                    (ElementKind::Image, Some(id)) => images.iter().any(|a| a.id == *id),
+                    // Nothing to show: the core would refuse the whole board.
+                    (ElementKind::Image, None) => false,
+                    (ElementKind::Stroke, _) => e.points.is_some(),
+                    _ => true,
+                };
+                if !known {
+                    continue;
+                }
+                let card = match (e.kind, &e.ref_id) {
+                    (ElementKind::Task, id) => Some((id, &tasks, "Deleted task")),
+                    (ElementKind::Note, id) => Some((id, &notes, "Deleted note")),
+                    _ => None,
+                };
+                if let Some((id, shown, gone)) = card
+                    && id.as_ref().is_none_or(|id| !shown.contains(id))
+                {
+                    let title = id.as_ref().and_then(|id| titles.get(id).copied());
+                    new.kind = ElementKind::Sticky;
+                    new.ref_id = None;
+                    new.text = Some(title.unwrap_or(gone).chars().take(MAX_TITLE).collect());
+                }
+                elements.push(new);
+            }
+            let ids: HashSet<Id> = elements.iter().filter_map(|e| e.id.clone()).collect();
+            let frames: HashSet<Id> = elements
+                .iter()
+                .filter(|e| e.kind == ElementKind::Frame)
+                .filter_map(|e| e.id.clone())
+                .collect();
+            elements.retain_mut(|e| {
+                e.frame_id = e.frame_id.take().filter(|id| frames.contains(id));
+                let here = |end: &Option<ConnectorEnd>| {
+                    end.as_ref().is_none_or(|end| ids.contains(&end.id))
+                };
+                // A connector to something left out has no place for that end any more.
+                here(&e.from) && here(&e.to)
+            });
+            // What is pointed at first, so a sync page that ends inside needs no repair.
+            elements.sort_by_key(|e| match e.kind {
+                ElementKind::Frame => 0,
+                ElementKind::Connector => 2,
+                _ => 1,
+            });
+            // A thread on an element that was left out is left out too.
+            let on_board: HashSet<&Id> = elements.iter().filter_map(|e| e.id.as_ref()).collect();
+            let (threads, replies): (Vec<_>, Vec<_>) = (content.comments.into_iter())
+                .filter(|c| c.element_id.as_ref().is_none_or(|id| on_board.contains(id)))
+                .partition(|c| c.parent_id.is_none());
+            let roots: HashSet<Id> = threads.iter().map(|c| c.id.clone()).collect();
+            let replies = (replies.into_iter())
+                .filter(|c| c.parent_id.as_ref().is_some_and(|id| roots.contains(id)));
+            let comments = threads.into_iter().chain(replies).collect();
+            self.attachments.extend(images);
+            self.boards.push(SharedBoard {
+                board: board.clone(),
+                owner: owner.filter(|o| owners.contains(o.id())),
+                elements,
+                comments,
+            });
+        }
+        Ok(())
     }
 
     fn team_commands(&self) -> Vec<Command> {
@@ -894,7 +1183,7 @@ impl SharePlan {
                 project: NewProject {
                     id: Some(p.id.clone()),
                     name: p.name.clone(),
-                    parent_id: p.parent_id.clone().filter(|_| p.id != self.projects[0].id),
+                    parent_id: p.parent_id.clone().filter(|_| !self.roots.contains(&p.id)),
                     color: p.color.clone(),
                     icon: p.icon.clone(),
                     rank: Some(p.rank.clone()),
@@ -968,6 +1257,19 @@ impl SharePlan {
                 });
             }
         }
+        for b in &self.boards {
+            out.push(Command::CreateBoard {
+                board: NewBoard {
+                    id: Some(b.board.id.clone()),
+                    title: b.board.title.clone(),
+                    folder_id: None,
+                    owner: b.owner.clone(),
+                    background: Some(b.board.background),
+                    is_template: b.board.is_template,
+                    rank: None,
+                },
+            });
+        }
         for a in &self.attachments {
             out.push(Command::CreateAttachment {
                 attachment: NewAttachment {
@@ -975,6 +1277,7 @@ impl SharePlan {
                     task_id: a.task_id.clone(),
                     meeting_id: None,
                     note_id: None,
+                    board_id: a.board_id.clone(),
                     hash: a.hash.clone(),
                     name: a.name.clone(),
                     mime: Some(a.mime.clone()),
@@ -994,13 +1297,47 @@ impl SharePlan {
                 },
             });
         }
+        // Last: cards point at the tasks and notes.
+        for b in self.boards.iter().filter(|b| !b.elements.is_empty()) {
+            out.push(Command::AddBoardElements {
+                board_id: b.board.id.clone(),
+                elements: b.elements.clone(),
+            });
+        }
+        for c in self.boards.iter().flat_map(|b| &b.comments) {
+            out.push(Command::CreateBoardComment {
+                comment: NewBoardComment {
+                    id: Some(c.id.clone()),
+                    board_id: c.board_id.clone(),
+                    element_id: c.element_id.clone(),
+                    x: c.x,
+                    y: c.y,
+                    parent_id: c.parent_id.clone(),
+                    body: c.body.clone(),
+                },
+            });
+            if c.resolved_at.is_some() {
+                out.push(Command::UpdateBoardComment {
+                    id: c.id.clone(),
+                    changes: vec![BoardCommentChange::Resolved(true)],
+                });
+            }
+        }
         out
     }
 
-    /// The personal copies, deleted: notes, then tasks (each with its subtasks), epics and
-    /// projects (children first).
+    /// The personal copies, deleted: boards with their images, notes, then tasks (each with
+    /// its subtasks), epics and projects (children first).
     fn personal_commands(&self) -> Vec<Command> {
         let mut out = Vec::new();
+        for a in self.attachments.iter().filter(|a| a.board_id.is_some()) {
+            out.push(Command::DeleteAttachment { id: a.id.clone() });
+        }
+        for b in &self.boards {
+            out.push(Command::DeleteBoard {
+                id: b.board.id.clone(),
+            });
+        }
         for n in &self.notes {
             out.push(Command::DeleteNote { id: n.id.clone() });
         }
@@ -1049,6 +1386,10 @@ fn merge(parts: impl IntoIterator<Item = Changes>) -> Changes {
         out.task_marks.extend(c.task_marks);
         out.members.extend(c.members);
         out.comments.extend(c.comments);
+        out.board_folders.extend(c.board_folders);
+        out.boards.extend(c.boards);
+        out.board_elements.extend(c.board_elements);
+        out.board_comments.extend(c.board_comments);
         out.team_ids.extend(c.team_ids);
     }
     out
@@ -1069,6 +1410,8 @@ fn mark_team(mut changes: Changes) -> Changes {
         .chain(changes.note_folders.iter().map(|e| e.id.clone()))
         .chain(changes.members.iter().map(|e| e.id.clone()))
         .chain(changes.comments.iter().map(|e| e.id.clone()))
+        .chain(changes.board_folders.iter().map(|e| e.id.clone()))
+        .chain(changes.boards.iter().map(|e| e.id.clone()))
         .collect();
     changes.team_ids.extend(ids);
     changes

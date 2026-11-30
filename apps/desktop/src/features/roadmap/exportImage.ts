@@ -2,19 +2,10 @@
 // shows (`roadmap_svg`), and the sync server draws the same one (ADR 035); PNG is rasterized
 // here on a canvas, copied with the clipboard API or written where the user saves it.
 
-import { save } from "@tauri-apps/plugin-dialog";
 import { commands } from "../../bindings";
-import { ApiError } from "../../lib/api";
-import type {
-  CommandError,
-  ImageRow,
-  ImageTheme,
-  RenderedImage,
-  RoadmapImage,
-} from "../../lib/types";
+import { copyPng, type ImageFormat, imageFileName, saveImage, unwrap } from "../../lib/imageFile";
+import type { ImageRow, ImageTheme, RenderedImage, RoadmapImage } from "../../lib/types";
 import type { Link, Row } from "./timeline";
-
-export type ImageFormat = "png" | "svg";
 
 /**
  * The image's rows: only what is on the timeline. An epic or task without a bar, and a
@@ -69,39 +60,11 @@ export function currentImageTheme(root: HTMLElement = document.documentElement):
   return dark ? "dark" : "light";
 }
 
-/** "ui-roadmap-2026-11-21.png" from the title and the day. */
-export function imageFileName(title: string, today: string, format: ImageFormat): string {
-  const slug = title
-    .normalize("NFKD")
-    .replace(/[̀-ͯ]/g, "")
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 60);
-  return `${slug || "roadmap"}-${today}.${format}`;
-}
-
-/** The path with the format's extension (a GTK save dialog does not add it). */
-export function withExtension(path: string, format: ImageFormat): string {
-  return path.toLowerCase().endsWith(`.${format}`) ? path : `${path}.${format}`;
-}
-
 /** Pixels per SVG pixel in the PNG: sharp (2x) unless that would make a canvas too big. */
 export function pngScale(width: number, height: number): number {
   const side = 16_384;
   const area = 64_000_000;
   return Math.min(2, side / width, side / height, Math.sqrt(area / (width * height)));
-}
-
-type Result<T> = { status: "ok"; data: T } | { status: "error"; error: CommandError | string };
-
-async function unwrap<T>(call: Promise<Result<T>>): Promise<T> {
-  const result = await call;
-  if (!result) throw new ApiError("internal", "Images are drawn by the desktop app.");
-  if (result.status === "ok") return result.data;
-  const { error } = result;
-  if (typeof error === "string") throw new ApiError("internal", error);
-  throw new ApiError(error.kind, error.message);
 }
 
 /** The roadmap as SVG, drawn by the core. */
@@ -133,24 +96,12 @@ export async function svgToPng(rendered: RenderedImage): Promise<Blob> {
   );
 }
 
-function base64Of(blob: Blob): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result).replace(/^data:[^,]*,/, ""));
-    reader.onerror = () => reject(reader.error ?? new Error("Could not read the PNG."));
-    reader.readAsDataURL(blob);
-  });
-}
-
 /**
  * Copies the roadmap as a PNG. Call it straight from the click: WebKit only lets the page
  * write to the clipboard during the click, so the image goes in as a promise of itself.
  */
 export async function copyImage(image: RoadmapImage): Promise<void> {
-  if (typeof ClipboardItem === "undefined" || !navigator.clipboard?.write)
-    throw new Error("The clipboard does not take images here. Save the image instead.");
-  const png = renderSvg(image).then(svgToPng);
-  await navigator.clipboard.write([new ClipboardItem({ "image/png": png })]);
+  await copyPng(() => renderSvg(image).then(svgToPng));
 }
 
 /** Asks where to save, then writes the PNG or SVG there. The path, or null if cancelled. */
@@ -159,15 +110,11 @@ export async function saveImageAs(
   format: ImageFormat,
   today: string,
 ): Promise<string | null> {
-  const chosen = await save({
-    title: "Save the roadmap image",
-    defaultPath: imageFileName(image.title, today, format),
-    filters: [{ name: format === "png" ? "PNG image" : "SVG image", extensions: [format] }],
+  return saveImage("Save the roadmap image", imageFileName(image.title, today, format, "roadmap"), {
+    format,
+    make: async () => {
+      const rendered = await renderSvg(image);
+      return format === "svg" ? rendered.svg : svgToPng(rendered);
+    },
   });
-  if (!chosen) return null;
-  const path = withExtension(chosen, format);
-  const rendered = await renderSvg(image);
-  const data = format === "svg" ? rendered.svg : await base64Of(await svgToPng(rendered));
-  await unwrap(commands.saveImage(path, data));
-  return path;
 }

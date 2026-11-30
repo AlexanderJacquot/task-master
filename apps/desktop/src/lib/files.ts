@@ -2,14 +2,14 @@
 // attachment folder, the sync server's, and the attachments that use each file.
 
 import type { BlobList, StoredFileInfo } from "../bindings";
-import type { Attachment, Meeting, Note, Task } from "./types";
+import type { Attachment, Board, Meeting, Note, Task } from "./types";
 
 export type FileRow = {
   hash: string;
   size: number;
   /** The first attachment's name, or the hash's start for a file nothing uses. */
   name: string;
-  /** Live attachments of live tasks, meetings and notes using it (several when the same file was
+  /** Live attachments of live tasks, meetings, notes and boards using it (several when the same file was
    * attached twice). */
   attachments: Attachment[];
   /** The task of the first attachment, when a task holds it. */
@@ -18,6 +18,8 @@ export type FileRow = {
   meeting: Meeting | null;
   /** The note of the first attachment, when a note holds it. */
   note: Note | null;
+  /** The board of the first attachment, when a board holds it. */
+  board: Board | null;
   /** When it was first attached, else when it was stored. Unix ms. */
   addedAt: number;
   onDevice: boolean;
@@ -36,6 +38,7 @@ export type FilesInput = {
   tasks: Record<string, Task>;
   meetings?: Record<string, Meeting>;
   notes?: Record<string, Note>;
+  boards?: Record<string, Board>;
 };
 
 export function fileRows({
@@ -45,6 +48,7 @@ export function fileRows({
   tasks,
   meetings = {},
   notes = {},
+  boards = {},
 }: FilesInput): FileRow[] {
   const localBy = new Map(local.map((f) => [f.hash, f]));
   const serverBy = new Map((server?.files ?? []).map((f) => [f.hash, f]));
@@ -57,7 +61,9 @@ export function fileRows({
         ? meetings[a.meeting_id]
         : a.note_id
           ? notes[a.note_id]
-          : null;
+          : a.board_id
+            ? boards[a.board_id]
+            : null;
     if (!live) continue;
     const list = usedBy.get(a.hash);
     if (list) list.push(a);
@@ -86,6 +92,7 @@ export function fileRows({
       task: first?.task_id ? (tasks[first.task_id] ?? null) : null,
       meeting: first?.meeting_id ? (meetings[first.meeting_id] ?? null) : null,
       note: first?.note_id ? (notes[first.note_id] ?? null) : null,
+      board: first?.board_id ? (boards[first.board_id] ?? null) : null,
       addedAt: first?.created_at ?? mine?.stored_at ?? theirs?.stored_at ?? 0,
       onDevice: !!mine,
       onServer: server ? !!theirs : null,

@@ -174,7 +174,7 @@ pub struct IssuedToken {
 }
 
 /// What [`crate::Store::apply_remote`] did.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Merged {
     /// New ops recorded (whether or not they won any field).
     pub applied: u32,
@@ -293,7 +293,8 @@ pub(crate) fn apply(
     // A team space's devices leave repairs to the server (ADR 033): they reach every
     // member in the next pull instead of being written once per device.
     if repairs {
-        merged.repairs = repair(&mut batch, &tag_losers)?;
+        let boards = crate::boards::boards_of(tx, &touched)?;
+        merged.repairs = repair(&mut batch, &tag_losers, &boards)?;
     }
     touched.extend(std::mem::take(&mut batch.touched));
     Ok(Applied {
@@ -498,8 +499,13 @@ fn tag_clash(
     }
 }
 
-/// Fixes merged states no single device would write. Returns the number of ops written.
-pub(crate) fn repair(b: &mut Batch<'_, '_>, tag_losers: &[Id]) -> Result<u32> {
+/// Fixes merged states no single device would write; elements only on `boards`, those the
+/// incoming ops changed. Returns the number of ops written.
+pub(crate) fn repair(
+    b: &mut Batch<'_, '_>,
+    tag_losers: &[Id],
+    boards: &BTreeSet<Id>,
+) -> Result<u32> {
     // Tags that lost a name clash: log their delete (the row is already deleted).
     for id in tag_losers {
         let now = b.now;
@@ -516,6 +522,8 @@ pub(crate) fn repair(b: &mut Batch<'_, '_>, tag_losers: &[Id]) -> Result<u32> {
     for _ in 0..64 {
         let before = b.last_seq;
         repair_pass(b)?;
+        crate::boards::repair_placement(b)?;
+        crate::boards::repair_elements(b, boards)?;
         if b.last_seq == before {
             break;
         }
@@ -701,7 +709,7 @@ fn repair_pass(b: &mut Batch<'_, '_>) -> Result<()> {
 
 /// For each parent cycle among live rows, the member whose `parent_id` was written
 /// earliest (ties: smallest id).
-fn cycle_breaks(tx: &Transaction<'_>, entity: Entity, table: &str) -> Result<Vec<Id>> {
+pub(crate) fn cycle_breaks(tx: &Transaction<'_>, entity: Entity, table: &str) -> Result<Vec<Id>> {
     let parents: BTreeMap<Id, Id> = rows(
         tx,
         &format!(

@@ -12,6 +12,7 @@ import { folderOptions, folderPath, tidy } from "../../lib/notes";
 import type { Note, NoteChange } from "../../lib/types";
 import { deleteNote, moveNote, updateNote } from "../../store/actions";
 import { useStoreState, useTaskStore } from "../../store/context";
+import { BoardsSection } from "../boards/BoardsSection";
 import { AttachmentList } from "../task-detail/AttachmentList";
 import { DescriptionEditor } from "../task-detail/DescriptionEditor";
 import { TaskPicker } from "../task-detail/TaskPicker";
@@ -207,6 +208,7 @@ function NoteEditor({ note }: { note: Note }) {
         autoFocus={bodyFocus > 0}
         placeholder="Write freely… Markdown works. Type [[ to link a task; paste or drop images and files."
       />
+      <BoardsSection shows={note.id} className="mt-4" />
       <AttachmentList
         attachments={attachments}
         files={files}

@@ -1,10 +1,12 @@
+import { Presentation } from "lucide-react";
 import { useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import { ScribeIcon, SearchIcon as Search } from "../../components/TaskIcons";
 import { cx, Dot, INPUT, MENU, MENU_ITEM, NO_TEXT_PREDICTION } from "../../components/ui";
+import { boardTitle } from "../../lib/boards";
 import { isoDate } from "../../lib/dates";
 import { type EntityKind, linkMarkdown } from "../../lib/notes";
-import type { Epic, Meeting, Project, Status, Task } from "../../lib/types";
+import type { Board, Epic, Meeting, Project, Status, Task } from "../../lib/types";
 import { useStoreState, useTaskStore } from "../../store/context";
 import { EpicMark } from "../organize/EpicMark";
 import { ProjectMark } from "../organize/ProjectMark";
@@ -17,18 +19,20 @@ export interface LinkPick {
   top: number;
 }
 
-/** Something a note can link (ADR 042). */
+/** Something a note can link (ADR 042, ADR 043). */
 export type LinkTarget =
   | { kind: "task"; item: Task }
   | { kind: "project"; item: Project }
   | { kind: "epic"; item: Epic }
-  | { kind: "meeting"; item: Meeting };
+  | { kind: "meeting"; item: Meeting }
+  | { kind: "board"; item: Board };
 
 const KIND_LABEL: Record<EntityKind, string> = {
   task: "Task",
   project: "Project",
   epic: "Epic",
   meeting: "Meeting",
+  board: "Board",
 };
 
 /** Most rows of each kind besides tasks. */
@@ -37,6 +41,7 @@ const OTHERS_LIMIT = 6;
 export function targetLabel(t: LinkTarget): string {
   if (t.kind === "task") return t.item.title;
   if (t.kind === "meeting") return t.item.title;
+  if (t.kind === "board") return boardTitle(t.item);
   return t.item.name;
 }
 
@@ -57,6 +62,7 @@ export function rankLinkTargets(
     projects: Project[];
     epics: Epic[];
     meetings: Meeting[];
+    boards?: Board[];
     statuses: Status[];
   },
 ): LinkTarget[] {
@@ -88,14 +94,25 @@ export function rankLinkTargets(
     .sort((a, b) => b.started_at - a.started_at)
     .slice(0, OTHERS_LIMIT)
     .map((item) => ({ kind: "meeting", item }));
-  const all = [...tasks, ...projects, ...epics, ...meetings];
+  const boards: LinkTarget[] = (source.boards ?? [])
+    .filter((b) => !b.is_template && has(b.title))
+    .sort((a, b) => b.updated_at - a.updated_at)
+    .slice(0, OTHERS_LIMIT)
+    .map((item) => ({ kind: "board", item }));
+  const all = [...tasks, ...projects, ...epics, ...meetings, ...boards];
   if (!q) return all;
   const starts = (t: LinkTarget) => (targetLabel(t).toLowerCase().startsWith(q) ? 0 : 1);
   // Array.sort is stable: within a group the order above stays.
   return all.sort((a, b) => starts(a) - starts(b));
 }
 
-function TargetRow({ target, statuses }: { target: LinkTarget; statuses: Map<string, Status> }) {
+export function TargetRow({
+  target,
+  statuses,
+}: {
+  target: LinkTarget;
+  statuses: Map<string, Status>;
+}) {
   const projects = useStoreState((s) => s.projects);
   let mark: React.ReactNode;
   let detail: string | null = null;
@@ -107,6 +124,8 @@ function TargetRow({ target, statuses }: { target: LinkTarget; statuses: Map<str
   } else if (target.kind === "epic") {
     mark = <EpicMark epic={target.item} size={12} />;
     detail = target.item.project_id ? (projects[target.item.project_id]?.name ?? null) : null;
+  } else if (target.kind === "board") {
+    mark = <Presentation size={13} className="shrink-0 text-ink-3" />;
   } else {
     mark = <ScribeIcon size={13} className="shrink-0 text-ink-3" />;
     detail = isoDate(new Date(target.item.started_at));
@@ -149,6 +168,7 @@ export function LinkPicker({
       projects: Object.values(s.projects),
       epics: Object.values(s.epics),
       meetings: Object.values(s.meetings),
+      boards: Object.values(s.boards),
     };
   });
   const matches = useMemo(
@@ -186,7 +206,7 @@ export function LinkPicker({
               e.preventDefault();
               onPick(targetMarkdown(matches[0]));
             }}
-            placeholder="Search tasks, projects, epics, meetings…"
+            placeholder="Search tasks, projects, epics, meetings, boards…"
             aria-label="Link a task, project, epic or meeting"
             className={cx(INPUT, "pl-8 text-[13px]")}
           />

@@ -1,5 +1,12 @@
 import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
-import { FolderPlus, NotebookPen, PanelLeftClose, PanelLeftOpen, Users } from "lucide-react";
+import {
+  FolderPlus,
+  NotebookPen,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Presentation,
+  Users,
+} from "lucide-react";
 import { DropdownMenu } from "radix-ui";
 import {
   Fragment,
@@ -63,6 +70,8 @@ import { zoomOf } from "../../lib/zoom";
 import { createEpic, createProject, deleteProject, updateProject } from "../../store/actions";
 import { useStoreState, useTaskStore } from "../../store/context";
 import { isActive } from "../agents/sessions";
+import { BoardsTree } from "../boards/BoardsTree";
+import { newBoard } from "../boards/NewBoardHost";
 import { NotesTree, useNewNote } from "../notes/NotesTree";
 import { EpicMark } from "../organize/EpicMark";
 import { ProjectMark } from "../organize/ProjectMark";
@@ -71,6 +80,7 @@ import { TagMenu } from "../organize/TagMenu";
 import { AppLogo, NavIcon, Wordmark } from "../ornaments/Ornaments";
 import { useShell } from "../shell/shellContext";
 import { DROP_OVER_CLASS, type TaskDropTarget, useTaskDropTarget } from "../shell/taskDrop";
+import { shareToTeam } from "../team/ShareHost";
 import { TimerPill } from "../timer/Timer";
 import { FOLD_CHILDREN_CLASS, FoldChevron } from "./FoldChevron";
 import { ProjectTree } from "./ProjectTree";
@@ -340,6 +350,57 @@ function NotesSection() {
   );
 }
 
+/** Boards (ADR 043), as Notes: a row that folds the tree, with New folder and New board. */
+function BoardsSection() {
+  const [open, setOpen] = useOpenSection("boards", false);
+  const [addingFolder, setAddingFolder] = useState(false);
+  const count = useStoreState(
+    (s) => Object.values(s.boards).filter((b) => !b.is_template && !s.teamIds[b.id]).length,
+  );
+  return (
+    <section>
+      <div className="group/section flex items-center">
+        <button
+          type="button"
+          aria-expanded={open}
+          onClick={() => setOpen(!open)}
+          className={cx(rowClass, "relative flex-1 text-left", FOCUS)}
+        >
+          <FoldChevron open={open} />
+          <Presentation size={17} className="shrink-0" />
+          <span className="min-w-0 flex-1 truncate">Boards</span>
+          {count > 0 && <span className="text-[12.5px] text-ink-3 tabular-nums">{count}</span>}
+        </button>
+        <IconButton
+          label="New board folder"
+          onClick={() => {
+            setOpen(true);
+            setAddingFolder(true);
+          }}
+          className="size-6 opacity-0 group-hover/section:opacity-100 focus-visible:opacity-100"
+        >
+          <FolderPlus size={14} />
+        </IconButton>
+        <IconButton
+          label="New board"
+          onClick={() => {
+            setOpen(true);
+            newBoard();
+          }}
+          className="size-6 opacity-0 group-hover/section:opacity-100 focus-visible:opacity-100"
+        >
+          <Plus size={14} />
+        </IconButton>
+      </div>
+      {open && (
+        <div {...NO_ROW_DRAG} className={cx(FOLD_CHILDREN_CLASS, "mt-0.5 mb-1")}>
+          <BoardsTree addingFolder={addingFolder} onAddingFolder={setAddingFolder} />
+        </div>
+      )}
+    </section>
+  );
+}
+
 /** A collapsible sidebar section whose open state is remembered per machine. */
 function Collapsible({
   id,
@@ -502,10 +563,7 @@ function ProjectMenu({
             <ChartNoAxesCombined size={14} /> Metrics
           </DropdownMenu.Item>
           {shareable && (
-            <DropdownMenu.Item
-              className={item}
-              onSelect={() => void store.getState().shareProject(project.id)}
-            >
+            <DropdownMenu.Item className={item} onSelect={() => shareToTeam("project", project.id)}>
               <Users size={14} /> Share to team
             </DropdownMenu.Item>
           )}
@@ -865,6 +923,7 @@ export function Sidebar({
       </NavItem>
     ),
     notes: <NotesSection />,
+    boards: <BoardsSection />,
     roadmap: (
       <NavItem
         to="/roadmap"
@@ -1085,6 +1144,8 @@ export function Sidebar({
         )}
         <p className="mt-2 px-2.5 text-[12px] text-ink-3">Team notes</p>
         <NotesTree space="team" />
+        <p className="mt-2 px-2.5 text-[12px] text-ink-3">Team boards</p>
+        <BoardsTree space="team" />
       </Collapsible>
     ) : null,
     epics: (

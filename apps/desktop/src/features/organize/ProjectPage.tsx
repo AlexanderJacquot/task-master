@@ -1,5 +1,7 @@
 import { useNavigate } from "@tanstack/react-router";
+import { Presentation } from "lucide-react";
 import { DropdownMenu, Popover } from "radix-ui";
+import { useMemo } from "react";
 import {
   ArchiveIcon as Archive,
   UnarchiveIcon as ArchiveRestore,
@@ -20,6 +22,7 @@ import type { Project } from "../../lib/types";
 import { deleteProject, moveProject, updateProject } from "../../store/actions";
 import { useStoreState, useTaskStore } from "../../store/context";
 import { ProjectFolderButton } from "../agents/ProjectFolderButton";
+import { BoardsSection, useNewOwnedBoard } from "../boards/BoardsSection";
 import { ProjectNotes, useNewProjectNote } from "../notes/ProjectNotes";
 import { MeetingsSection } from "../scribe/MeetingsSection";
 import { EditableTitle } from "../shell/EditableTitle";
@@ -108,6 +111,8 @@ export function ProjectPage({ project }: { project: Project }) {
   const area = project.parent_id ? projects[project.parent_id] : undefined;
   const item = MENU_ITEM;
   const newNote = useNewProjectNote(project);
+  const owner = useMemo(() => ({ project: project.id }), [project.id]);
+  const newBoard = useNewOwnedBoard(owner, project.name);
 
   return (
     <ViewPage
@@ -115,6 +120,7 @@ export function ProjectPage({ project }: { project: Project }) {
       eyebrow={area?.name}
       details={
         <>
+          <BoardsSection owner={owner} title={project.name} className="px-10 pb-3" />
           <ProjectNotes project={project} className="px-10 pb-3" />
           <MeetingsSection
             link={{ project: project.id }}
@@ -166,6 +172,9 @@ export function ProjectPage({ project }: { project: Project }) {
               <DropdownMenu.Content align="end" sideOffset={6} className={cx(MENU, "min-w-44")}>
                 <DropdownMenu.Item className={item} onSelect={() => void newNote()}>
                   <FileTextIcon size={14} /> New note about it
+                </DropdownMenu.Item>
+                <DropdownMenu.Item className={item} onSelect={() => void newBoard()}>
+                  <Presentation size={14} /> New board for it
                 </DropdownMenu.Item>
                 <DropdownMenu.Separator className={MENU_SEPARATOR} />
                 <DropdownMenu.Item

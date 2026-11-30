@@ -12,6 +12,7 @@ export const SIDEBAR_PAGES = [
   { id: "all", label: "All tasks" },
   { id: "lineage", label: "Lineage" },
   { id: "notes", label: "Notes" },
+  { id: "boards", label: "Boards" },
   { id: "roadmap", label: "Roadmap" },
   { id: "scribe", label: "Scribe" },
   { id: "agents", label: "Agents" },

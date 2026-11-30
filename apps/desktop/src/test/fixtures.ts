@@ -11,6 +11,8 @@ import type {
 import type {
   AgentSession,
   Attachment,
+  Board,
+  BoardFolder,
   Capture,
   Meeting,
   Note,
@@ -160,6 +162,7 @@ export function attachment(overrides: Partial<Attachment> = {}): Attachment {
     task_id: "t0",
     meeting_id: null,
     note_id: null,
+    board_id: null,
     hash: "a".repeat(64),
     name: `file-${counter}.png`,
     mime: "image/png",
@@ -289,6 +292,39 @@ export function noteFolder(overrides: Partial<NoteFolder> = {}): NoteFolder {
   return {
     id: `0192f0c8-0000-7000-8000-${String(counter).padStart(12, "0")}`,
     name: `Folder ${counter}`,
+    parent_id: null,
+    rank: fixtureRank(),
+    created_at: counter,
+    updated_at: counter,
+    deleted_at: null,
+    ...overrides,
+  };
+}
+
+export function board(overrides: Partial<Board> = {}): Board {
+  counter += 1;
+  return {
+    id: `0192f0c9-0000-7000-8000-${String(counter).padStart(12, "0")}`,
+    title: `Board ${counter}`,
+    folder_id: null,
+    project_id: null,
+    epic_id: null,
+    task_id: null,
+    background: "dots",
+    is_template: false,
+    rank: fixtureRank(),
+    created_at: counter,
+    updated_at: counter,
+    deleted_at: null,
+    ...overrides,
+  };
+}
+
+export function boardFolder(overrides: Partial<BoardFolder> = {}): BoardFolder {
+  counter += 1;
+  return {
+    id: `0192f0ca-0000-7000-8000-${String(counter).padStart(12, "0")}`,
+    name: `Board folder ${counter}`,
     parent_id: null,
     rank: fixtureRank(),
     created_at: counter,

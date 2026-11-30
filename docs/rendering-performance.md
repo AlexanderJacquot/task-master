@@ -96,6 +96,67 @@ catastrophic: their cost scales with the number of stripes in the repainted area
    current release AppImage (below). Accept a change when the AppImage average stays
    within a few ms of its baseline and the system run stays at 16.7 ms.
 
+## Boards
+
+The board draws on Canvas 2D layers (ADR 043). Measured for W2 on 2026-11-29 with 5,000
+elements, 1600x1000, device pixel ratio 1, in the WebKitGTK 2.50.4 of the 0.33.0 AppImage.
+**The machine was WSL2 (Ryzen 5 7600, no `/dev/dri`), not the laptop of the table above**, and
+forcing the CPU path changed little there: compare rows with each other, and measure again on
+the laptop before W2 is done.
+
+A throw-away page, in ms per frame (JS is the time spent in the frame's own code):
+
+| What is drawn | Visible | Frame, avg | JS |
+|---|---|---|---|
+| Nothing moves | 63 | 16.3 | 0.0 |
+| Full redraw at 50 %, culled | 208 | 17.3 | 7.3 |
+| Full redraw at 10 %, full detail | 2,714 | **61.7** | 41.9 |
+| Full redraw at 10 %, level of detail | 2,773 | 24.1 | 14.2 |
+| Pan at 10 %: what is drawn moves, edges are drawn | | 17.5 | 6.4 |
+| Drag of 50 on the interaction layer | 224 | 17.1 | 1.1 |
+| A stroke being drawn, redrawn whole / last points only | 224 | 17.4 | 1.2 / 0.2 |
+
+On the dev shell's WebKitGTK 2.54.2 (same machine) the dot background alone decided the frame:
+a pattern fill of the layer cost about 20 ms, one path of small rects about 1 ms. The AppImage's
+WebKit did not show this.
+
+The engine itself (`features/boards/engine`), in the AppImage's WebKitGTK (`scripts/paint-bench/board.sh`). The first frame is the elements loaded
+and drawn:
+
+| | First frame | Frame, avg | p95 | JS |
+|---|---|---|---|---|
+| Pan at 100 % / 50 % / 10 % | 100 / 115 / 110 | 17.0 to 17.2 | 18 | 2.2 to 2.6 |
+| Full redraw at 10 % | 111 | 25.9 | 30 | 15.8 |
+| Full redraw at 25 % / 31 %, around the limits of detail | 135 / 127 | 21.5 / 21.1 | 25 | 15.6 |
+| Full redraw at 50 % | 113 | 17.5 | 18 | 7.2 |
+| Continuous zoom, 10 % to 100 % | 130 | 20.1 | 29 | 10.7 |
+| Drag of 50 at 50 % | 121 | 17.4 | 19 | 2.4 |
+| A pen stroke of 1,000 points, outlined anew every frame | 107 | 17.4 | 19 | 2.0 |
+
+That is with W3's mix: 2,000 strokes (half of a pen, outlined), 2,000 stickies, 1,000 shapes,
+texts, frames and curved connectors. Strokes below 30 % zoom are drawn as even lines through
+fewer points. W2's mix (no strokes) was at 20.5 ms, p95 23, for the full redraw at 10 %.
+
+Before text too small to read stopped being measured, and while the limit was 4 screen px, the
+first frame at 10 % took 220 ms, a full redraw at 20 % had a p95 of 41 ms and the zoom one of
+30 to 34 ms. The limit is 5 px, and below it a text's bars are made from its length alone.
+
+Five others on the board (W6, `live` mode: their cursors and selections, one drags 40 elements,
+one draws, one points with the laser), on the dev shell's WebKitGTK 2.54.2 of the same machine:
+17.0 ms at 50 % and 17.1 at 100 % (p95 18, JS 3.7 and 4.0), beside 17.0 (JS 2.4) for the drag of 50
+there. Not measured with an AppImage or on the laptop.
+
+In the app itself (WebKitGTK 2.54.2 of the dev shell, debug build, real core, 1016x721), a board
+of 5,000 elements shows its first pixels 173 to 191 ms after its link is followed (budget 300),
+and panning and zooming it with the wheel keeps 16.7 ms (p95 17).
+
+So: the layers, culling and level of detail of the plan hold; level of detail is required, not
+an option. Panning moves the drawn pixels (whole device pixels) and draws the new edge, rather
+than keeping a larger bitmap: no second canvas and no hitch when it is exhausted. Moved pixels
+differ from a fresh drawing in at most 56 of 1.6 million (antialiased edges). Never fill a layer
+with a pattern. Every budget for these kinds is met on this machine; the laptop, macOS and
+Windows are still to be measured.
+
 ## Measuring
 
 ```sh
@@ -103,6 +164,16 @@ catastrophic: their cost scales with the number of stripes in the repainted area
 # Images it references by relative url() must sit next to it.
 scripts/paint-bench/run.sh candidate.css ~/Downloads/task-master_<version>_amd64.AppImage
 ```
+
+The board engine has its own page, with 5,000 elements and the real engine:
+
+```sh
+scripts/paint-bench/board.sh ~/Downloads/task-master_<version>_amd64.AppImage
+```
+
+In a Nix shell the harness may not build ("argument list too long") or may miss the host's
+freetype when it loads the AppImage's libraries: build and run it from a shell without the dev
+environment (`env -i HOME="$HOME" PATH=/usr/bin:/bin DISPLAY="$DISPLAY" ...`).
 
 To measure the CPU path even when WebKit picks the GPU for the page (the runs marked *
 above), prefix the command with `WEBKIT_SKIA_ENABLE_CPU_RENDERING=1`.

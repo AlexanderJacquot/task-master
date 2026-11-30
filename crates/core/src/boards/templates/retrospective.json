@@ -1,0 +1,112 @@
+{
+  "name": "Retrospective",
+  "about": "What went well, what to improve, and what to try next.",
+  "background": "dots",
+  "elements": [
+    {
+      "kind": "text",
+      "x": 0,
+      "y": -90,
+      "w": 900,
+      "h": 41.6,
+      "text": "Retrospective",
+      "font_size": 32,
+      "style": "{\"bold\":true}"
+    },
+    { "id": "column0", "kind": "frame", "x": 0, "y": 0, "w": 400, "h": 600, "text": "Went well" },
+    {
+      "kind": "text",
+      "x": 30,
+      "y": 24,
+      "w": 340,
+      "h": 23.4,
+      "text": "What should we keep doing?",
+      "font_size": 18,
+      "frame_id": "column0"
+    },
+    {
+      "kind": "sticky",
+      "x": 30,
+      "y": 80,
+      "w": 160,
+      "h": 160,
+      "fill_color": "green",
+      "frame_id": "column0"
+    },
+    {
+      "kind": "sticky",
+      "x": 210,
+      "y": 80,
+      "w": 160,
+      "h": 160,
+      "fill_color": "green",
+      "frame_id": "column0"
+    },
+    {
+      "id": "column1",
+      "kind": "frame",
+      "x": 440,
+      "y": 0,
+      "w": 400,
+      "h": 600,
+      "text": "To improve"
+    },
+    {
+      "kind": "text",
+      "x": 470,
+      "y": 24,
+      "w": 340,
+      "h": 23.4,
+      "text": "What held us back?",
+      "font_size": 18,
+      "frame_id": "column1"
+    },
+    {
+      "kind": "sticky",
+      "x": 470,
+      "y": 80,
+      "w": 160,
+      "h": 160,
+      "fill_color": "orange",
+      "frame_id": "column1"
+    },
+    {
+      "kind": "sticky",
+      "x": 650,
+      "y": 80,
+      "w": 160,
+      "h": 160,
+      "fill_color": "orange",
+      "frame_id": "column1"
+    },
+    { "id": "column2", "kind": "frame", "x": 880, "y": 0, "w": 400, "h": 600, "text": "Actions" },
+    {
+      "kind": "text",
+      "x": 910,
+      "y": 24,
+      "w": 340,
+      "h": 23.4,
+      "text": "What will we try, and who takes it?",
+      "font_size": 18,
+      "frame_id": "column2"
+    },
+    {
+      "kind": "sticky",
+      "x": 910,
+      "y": 80,
+      "w": 160,
+      "h": 160,
+      "fill_color": "blue",
+      "frame_id": "column2"
+    },
+    {
+      "kind": "sticky",
+      "x": 1090,
+      "y": 80,
+      "w": 160,
+      "h": 160,
+      "fill_color": "blue",
+      "frame_id": "column2"
+    }
+  ]
+}

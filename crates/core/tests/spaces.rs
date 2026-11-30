@@ -6,8 +6,14 @@ use taskmaster_core::*;
 
 fn spaces() -> Spaces {
     let mut spaces = Spaces::new(Store::open_in_memory().unwrap());
-    spaces.attach_team(Store::open_in_memory().unwrap());
+    spaces.attach_team(as_member(Store::open_in_memory().unwrap()));
     spaces
+}
+
+/// A device's copy of the team space: it writes as a member, so its undo is guarded.
+fn as_member(mut team: Store) -> Store {
+    team.set_author(Some(new_id()));
+    team
 }
 
 fn add_project(s: &mut Spaces, name: &str, space: Space) -> Project {
@@ -498,6 +504,7 @@ fn a_team_attachment_takes_its_file_along() {
                 task_id: Some(task.id),
                 meeting_id: None,
                 note_id: None,
+                board_id: None,
                 hash: stored.hash.clone(),
                 name: "spec.txt".into(),
                 mime: None,
@@ -604,4 +611,1143 @@ fn a_folder_inside_another_lives_in_its_space() {
         None,
     );
     assert!(moved.is_err());
+}
+
+// ---------------------------------------------------------------------------------------
+// Boards (ADR 043)
+
+fn add_board(s: &mut Spaces, board: NewBoard, space: Space) -> Board {
+    s.execute(vec![Command::CreateBoard { board }], Some(space))
+        .unwrap()
+        .boards
+        .remove(0)
+}
+
+fn card(kind: ElementKind, ref_id: &str) -> NewBoardElement {
+    NewBoardElement {
+        ref_id: Some(ref_id.into()),
+        ..NewBoardElement::new(kind, 0.0, 0.0, 200.0, 80.0)
+    }
+}
+
+fn add_elements(board: &Board, elements: Vec<NewBoardElement>) -> Vec<Command> {
+    vec![Command::AddBoardElements {
+        board_id: board.id.clone(),
+        elements,
+    }]
+}
+
+#[test]
+fn a_board_and_what_is_on_it_live_in_one_space() {
+    let mut s = spaces();
+    let mine = add_board(&mut s, NewBoard::default(), Space::Personal);
+    let changes = s
+        .execute(
+            vec![Command::CreateBoard {
+                board: NewBoard {
+                    title: "Sprint".into(),
+                    ..NewBoard::default()
+                },
+            }],
+            Some(Space::Team),
+        )
+        .unwrap();
+    let ours = changes.boards[0].clone();
+    assert_eq!(changes.team_ids, std::slice::from_ref(&ours.id));
+    assert_eq!(s.space_of(&mine.id).unwrap(), Some(Space::Personal));
+    assert_eq!(s.space_of(&ours.id).unwrap(), Some(Space::Team));
+    assert_eq!(s.snapshot().unwrap().boards, std::slice::from_ref(&mine));
+    assert_eq!(
+        s.team_snapshot().unwrap().unwrap().boards,
+        std::slice::from_ref(&ours)
+    );
+
+    // Elements follow their board, whatever space the front end names.
+    let sticky = |text: &str| NewBoardElement {
+        id: Some(new_id()),
+        text: Some(text.into()),
+        ..NewBoardElement::new(ElementKind::Sticky, 0.0, 0.0, 10.0, 10.0)
+    };
+    s.execute(add_elements(&ours, vec![sticky("shared idea")]), None)
+        .unwrap();
+    s.execute(
+        add_elements(&mine, vec![sticky("private idea")]),
+        Some(Space::Team),
+    )
+    .unwrap();
+    let on = |s: &Spaces, b: &Board| s.board_elements(&b.id).unwrap().elements;
+    assert_eq!(on(&s, &ours).len(), 1);
+    assert_eq!(
+        s.team()
+            .unwrap()
+            .board_elements(&ours.id)
+            .unwrap()
+            .elements
+            .len(),
+        1
+    );
+    assert!(s.personal().board_elements(&ours.id).is_err());
+    assert_eq!(on(&s, &mine)[0].text.as_deref(), Some("private idea"));
+
+    let e = on(&s, &ours)[0].clone();
+    let head = s.board_elements(&ours.id).unwrap().head;
+    s.execute(
+        vec![Command::UpdateBoardElements {
+            board_id: ours.id.clone(),
+            updates: vec![BoardElementUpdate {
+                id: e.id.clone(),
+                changes: vec![ElementChange::X(5.0)],
+            }],
+        }],
+        None,
+    )
+    .unwrap();
+    assert_eq!(
+        s.board_changes(&ours.id, head).unwrap().elements[0].x,
+        5.0,
+        "counted in the team's own log"
+    );
+    let hits = s.search_boards("idea", 10).unwrap();
+    let found: Vec<&Id> = hits.iter().map(|h| &h.board_id).collect();
+    assert_eq!(found, [&mine.id, &ours.id], "personal boards first");
+
+    s.execute(
+        vec![Command::DeleteBoardElements {
+            board_id: ours.id.clone(),
+            ids: vec![e.id],
+        }],
+        None,
+    )
+    .unwrap();
+    assert!(on(&s, &ours).is_empty());
+    s.undo().unwrap().unwrap();
+    assert_eq!(on(&s, &ours).len(), 1);
+}
+
+#[test]
+fn a_board_follows_its_folder_and_takes_its_new_elements_along() {
+    let mut s = spaces();
+    let folder = s
+        .execute(
+            vec![Command::CreateBoardFolder {
+                folder: NewBoardFolder {
+                    name: "Team boards".into(),
+                    ..NewBoardFolder::default()
+                },
+            }],
+            Some(Space::Team),
+        )
+        .unwrap()
+        .board_folders
+        .remove(0);
+    let id = new_id();
+    // The board goes to the folder's space, and the elements of the same batch with it.
+    s.execute(
+        vec![
+            Command::CreateBoard {
+                board: NewBoard {
+                    id: Some(id.clone()),
+                    folder_id: Some(folder.id.clone()),
+                    ..NewBoard::default()
+                },
+            },
+            Command::AddBoardElements {
+                board_id: id.clone(),
+                elements: vec![NewBoardElement::new(
+                    ElementKind::Frame,
+                    0.0,
+                    0.0,
+                    10.0,
+                    10.0,
+                )],
+            },
+        ],
+        None,
+    )
+    .unwrap();
+    assert_eq!(s.space_of(&id).unwrap(), Some(Space::Team));
+    assert_eq!(s.board_elements(&id).unwrap().elements.len(), 1);
+    // A folder inside it is the team's too.
+    let inner = s
+        .execute(
+            vec![Command::CreateBoardFolder {
+                folder: NewBoardFolder {
+                    name: "Inner".into(),
+                    parent_id: Some(folder.id.clone()),
+                    ..NewBoardFolder::default()
+                },
+            }],
+            None,
+        )
+        .unwrap();
+    assert_eq!(inner.team_ids, [inner.board_folders[0].id.clone()]);
+    // A personal board cannot move into a team folder.
+    let mine = add_board(&mut s, NewBoard::default(), Space::Personal);
+    assert!(
+        s.execute(
+            vec![Command::UpdateBoard {
+                id: mine.id,
+                changes: vec![BoardChange::FolderId(Some(folder.id))],
+            }],
+            None,
+        )
+        .is_err()
+    );
+}
+
+#[test]
+fn a_personal_board_may_point_at_team_rows_and_never_the_reverse() {
+    let mut s = spaces();
+    let platform = add_project(&mut s, "Platform", Space::Team);
+    let garden = add_project(&mut s, "Garden", Space::Personal);
+    let shared = add_task(&mut s, "Ship", Some(&platform.id));
+    let private = add_task(&mut s, "Plant", Some(&garden.id));
+    let mut note = |space| {
+        s.execute(
+            vec![Command::CreateNote {
+                note: NewNote {
+                    title: "Note".into(),
+                    ..NewNote::default()
+                },
+            }],
+            Some(space),
+        )
+        .unwrap()
+        .notes
+        .remove(0)
+        .id
+    };
+    let (shared_note, private_note) = (note(Space::Team), note(Space::Personal));
+
+    let mine = add_board(
+        &mut s,
+        NewBoard {
+            owner: Some(BoardOwner::Project(platform.id.clone())),
+            ..NewBoard::default()
+        },
+        Space::Personal,
+    );
+    assert_eq!(mine.project_id.as_ref(), Some(&platform.id));
+    for owner in [
+        BoardOwner::Task(shared.id.clone()),
+        BoardOwner::Project(garden.id.clone()),
+    ] {
+        s.execute(
+            vec![Command::UpdateBoard {
+                id: mine.id.clone(),
+                changes: vec![BoardChange::Owner(Some(owner))],
+            }],
+            None,
+        )
+        .unwrap();
+    }
+    let sticky = NewBoardElement {
+        id: Some(new_id()),
+        ..NewBoardElement::new(ElementKind::Sticky, 0.0, 0.0, 10.0, 10.0)
+    };
+    let sticky_id = sticky.id.clone().unwrap();
+    s.execute(
+        add_elements(
+            &mine,
+            vec![
+                card(ElementKind::Task, &shared.id),
+                card(ElementKind::Task, &private.id),
+                card(ElementKind::Note, &shared_note),
+                card(ElementKind::Note, &private_note),
+                sticky,
+            ],
+        ),
+        None,
+    )
+    .unwrap();
+    // Also when an element becomes a card.
+    s.execute(
+        vec![Command::UpdateBoardElements {
+            board_id: mine.id.clone(),
+            updates: vec![BoardElementUpdate {
+                id: sticky_id,
+                changes: vec![
+                    ElementChange::Kind(ElementKind::Task),
+                    ElementChange::RefId(shared.id.clone()),
+                ],
+            }],
+        }],
+        None,
+    )
+    .unwrap();
+    assert!(
+        s.execute(
+            add_elements(&mine, vec![card(ElementKind::Task, &new_id())]),
+            None
+        )
+        .is_err(),
+        "no space has it"
+    );
+
+    let ours = add_board(&mut s, NewBoard::default(), Space::Team);
+    s.execute(
+        add_elements(&ours, vec![card(ElementKind::Task, &shared.id)]),
+        None,
+    )
+    .unwrap();
+    for e in [
+        card(ElementKind::Task, &private.id),
+        card(ElementKind::Note, &private_note),
+    ] {
+        assert!(s.execute(add_elements(&ours, vec![e]), None).is_err());
+    }
+    for owner in [BoardOwner::Project(garden.id), BoardOwner::Task(private.id)] {
+        assert!(
+            s.execute(
+                vec![Command::UpdateBoard {
+                    id: ours.id.clone(),
+                    changes: vec![BoardChange::Owner(Some(owner))],
+                }],
+                None,
+            )
+            .is_err()
+        );
+    }
+}
+
+#[test]
+fn stickies_of_a_personal_board_become_team_tasks_in_one_step() {
+    let mut s = spaces();
+    let platform = add_project(&mut s, "Platform", Space::Team);
+    let mine = add_board(&mut s, NewBoard::default(), Space::Personal);
+    let sticky = NewBoardElement {
+        id: Some(new_id()),
+        text: Some("Ship it".into()),
+        ..NewBoardElement::new(ElementKind::Sticky, 0.0, 0.0, 10.0, 10.0)
+    };
+    let id = sticky.id.clone().unwrap();
+    s.execute(add_elements(&mine, vec![sticky]), None).unwrap();
+    let task_id = new_id();
+    s.execute(
+        vec![
+            Command::CreateTask {
+                task: NewTask {
+                    id: Some(task_id.clone()),
+                    title: "Ship it".into(),
+                    project_id: Some(platform.id.clone()),
+                    ..NewTask::default()
+                },
+            },
+            Command::UpdateBoardElements {
+                board_id: mine.id.clone(),
+                updates: vec![BoardElementUpdate {
+                    id,
+                    changes: vec![
+                        ElementChange::Kind(ElementKind::Task),
+                        ElementChange::RefId(task_id.clone()),
+                    ],
+                }],
+            },
+        ],
+        None,
+    )
+    .unwrap();
+    assert_eq!(s.space_of(&task_id).unwrap(), Some(Space::Team));
+    let showing = s.boards_showing(&task_id).unwrap();
+    assert_eq!(showing.len(), 1);
+    assert_eq!(showing[0].board_id, mine.id);
+
+    // One undo takes back both.
+    s.undo().unwrap();
+    let e = s.board_elements(&mine.id).unwrap().elements.remove(0);
+    assert_eq!(
+        (e.kind, e.text.as_deref()),
+        (ElementKind::Sticky, Some("Ship it"))
+    );
+    assert!(s.team_snapshot().unwrap().unwrap().tasks.is_empty());
+}
+
+#[test]
+fn a_personal_board_keeps_an_owner_that_was_shared_to_the_team() {
+    let mut s = spaces();
+    let project = add_project(&mut s, "Platform", Space::Personal);
+    add_task(&mut s, "Ship", Some(&project.id));
+    s.share_project(&project.id).unwrap();
+    // The project's old copy is deleted here under the same id; the board owns the team's.
+    let board = add_board(
+        &mut s,
+        NewBoard {
+            owner: Some(BoardOwner::Project(project.id.clone())),
+            ..NewBoard::default()
+        },
+        Space::Personal,
+    );
+    // Any pull runs the repairs.
+    let mut elsewhere = Store::open_in_memory().unwrap();
+    elsewhere
+        .execute(Command::CreateTag {
+            tag: NewTag {
+                name: "x".into(),
+                ..NewTag::default()
+            },
+        })
+        .unwrap();
+    let ops = elsewhere.outbox(10).unwrap().ops;
+    let merged = s.personal_mut().apply_remote(ops, None).unwrap();
+    assert_eq!(merged.repairs, 0);
+    let kept = s.snapshot().unwrap().boards.remove(0);
+    assert_eq!((kept.id, kept.project_id), (board.id, Some(project.id)));
+}
+
+#[test]
+fn a_team_boards_image_content_goes_to_the_team() {
+    let dir = std::env::temp_dir().join(format!("tm-board-spaces-{}", new_id()));
+    let mut s = Spaces::new(
+        Store::open_in_memory()
+            .unwrap()
+            .with_files(dir.join("mine")),
+    );
+    s.attach_team(
+        Store::open_in_memory()
+            .unwrap()
+            .with_files(dir.join("team")),
+    );
+    let ours = add_board(&mut s, NewBoard::default(), Space::Team);
+    let stored = s.personal().files().unwrap().put_bytes(b"png").unwrap();
+    let id = new_id();
+    s.execute(
+        vec![
+            Command::CreateAttachment {
+                attachment: NewAttachment {
+                    id: Some(id.clone()),
+                    task_id: None,
+                    meeting_id: None,
+                    note_id: None,
+                    board_id: Some(ours.id.clone()),
+                    hash: stored.hash.clone(),
+                    name: "a.png".into(),
+                    mime: None,
+                    size: stored.size,
+                },
+            },
+            Command::AddBoardElements {
+                board_id: ours.id.clone(),
+                elements: vec![card(ElementKind::Image, &id)],
+            },
+        ],
+        None,
+    )
+    .unwrap();
+    let team = s.team().unwrap();
+    assert!(team.files().unwrap().contains(&stored.hash));
+    assert_eq!(team.snapshot().unwrap().attachments[0].id, id);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+// ---------------------------------------------------------------------------------------
+// Sharing boards (ADR 043, W5)
+
+fn sticky(text: &str) -> NewBoardElement {
+    NewBoardElement {
+        id: Some(new_id()),
+        text: Some(text.into()),
+        ..NewBoardElement::new(ElementKind::Sticky, 0.0, 0.0, 10.0, 10.0)
+    }
+}
+
+fn add_note(s: &mut Spaces, title: &str, task_id: Option<&str>, space: Space) -> Note {
+    let note = NewNote {
+        title: title.into(),
+        task_id: task_id.map(Into::into),
+        ..NewNote::default()
+    };
+    s.execute(vec![Command::CreateNote { note }], Some(space))
+        .unwrap()
+        .notes
+        .remove(0)
+}
+
+fn with_files() -> Spaces {
+    let dir = std::env::temp_dir().join(format!("tm-share-board-{}", new_id()));
+    let store = |name: &str| Store::open_in_memory().unwrap().with_files(dir.join(name));
+    let mut s = Spaces::new(store("mine"));
+    s.attach_team(as_member(store("team")));
+    s
+}
+
+#[test]
+fn sharing_a_board_moves_what_is_on_it() {
+    let mut s = with_files();
+    let garden = add_project(&mut s, "Garden", Space::Personal);
+    let platform = add_project(&mut s, "Platform", Space::Team);
+    let private = add_task(&mut s, "Plant", Some(&garden.id));
+    let shared = add_task(&mut s, "Ship", Some(&platform.id));
+    let note = add_note(&mut s, "Diary", None, Space::Personal);
+    let folder = s
+        .execute(
+            vec![Command::CreateBoardFolder {
+                folder: NewBoardFolder {
+                    name: "Mine".into(),
+                    ..NewBoardFolder::default()
+                },
+            }],
+            None,
+        )
+        .unwrap()
+        .board_folders
+        .remove(0);
+    let board = add_board(
+        &mut s,
+        NewBoard {
+            title: "Plans".into(),
+            folder_id: Some(folder.id),
+            owner: Some(BoardOwner::Project(garden.id.clone())),
+            background: Some(BoardBackground::Grid),
+            ..NewBoard::default()
+        },
+        Space::Personal,
+    );
+    let stored = s.personal().files().unwrap().put_bytes(b"png").unwrap();
+    let image = new_id();
+    s.execute(
+        vec![Command::CreateAttachment {
+            attachment: NewAttachment {
+                id: Some(image.clone()),
+                task_id: None,
+                meeting_id: None,
+                note_id: None,
+                board_id: Some(board.id.clone()),
+                hash: stored.hash.clone(),
+                name: "a.png".into(),
+                mime: Some("image/png".into()),
+                size: 3,
+            },
+        }],
+        None,
+    )
+    .unwrap();
+    let frame = NewBoardElement {
+        id: Some(new_id()),
+        rank: Some("a0".into()),
+        ..NewBoardElement::new(ElementKind::Frame, 0.0, 0.0, 500.0, 500.0)
+    };
+    let idea = NewBoardElement {
+        rank: Some("a1".into()),
+        frame_id: frame.id.clone(),
+        fill_color: Some("pink".into()),
+        rotation: 0.5,
+        locked: true,
+        ..sticky("idea")
+    };
+    let plant = NewBoardElement {
+        id: Some(new_id()),
+        ..card(ElementKind::Task, &private.id)
+    };
+    // Below everything, and written before what it joins.
+    let connector = NewBoardElement {
+        id: Some(new_id()),
+        rank: Some("Zz".into()),
+        from: Some(ConnectorEnd {
+            id: idea.id.clone().unwrap(),
+            anchor: Anchor::Right,
+        }),
+        to: Some(ConnectorEnd {
+            id: plant.id.clone().unwrap(),
+            anchor: Anchor::Left,
+        }),
+        ..NewBoardElement::new(ElementKind::Connector, 0.0, 0.0, 10.0, 10.0)
+    };
+    let elements = vec![
+        connector.clone(),
+        idea.clone(),
+        frame.clone(),
+        plant.clone(),
+        card(ElementKind::Task, &shared.id),
+        card(ElementKind::Note, &note.id),
+        card(ElementKind::Image, &image),
+    ];
+    s.execute(add_elements(&board, elements), None).unwrap();
+    let before = s.board_elements(&board.id).unwrap().elements;
+
+    let changes = s.share_board(&board.id, &[]).unwrap();
+    assert!(changes.team_ids.contains(&board.id));
+    assert_eq!(s.space_of(&board.id).unwrap(), Some(Space::Team));
+    let mine = s.snapshot().unwrap();
+    assert!(mine.boards.is_empty());
+    assert!(
+        mine.attachments.is_empty(),
+        "the image is the team's, under the same id"
+    );
+    let team = s.team_snapshot().unwrap().unwrap();
+    let moved = &team.boards[0];
+    assert_eq!(
+        (moved.title.as_str(), moved.background),
+        ("Plans", BoardBackground::Grid)
+    );
+    assert_eq!(
+        (&moved.folder_id, &moved.project_id),
+        (&None, &None),
+        "a team board points at the team's rows only"
+    );
+    assert_eq!(team.attachments[0].id, image);
+    assert!(s.team().unwrap().files().unwrap().contains(&stored.hash));
+    // The tasks and notes themselves stay.
+    assert_eq!(titles(&mine), ["Plant"]);
+    assert_eq!(mine.notes.len(), 1);
+
+    let after = s.board_elements(&board.id).unwrap().elements;
+    let ids = |list: &[BoardElement]| list.iter().map(|e| e.id.clone()).collect::<Vec<_>>();
+    assert_eq!(ids(&after), ids(&before), "same elements, same order");
+    let find = |id: &Option<Id>| after.iter().find(|e| Some(&e.id) == id.as_ref()).unwrap();
+    let kept = find(&idea.id);
+    assert_eq!(kept.frame_id, frame.id);
+    assert_eq!(
+        (kept.fill_color.as_deref(), kept.rotation, kept.locked),
+        (Some("pink"), 0.5, true)
+    );
+    let line = find(&connector.id);
+    assert_eq!((&line.from_id, &line.to_id), (&idea.id, &plant.id));
+    let was_card = find(&plant.id);
+    assert_eq!(
+        (was_card.kind, was_card.text.as_deref(), &was_card.ref_id),
+        (ElementKind::Sticky, Some("Plant"), &None)
+    );
+    assert!(
+        after
+            .iter()
+            .any(|e| e.kind == ElementKind::Sticky && e.text.as_deref() == Some("Diary"))
+    );
+    assert!(
+        after
+            .iter()
+            .any(|e| e.kind == ElementKind::Task && e.ref_id.as_ref() == Some(&shared.id)),
+        "a card of a team task stays one"
+    );
+
+    // One undo brings it back whole, cards included.
+    s.undo().unwrap().expect("undo");
+    assert_eq!(s.space_of(&board.id).unwrap(), Some(Space::Personal));
+    assert!(s.team_snapshot().unwrap().unwrap().boards.is_empty());
+    assert_eq!(s.snapshot().unwrap().boards[0].project_id, Some(garden.id));
+    assert_eq!(s.board_elements(&board.id).unwrap().elements, before);
+}
+
+#[test]
+fn a_board_taken_back_can_be_shared_again() {
+    let mut s = spaces();
+    let board = add_board(&mut s, NewBoard::default(), Space::Personal);
+    let (a, b) = (
+        NewBoardElement {
+            fill_color: Some("pink".into()),
+            rotation: 1.0,
+            locked: true,
+            ..sticky("a")
+        },
+        sticky("b"),
+    );
+    let a_id = a.id.clone().unwrap();
+    s.execute(add_elements(&board, vec![a, b.clone()]), None)
+        .unwrap();
+    s.share_board(&board.id, &[]).unwrap();
+    s.undo().unwrap().expect("undo");
+
+    // Changed meanwhile: what the team had of it is replaced, left-out fields included.
+    s.execute(
+        vec![
+            Command::UpdateBoardElements {
+                board_id: board.id.clone(),
+                updates: vec![BoardElementUpdate {
+                    id: a_id.clone(),
+                    changes: vec![
+                        ElementChange::FillColor(None),
+                        ElementChange::Rotation(0.0),
+                        ElementChange::Locked(false),
+                    ],
+                }],
+            },
+            Command::DeleteBoardElements {
+                board_id: board.id.clone(),
+                ids: vec![b.id.unwrap()],
+            },
+        ],
+        None,
+    )
+    .unwrap();
+    s.share_board(&board.id, &[]).unwrap();
+    let on = s.board_elements(&board.id).unwrap().elements;
+    assert_eq!(on.len(), 1, "what was deleted since stays deleted");
+    assert_eq!(
+        (&on[0].id, &on[0].fill_color, on[0].rotation, on[0].locked),
+        (&a_id, &None, 0.0, false)
+    );
+    assert_eq!(s.space_of(&board.id).unwrap(), Some(Space::Team));
+
+    // A device that follows the team's log gets there too.
+    let mut other = Store::open_in_memory().unwrap();
+    let ops = s.team().unwrap().ops_after(0, 1000).unwrap().ops;
+    other.apply_remote(ops, None).unwrap();
+    assert_eq!(other.board_elements(&board.id).unwrap().elements, on);
+
+    s.undo().unwrap().expect("undo");
+    assert_eq!(s.space_of(&board.id).unwrap(), Some(Space::Personal));
+    s.redo().unwrap().expect("redo");
+    assert_eq!(s.board_elements(&board.id).unwrap().elements.len(), 1);
+}
+
+#[test]
+fn a_board_is_shared_again_after_a_teammate_worked_on_it() {
+    let mut s = spaces();
+    let board = add_board(&mut s, NewBoard::default(), Space::Personal);
+    let a = sticky("a");
+    let id = a.id.clone().unwrap();
+    s.execute(add_elements(&board, vec![a]), None).unwrap();
+    s.share_board(&board.id, &[]).unwrap();
+    let mut bob = as_member(Store::open_in_memory().unwrap());
+    let ops = s.team().unwrap().ops_after(0, 1000).unwrap().ops;
+    bob.apply_remote(ops, None).unwrap();
+    bob.execute(Command::DeleteBoardElements {
+        board_id: board.id.clone(),
+        ids: vec![id.clone()],
+    })
+    .unwrap();
+    bob.undo().unwrap().unwrap();
+    let ops = bob.outbox(100).unwrap().ops;
+    s.team_mut().unwrap().apply_remote(ops, None).unwrap();
+
+    s.undo().unwrap().expect("undo");
+    s.share_board(&board.id, &[]).unwrap();
+    let on = s.board_elements(&board.id).unwrap().elements;
+    assert_eq!(on.len(), 1);
+    assert_eq!((&on[0].id, on[0].text.as_deref()), (&id, Some("a")));
+}
+
+#[test]
+fn a_project_taken_back_can_be_shared_again() {
+    let mut s = spaces();
+    let p = add_project(&mut s, "Site", Space::Personal);
+    let task = add_task(&mut s, "Copy", Some(&p.id));
+    s.share_project(&p.id).unwrap();
+    s.undo().unwrap().expect("undo");
+    s.share_project(&p.id).unwrap();
+    assert_eq!(s.space_of(&task.id).unwrap(), Some(Space::Team));
+    assert_eq!(titles(&s.team_snapshot().unwrap().unwrap()), ["Copy"]);
+}
+
+#[test]
+fn a_board_takes_the_projects_of_its_cards_along() {
+    let mut s = spaces();
+    let garden = add_project(&mut s, "Garden", Space::Personal);
+    let house = add_project(&mut s, "House", Space::Personal);
+    let plant = add_task(&mut s, "Plant", Some(&garden.id));
+    let paint = add_task(&mut s, "Paint", Some(&house.id));
+    let seeds = add_note(&mut s, "Seeds", Some(&plant.id), Space::Personal);
+    let board = add_board(
+        &mut s,
+        NewBoard {
+            owner: Some(BoardOwner::Task(plant.id.clone())),
+            ..NewBoard::default()
+        },
+        Space::Personal,
+    );
+    s.execute(
+        add_elements(
+            &board,
+            vec![
+                card(ElementKind::Task, &plant.id),
+                card(ElementKind::Task, &paint.id),
+                card(ElementKind::Note, &seeds.id),
+            ],
+        ),
+        None,
+    )
+    .unwrap();
+    s.share_board(&board.id, std::slice::from_ref(&garden.id))
+        .unwrap();
+    let team = s.team_snapshot().unwrap().unwrap();
+    assert_eq!(titles(&team), ["Plant"]);
+    assert_eq!(team.boards[0].task_id.as_ref(), Some(&plant.id));
+    let kinds: Vec<_> = s
+        .board_elements(&board.id)
+        .unwrap()
+        .elements
+        .into_iter()
+        .map(|e| (e.kind, e.ref_id))
+        .collect();
+    assert_eq!(
+        kinds,
+        [
+            (ElementKind::Task, Some(plant.id)),
+            (ElementKind::Sticky, None),
+            (ElementKind::Note, Some(seeds.id)),
+        ]
+    );
+    assert_eq!(titles(&s.snapshot().unwrap()), ["Paint"]);
+}
+
+#[test]
+fn a_shared_project_takes_its_boards_along() {
+    let mut s = spaces();
+    let p = add_project(&mut s, "Site", Space::Personal);
+    let task = add_task(&mut s, "Copy", Some(&p.id));
+    let epic = s
+        .execute(
+            vec![Command::CreateEpic {
+                epic: NewEpic {
+                    name: "Launch".into(),
+                    project_id: Some(p.id.clone()),
+                    ..NewEpic::default()
+                },
+            }],
+            None,
+        )
+        .unwrap()
+        .epics
+        .remove(0);
+    let mut owned = Vec::new();
+    for owner in [
+        BoardOwner::Project(p.id.clone()),
+        BoardOwner::Epic(epic.id.clone()),
+        BoardOwner::Task(task.id.clone()),
+    ] {
+        let board = add_board(
+            &mut s,
+            NewBoard {
+                owner: Some(owner),
+                ..NewBoard::default()
+            },
+            Space::Personal,
+        );
+        s.execute(add_elements(&board, vec![sticky("x")]), None)
+            .unwrap();
+        owned.push(board);
+    }
+    let mine = add_board(&mut s, NewBoard::default(), Space::Personal);
+    // Another personal board keeps its card: a personal board may show the team's tasks.
+    s.execute(
+        add_elements(&mine, vec![card(ElementKind::Task, &task.id)]),
+        None,
+    )
+    .unwrap();
+
+    s.share_project(&p.id).unwrap();
+    let team = s.team_snapshot().unwrap().unwrap();
+    assert_eq!(team.boards.len(), 3);
+    for board in &owned {
+        let moved = team.boards.iter().find(|b| b.id == board.id).unwrap();
+        assert_eq!(
+            (&moved.project_id, &moved.epic_id, &moved.task_id),
+            (&board.project_id, &board.epic_id, &board.task_id)
+        );
+        assert_eq!(s.board_elements(&board.id).unwrap().elements.len(), 1);
+    }
+    assert_eq!(s.snapshot().unwrap().boards, std::slice::from_ref(&mine));
+    let content = s.board_elements(&mine.id).unwrap();
+    assert_eq!(content.elements[0].ref_id.as_ref(), Some(&task.id));
+    assert!(content.unknown_refs.is_empty());
+
+    s.undo().unwrap().expect("undo");
+    let back = s.snapshot().unwrap().boards;
+    assert_eq!(back.len(), 4);
+    for board in &owned {
+        let b = back.iter().find(|b| b.id == board.id).unwrap();
+        assert_eq!(b.project_id, board.project_id);
+        assert_eq!(b.task_id, board.task_id);
+    }
+}
+
+#[test]
+fn only_a_personal_board_is_shared() {
+    let mut s = spaces();
+    let ours = add_board(&mut s, NewBoard::default(), Space::Team);
+    let mine = add_board(&mut s, NewBoard::default(), Space::Personal);
+    let platform = add_project(&mut s, "Platform", Space::Team);
+    assert!(s.share_board(&ours.id, &[]).is_err());
+    assert!(s.share_board(&new_id(), &[]).is_err());
+    assert!(s.share_board(&mine.id, &[platform.id]).is_err());
+    assert_eq!(s.space_of(&mine.id).unwrap(), Some(Space::Personal));
+    let mut alone = Spaces::new(Store::open_in_memory().unwrap());
+    let board = add_board(&mut alone, NewBoard::default(), Space::Personal);
+    assert!(alone.share_board(&board.id, &[]).is_err(), "no team");
+}
+
+#[test]
+fn a_card_without_a_row_is_told_from_a_deleted_one() {
+    let mut s = spaces();
+    let platform = add_project(&mut s, "Platform", Space::Team);
+    let shared = add_task(&mut s, "Ship", Some(&platform.id));
+    let gone = add_task(&mut s, "Old", Some(&platform.id));
+    let mine = add_board(&mut s, NewBoard::default(), Space::Personal);
+    s.execute(
+        add_elements(
+            &mine,
+            vec![
+                card(ElementKind::Task, &shared.id),
+                card(ElementKind::Task, &gone.id),
+            ],
+        ),
+        None,
+    )
+    .unwrap();
+    s.execute(
+        vec![Command::DeleteTask {
+            id: gone.id.clone(),
+        }],
+        None,
+    )
+    .unwrap();
+    let content = s.board_elements(&mine.id).unwrap();
+    assert!(content.unknown_refs.is_empty(), "deleted, but known");
+
+    // Out of the team, its tasks have no row here at all.
+    s.detach_team();
+    let mut both = vec![shared.id, gone.id];
+    both.sort();
+    let content = s.board_elements(&mine.id).unwrap();
+    assert_eq!(content.unknown_refs, both);
+    assert_eq!(
+        s.board_changes(&mine.id, content.head)
+            .unwrap()
+            .unknown_refs,
+        both,
+        "of the whole board, also when nothing changed"
+    );
+}
+
+#[test]
+fn undo_takes_back_what_was_added_to_a_team_board() {
+    let mut s = spaces();
+    let board = add_board(&mut s, NewBoard::default(), Space::Team);
+    let (a, b) = (sticky("a"), sticky("b"));
+    let (a_id, b_id) = (a.id.clone().unwrap(), b.id.clone().unwrap());
+    s.execute(add_elements(&board, vec![a, b]), None).unwrap();
+    // A teammate deleted one and took it back: it is theirs to keep now.
+    let mut bob = as_member(Store::open_in_memory().unwrap());
+    let ops = s.team().unwrap().ops_after(0, 1000).unwrap().ops;
+    bob.apply_remote(ops, None).unwrap();
+    bob.execute(Command::DeleteBoardElements {
+        board_id: board.id.clone(),
+        ids: vec![b_id.clone()],
+    })
+    .unwrap();
+    bob.undo().unwrap().unwrap();
+    let ops = bob.outbox(100).unwrap().ops;
+    s.team_mut().unwrap().apply_remote(ops, None).unwrap();
+
+    s.undo().unwrap().expect("undo");
+    let left = |s: &Spaces| -> Vec<Id> {
+        let on = s.board_elements(&board.id).unwrap().elements;
+        on.into_iter().map(|e| e.id).collect()
+    };
+    assert_eq!(left(&s), std::slice::from_ref(&b_id));
+    s.redo().unwrap().expect("redo");
+    assert_eq!(left(&s), [a_id, b_id]);
+}
+
+#[test]
+fn undo_on_a_team_board_leaves_a_teammates_later_edit() {
+    let mut s = Spaces::new(Store::open_in_memory().unwrap());
+    let mut team = Store::open_in_memory().unwrap();
+    team.set_author(Some(new_id()));
+    s.attach_team(team);
+    let board = add_board(&mut s, NewBoard::default(), Space::Team);
+    let (a, b) = (sticky("a"), sticky("b"));
+    let (a_id, b_id) = (a.id.clone().unwrap(), b.id.clone().unwrap());
+    s.execute(add_elements(&board, vec![a, b]), None).unwrap();
+    let mut bob = Store::open_in_memory().unwrap();
+    bob.set_author(Some(new_id()));
+    let ops = s.team().unwrap().ops_after(0, 1000).unwrap().ops;
+    bob.apply_remote(ops, None).unwrap();
+
+    let moved = |id: &Id, x: f64| BoardElementUpdate {
+        id: id.clone(),
+        changes: vec![ElementChange::X(x)],
+    };
+    // One gesture moves both; then Bob moves one of them and recolours the other.
+    s.execute(
+        vec![Command::UpdateBoardElements {
+            board_id: board.id.clone(),
+            updates: vec![moved(&a_id, 50.0), moved(&b_id, 50.0)],
+        }],
+        None,
+    )
+    .unwrap();
+    let ops = s.team().unwrap().ops_after(0, 1000).unwrap().ops;
+    bob.apply_remote(ops, None).unwrap();
+    bob.execute(Command::UpdateBoardElements {
+        board_id: board.id.clone(),
+        updates: vec![
+            moved(&a_id, 90.0),
+            BoardElementUpdate {
+                id: b_id.clone(),
+                changes: vec![ElementChange::FillColor(Some("pink".into()))],
+            },
+        ],
+    })
+    .unwrap();
+    let ops = bob.outbox(100).unwrap().ops;
+    s.team_mut().unwrap().apply_remote(ops, None).unwrap();
+
+    s.undo().unwrap().expect("undo");
+    let on = s.board_elements(&board.id).unwrap().elements;
+    let find = |id: &Id| on.iter().find(|e| e.id == *id).unwrap();
+    assert_eq!(find(&a_id).x, 90.0, "Bob's later move stays");
+    assert_eq!(
+        (find(&b_id).x, find(&b_id).fill_color.as_deref()),
+        (0.0, Some("pink"))
+    );
+}
+
+#[test]
+fn a_board_with_what_a_merge_left_over_is_shared() {
+    let mut s = spaces();
+    let garden = add_project(&mut s, "Garden", Space::Personal);
+    let task = add_task(&mut s, "Plant", Some(&garden.id));
+    let board = add_board(&mut s, NewBoard::default(), Space::Personal);
+    let idea = sticky("idea");
+    let id = idea.id.clone().unwrap();
+    s.execute(add_elements(&board, vec![idea]), None).unwrap();
+    let mut laptop = Store::open_in_memory().unwrap();
+    let ops = s.personal().ops_after(0, 1000).unwrap().ops;
+    laptop.apply_remote(ops, None).unwrap();
+    let update = |changes| Command::UpdateBoardElements {
+        board_id: board.id.clone(),
+        updates: vec![BoardElementUpdate {
+            id: id.clone(),
+            changes,
+        }],
+    };
+    // One device makes it a card, the other writes on it: the merge keeps both.
+    s.execute(
+        vec![update(vec![
+            ElementChange::Kind(ElementKind::Task),
+            ElementChange::RefId(task.id.clone()),
+        ])],
+        None,
+    )
+    .unwrap();
+    laptop
+        .execute(update(vec![ElementChange::Text(Some("later".into()))]))
+        .unwrap();
+    let ops = laptop.outbox(100).unwrap().ops;
+    s.personal_mut().apply_remote(ops, None).unwrap();
+    let merged = s.board_elements(&board.id).unwrap().elements.remove(0);
+    assert_eq!(
+        (merged.kind, merged.text.as_deref()),
+        (ElementKind::Task, Some("later"))
+    );
+
+    s.share_board(&board.id, &[garden.id]).unwrap();
+    let e = s.board_elements(&board.id).unwrap().elements.remove(0);
+    assert_eq!(
+        (e.kind, e.ref_id, e.text),
+        (ElementKind::Task, Some(task.id), None)
+    );
+}
+
+#[test]
+fn a_boards_comments_live_and_move_with_it() {
+    let mut s = spaces();
+    let board = add_board(&mut s, NewBoard::default(), Space::Personal);
+    let on = sticky("a");
+    let element = on.id.clone().unwrap();
+    s.execute(add_elements(&board, vec![on]), None).unwrap();
+    let say = |s: &mut Spaces, comment: NewBoardComment| {
+        s.execute(vec![Command::CreateBoardComment { comment }], None)
+            .unwrap()
+            .board_comments
+            .remove(0)
+    };
+    let new = |body: &str| NewBoardComment {
+        board_id: board.id.clone(),
+        body: body.into(),
+        ..NewBoardComment::default()
+    };
+    let root = say(
+        &mut s,
+        NewBoardComment {
+            element_id: Some(element.clone()),
+            x: Some(0.5),
+            y: Some(0.5),
+            ..new("Why?")
+        },
+    );
+    say(
+        &mut s,
+        NewBoardComment {
+            parent_id: Some(root.id.clone()),
+            ..new("Because")
+        },
+    );
+    s.execute(
+        vec![Command::UpdateBoardComment {
+            id: root.id.clone(),
+            changes: vec![BoardCommentChange::Resolved(true)],
+        }],
+        None,
+    )
+    .unwrap();
+    assert_eq!(root.author_id, None);
+
+    let check = |s: &Spaces, team: bool| {
+        let comments = s.board_elements(&board.id).unwrap().comments;
+        let bodies: Vec<_> = comments.iter().map(|c| c.body.as_str()).collect();
+        assert_eq!(bodies, ["Why?", "Because"]);
+        assert_eq!(comments[0].element_id.as_ref(), Some(&element));
+        assert_eq!(comments[0].x, Some(0.5));
+        assert!(comments[0].resolved_at.is_some());
+        assert!(comments.iter().all(|c| c.author_id.is_some() == team));
+    };
+    s.share_board(&board.id, &[]).unwrap();
+    check(&s, true);
+    // A reply goes where the board is now.
+    let answer = say(
+        &mut s,
+        NewBoardComment {
+            parent_id: Some(root.id.clone()),
+            ..new("In the team")
+        },
+    );
+    assert!(answer.author_id.is_some());
+    s.undo().unwrap();
+    s.undo().unwrap();
+    check(&s, false);
+    s.share_board(&board.id, &[]).unwrap();
+    check(&s, true);
+}
+
+#[test]
+fn a_template_is_copied_in_its_space() {
+    let mut s = spaces();
+    let make = |s: &mut Spaces, template: BoardTemplate, space: Space| {
+        let board = NewBoard::default();
+        s.execute(
+            vec![Command::CreateBoardFromTemplate { template, board }],
+            Some(space),
+        )
+        .unwrap()
+        .boards
+        .remove(0)
+    };
+    let built_in = BoardTemplate::BuiltIn("week".into());
+    let ours = make(&mut s, built_in, Space::Team);
+    assert_eq!(s.space_of(&ours.id).unwrap(), Some(Space::Team));
+    let copy = make(
+        &mut s,
+        BoardTemplate::Board(ours.id.clone()),
+        Space::Personal,
+    );
+    assert_eq!(s.space_of(&copy.id).unwrap(), Some(Space::Team));
+
+    // A personal board with a card of a team task keeps the card in its copy.
+    let project = add_project(&mut s, "Shared", Space::Team);
+    let theirs = add_task(&mut s, "Team task", Some(&project.id));
+    let mine = add_board(&mut s, NewBoard::default(), Space::Personal);
+    s.execute(
+        add_elements(&mine, vec![card(ElementKind::Task, &theirs.id)]),
+        None,
+    )
+    .unwrap();
+    let copy = make(
+        &mut s,
+        BoardTemplate::Board(mine.id.clone()),
+        Space::Personal,
+    );
+    assert_eq!(s.space_of(&copy.id).unwrap(), Some(Space::Personal));
+    let copied = s.board_elements(&copy.id).unwrap().elements;
+    assert_eq!(copied[0].ref_id.as_ref(), Some(&theirs.id));
 }

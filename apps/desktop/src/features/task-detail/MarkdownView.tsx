@@ -1,11 +1,12 @@
 import { useRouter } from "@tanstack/react-router";
-import { ImageOff } from "lucide-react";
+import { ImageOff, Presentation } from "lucide-react";
 import { type ComponentProps, memo, type ReactNode, useMemo, useState } from "react";
 import Markdown, { defaultUrlTransform } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { CheckIcon, FileTextIcon as FileText, ScribeIcon } from "../../components/TaskIcons";
 import { cx } from "../../components/ui";
 import { attachmentId, formatSize, isImage } from "../../lib/attachments";
+import { boardTitle } from "../../lib/boards";
 import { remarkMentions } from "../../lib/mentions";
 import { entityLink } from "../../lib/notes";
 import type { Attachment } from "../../lib/types";
@@ -24,7 +25,7 @@ export interface MarkdownActions {
   toggleTask?: (line: number, checked: boolean) => void;
 }
 
-/** Keeps `attachment:`, `task:`, `project:`, `epic:` and `meeting:` links (resolved below) and the default safe set of URLs. */
+/** Keeps `attachment:`, `task:`, `project:`, `epic:`, `meeting:` and `board:` links (resolved below) and the default safe set of URLs. */
 function urlTransform(url: string): string {
   return attachmentId(url) || entityLink(url) ? url : defaultUrlTransform(url);
 }
@@ -129,6 +130,38 @@ function MeetingLink({ id, children }: { id: string; children: ReactNode }) {
   );
 }
 
+/** A `board:<id>` link (ADR 043): opens the board, at an element if the link names one. */
+function BoardLink({
+  id,
+  element,
+  children,
+}: {
+  id: string;
+  element?: string | undefined;
+  children: ReactNode;
+}) {
+  const board = useStoreState((s) => s.boards[id]);
+  const router = useRouter({ warn: false });
+  return (
+    <button
+      type="button"
+      onClick={() =>
+        board &&
+        void router?.navigate({
+          to: "/board/$boardId",
+          params: { boardId: id },
+          search: element ? { element } : {},
+        })
+      }
+      className={cx(ENTITY_LINK, !board && "text-ink-3 line-through")}
+      title={board ? `Open board: ${boardTitle(board)}` : "This board was deleted"}
+    >
+      <Presentation size={12} className="shrink-0 self-center" />
+      {children}
+    </button>
+  );
+}
+
 function MissingFile({ name }: { name: string }) {
   return (
     <span className="inline-flex items-center gap-1.5 rounded-md border border-dashed border-line-strong px-2 py-1 text-[13px] text-ink-3">
@@ -214,6 +247,13 @@ export const MarkdownView = memo(function MarkdownView({
       if (entity?.kind === "project") return <ProjectLink id={entity.id}>{children}</ProjectLink>;
       if (entity?.kind === "epic") return <EpicLink id={entity.id}>{children}</EpicLink>;
       if (entity?.kind === "meeting") return <MeetingLink id={entity.id}>{children}</MeetingLink>;
+      if (entity?.kind === "board") {
+        return (
+          <BoardLink id={entity.id} element={entity.element}>
+            {children}
+          </BoardLink>
+        );
+      }
       const id = attachmentId(href);
       if (id) {
         const attachment = attachments[id];

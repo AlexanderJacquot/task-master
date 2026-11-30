@@ -14,7 +14,7 @@ import { createAppRouter } from "../router";
 import { StoreProvider } from "../store/context";
 import { createTaskStore } from "../store/store";
 import { fakeParse } from "../test/fixtures";
-import { demoSnapshot } from "./demo";
+import { demoBoardElements, demoSnapshot } from "./demo";
 
 // Calls the UI makes straight to Tauri (window controls, events) answer nothing.
 mockWindows("main");
@@ -57,6 +57,7 @@ const api: Api = {
     snap.tasks.filter((t) => t.title.toLowerCase().includes(text.toLowerCase())).map((t) => t.id),
   taskActivity: async () => [],
   parseCapture: async (text) => fakeParse(text, snap),
+  boardElements: async (id) => ({ elements: demoBoardElements(id), comments: [], head: 0 }),
   onChanged: async () => () => {},
 };
 

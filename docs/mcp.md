@@ -149,6 +149,24 @@ top-level folder) and attached to a task if asked; `update_note` changes
 its title, body (or `append_body`), folder or task. `search` lists matching notes after
 the tasks. `add_note` is something else: a session's progress note on its task.
 
+### Boards
+
+The user's whiteboards (ADR 043). `list_boards` lists them most recently edited first, or with
+`query` those whose title or text matches; templates are marked, and the built-in ones named.
+`get_board` returns one as markdown: its frames and what is in them (stickies, text, shapes, task
+and note cards, images; positions, sizes and ids), what is outside frames, connectors as edges, pen
+strokes as a count and a box, and open comments (400 elements at most; `frame` reads one frame).
+`create_board` makes one, blank or from a template (a built-in one, or a board's id to copy).
+`add_board_elements` adds stickies, text, shapes, frames, cards (`task_id`, `note_id`) and connectors
+(`from`, `to`): without `x` and `y` they are laid out in their frame, which grows, or beside what is
+on the board. `update_board_elements` changes text, place, size, colours or frame (a moved frame takes
+what is in it along), `delete_board_elements` removes some, and `make_tasks_from_stickies` turns
+stickies into tasks, the user's own unless `owner` is agent, each shown by a card in its place.
+
+Creating a board is always allowed; changing the user's boards follows **Let agents edit my tasks**,
+but for those the server created. Like the other tools, these work on personal boards only, not the
+team's.
+
 `list_agent_sessions`, `list_tasks` and `list_meetings` return at most 200 rows per call
 (50 by default). When `next_cursor` is present, pass it as `cursor` with the same filters
 to read the next page. `list_tasks` has no `next_cursor` after its last page.

@@ -50,5 +50,7 @@ export default defineConfig({
     environment: "node",
     include: ["src/**/*.test.{ts,tsx}", "scripts/**/*.test.mjs"],
     setupFiles: ["src/test/setup.ts"],
+    // Read as text by the boards' export; other CSS is empty in tests.
+    css: { include: [/opsz\.css\?raw/] },
   },
 });
