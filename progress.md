@@ -4,6 +4,26 @@ Running log for task-master. Read at the start of every session; update at the e
 
 ## Current milestone
 
+**Feedback Robin: capture, epics, timers, calendar** (2026-11-30, branch
+`feat/feedback-robin`, ADR 043, not on `main`). **Schema 25** (`0025_calendar_skip`): the sync
+server must be updated with the app. Boards (`w1-board-core` and the branches on it) used
+ADR 043 and migration 25: they renumber to **ADR 044 and migration 26** before merging.
+- Markdown cheatsheet beside the description editor (`task-detail/MarkdownHelp.tsx`).
+- Epics: "New epic" on the project page and in a project's sidebar menu
+  (`organize/NewEpic.tsx`); an epic missing from the list is created from quick entry, with
+  the task's project as its home.
+- Quick entry: project and epic pickers under the line (`capture/CapturePickers.tsx`); the
+  quick capture window is 660×330 (the height is in `tauri.conf.json`, the three OS configs
+  and `CAPTURE_SIZE`).
+- Running timers can sit at the top of the sidebar, under New task (Settings, Sidebar).
+- Calendar: a Show menu (events, meetings, tasks), right-click "Grey out" on task items
+  (per machine, `lib/calendarView.ts`), and right-click "Keep out of Outlook" / "Send to
+  Outlook" per block, day plan or due date (synced fields, ADR 043). CalDAV accounts are now
+  named in the calendar header instead of "Google Calendar".
+Checked: clippy, fmt, 476 Rust tests, Vitest, tsc, biome; the showcase for everything
+except the Outlook choice (component and core tests only). **Not tried in the Tauri app**:
+the capture window at its new height, macOS/Windows WebViews, a real Outlook account.
+
 **Release 0.33.0** (2026-11-28, on `main`, tag `v0.33.0`; notes
 `docs/releases/0.33.0.md`): the entries below for the interface zoom and sidebar (PR 1) and
 for meeting reports and nested note folders (PR 2), now on `main`. **Schema 24**: the sync

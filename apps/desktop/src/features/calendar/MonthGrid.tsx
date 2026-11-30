@@ -18,7 +18,7 @@ import {
 import { greyKey, useGreyed } from "../../lib/calendarView";
 import type { CalendarEvent, Task, TimeBlock } from "../../lib/types";
 import { EventChip } from "./events";
-import { GREYED_CLASS, ItemMenu } from "./ItemMenu";
+import { GREYED_CLASS, ItemMenu, KeptOut } from "./ItemMenu";
 import { MeetingChip, type MeetingSpan, useMeetingSpans } from "./meetings";
 import { blockStyle, DayChip, type DragData, dayTasks, projectColor, useCalendar } from "./shared";
 
@@ -175,7 +175,7 @@ function MonthBlock({ block }: { block: TimeBlock }) {
   const itemKey = greyKey.block(block);
   const greyed = useGreyed(itemKey);
   return (
-    <ItemMenu itemKey={itemKey} task={task}>
+    <ItemMenu itemKey={itemKey} task={task} block={block}>
       <button
         ref={setNodeRef}
         type="button"
@@ -194,6 +194,7 @@ function MonthBlock({ block }: { block: TimeBlock }) {
       >
         <span className="shrink-0 text-ink-2 tabular-nums">{formatTime(block.start_at)}</span>
         <span className="min-w-0 flex-1 truncate">{title}</span>
+        <KeptOut when={block.skip_calendar} />
       </button>
     </ItemMenu>
   );

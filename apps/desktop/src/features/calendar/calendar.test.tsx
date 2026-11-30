@@ -826,6 +826,58 @@ describe("greying items out", () => {
   });
 });
 
+describe("choosing what goes to the connected calendar", () => {
+  const outlook = () => fakeCalendar({ connected: true, outlook: "me@company.example" });
+  const openMenu = async (target: HTMLElement) => {
+    fireEvent.contextMenu(target);
+    await screen.findByRole("menuitem", { name: /Grey out|Show normally/ });
+  };
+  const choose = async (target: HTMLElement, name: string) => {
+    await openMenu(target);
+    fireEvent.click(screen.getByRole("menuitem", { name }));
+  };
+
+  it("offers no choice without a connected calendar", async () => {
+    await renderCalendar();
+    const column = await screen.findByTestId(`time-column-${today}`);
+    await openMenu(within(column).getByRole("button", { name: /^Dentist, / }));
+    expect(screen.queryByRole("menuitem", { name: /out of|Send/ })).toBeNull();
+  });
+
+  it("keeps a block out of Outlook, marks it, and sends it again", async () => {
+    await renderCalendar("/calendar", { calendar: outlook().api });
+    const column = await screen.findByTestId(`time-column-${today}`);
+    const dentist = () => within(column).getByRole("button", { name: /^Dentist, / });
+    await screen.findByText(/Outlook (synced|connected)/);
+    await choose(dentist(), "Keep out of Outlook");
+    expect(fake.executed).toEqual([
+      [{ type: "update_time_block", id: block.id, changes: [{ skip_calendar: true }] }],
+    ]);
+    await within(dentist()).findByLabelText("Kept out of Outlook");
+    await choose(dentist(), "Send to Outlook");
+    expect(fake.executed[1]).toEqual([
+      { type: "update_time_block", id: block.id, changes: [{ skip_calendar: false }] },
+    ]);
+    await waitFor(() =>
+      expect(within(dentist()).queryByLabelText("Kept out of Outlook")).toBeNull(),
+    );
+  });
+
+  it("keeps a day plan out on its own", async () => {
+    await renderCalendar("/calendar", { calendar: outlook().api });
+    const lane = await screen.findByTestId(`day-lane-${today}`);
+    const chip = () => within(lane).getByRole("button", { name: /Write the report/ });
+    await screen.findByText(/Outlook (synced|connected)/);
+    await choose(chip(), "Keep out of Outlook");
+    expect(fake.executed).toHaveLength(1);
+    expect(fake.executed[0]?.[0]).toMatchObject({
+      type: "update_task",
+      changes: [{ plan_skip_calendar: true }],
+    });
+    await within(chip()).findByLabelText("Kept out of Outlook");
+  });
+});
+
 describe("the calendar's Show menu", () => {
   const event = {
     id: "ev1",

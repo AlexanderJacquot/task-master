@@ -43,7 +43,7 @@ import { deleteBlock, moveBlock } from "../../store/actions";
 import { useTaskStore } from "../../store/context";
 import { BlockOutcomes } from "./BlockOutcome";
 import { EventChip, EventView } from "./events";
-import { GREYED_CLASS, ItemMenu } from "./ItemMenu";
+import { GREYED_CLASS, ItemMenu, KeptOut } from "./ItemMenu";
 import { type MeetingSpan, MeetingView, useMeetingSpans } from "./meetings";
 import { DraftBlock, useDrawBlock } from "./NewBlock";
 import { blockStyle, DayChip, type DragData, dayTasks, projectColor, useCalendar } from "./shared";
@@ -386,7 +386,7 @@ function BlockView({ iso, placed }: { iso: string; placed: Placed<TimeBlock> }) 
 
   return (
     <Popover.Root open={open} onOpenChange={setOpen}>
-      <ItemMenu itemKey={itemKey} task={task}>
+      <ItemMenu itemKey={itemKey} task={task} block={block}>
         <Popover.Anchor asChild>
           <button
             type="button"
@@ -428,6 +428,7 @@ function BlockView({ iso, placed }: { iso: string; placed: Placed<TimeBlock> }) 
               {block.outcome === "done" && <Check size={12} className="mt-0.5 shrink-0" />}
               {block.outcome === "worked" && <Clock size={12} className="mt-0.5 shrink-0" />}
               <span className="min-w-0 flex-1 truncate font-medium">{title}</span>
+              <KeptOut when={block.skip_calendar} className="mt-0.5" />
             </span>
             {height >= 34 && (
               <span className="truncate text-[11px] text-ink-2 tabular-nums">

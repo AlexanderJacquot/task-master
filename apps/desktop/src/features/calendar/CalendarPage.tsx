@@ -58,6 +58,7 @@ import type { Task } from "../../lib/types";
 import { zoomOf } from "../../lib/zoom";
 import { moveBlock, scheduleBlocks, scheduleTask, updateTask } from "../../store/actions";
 import { useApi, useStoreState, useTaskStore } from "../../store/context";
+import { caldavName } from "../settings/CaldavConnect";
 import { useOpenTask } from "../shell/useOpenTask";
 import { DayReview } from "./DayReview";
 import { MonthGrid } from "./MonthGrid";
@@ -187,7 +188,12 @@ export function CalendarPage() {
   const { events, status } = useCalendarEvents(api.calendar, range);
   const shownEvents = useMemo(() => (show.events ? events : []), [show.events, events]);
   const outlookConnected = Boolean(status?.outlook);
-  const provider = outlookConnected ? "Outlook" : "Google Calendar";
+  const provider = outlookConnected
+    ? "Outlook"
+    : status?.caldav
+      ? caldavName(status.caldav.server_url)
+      : "Google Calendar";
+  const syncsTo = status?.connected ? provider : null;
   const sources = status?.sources;
   const statusMap = useMemo(() => Object.fromEntries(statuses.map((s) => [s.id, s])), [statuses]);
   const planDays = mode === "month" ? [] : visibleDays(mode, date);
@@ -278,6 +284,7 @@ export function CalendarPage() {
         outlookConnected && api.calendar?.openInOutlook
           ? (id) => void api.calendar?.openInOutlook?.(id)
           : undefined,
+      syncsTo,
       calendarName: (id) => sources?.find((s) => s.id === id)?.name ?? "Calendar",
       hours: planPrefs.hours,
       busyEvents,
@@ -294,6 +301,7 @@ export function CalendarPage() {
       api.files,
       api.calendar,
       outlookConnected,
+      syncsTo,
       sources,
       planPrefs.hours,
       busyEvents,
@@ -435,7 +443,7 @@ export function CalendarPage() {
                 >
                   ·{" "}
                   {status.syncing
-                    ? `Syncing with ${outlookConnected ? "Outlook" : "Google"}…`
+                    ? `Syncing with ${provider}…`
                     : status.last_error
                       ? `${provider} sync failed (see Settings)`
                       : status.last_sync_at

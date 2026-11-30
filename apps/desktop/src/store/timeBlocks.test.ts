@@ -67,6 +67,16 @@ describe("time block actions", () => {
     ]);
   });
 
+  it("keeps a replanned block out of the calendar, in one batch", async () => {
+    const t = task();
+    const { store, executed, ready } = setup({ tasks: [t] });
+    await ready;
+    const id = await scheduleTask(store, t.id, NINE, NINE + HOUR, true);
+    expect(executed).toHaveLength(1);
+    expect(executed[0]?.map((c) => c.type)).toEqual(["create_time_block", "update_time_block"]);
+    expect(executed[0]?.[1]).toMatchObject({ id, changes: [{ skip_calendar: true }] });
+  });
+
   it("rolls back a refused block", async () => {
     const t = task();
     const { store, ready } = setup({ tasks: [t] }, true);

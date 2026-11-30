@@ -139,7 +139,8 @@ export function ReplanPicker({
   );
 
   const schedule = async (start: number) => {
-    await scheduleTask(store, block.task_id, start, start + minutes * 60_000);
+    const end = start + minutes * 60_000;
+    await scheduleTask(store, block.task_id, start, end, block.skip_calendar);
     onDone();
   };
   const picked = () => {

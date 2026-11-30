@@ -1028,3 +1028,84 @@ fn shown_events_keep_their_show_as_and_privacy() {
         ]
     );
 }
+
+#[test]
+fn items_kept_out_of_the_calendar_leave_it_and_come_back() {
+    let (s, mut server) = setup();
+    let task = add_task(&s, "Write the report", Some(TODAY));
+    s.borrow_mut()
+        .execute(Command::UpdateTask {
+            id: task.id.clone(),
+            changes: vec![TaskChange::DueDate(Some(TODAY.into()))],
+        })
+        .unwrap();
+    let block = schedule(&s, &task.id, NOW, NOW + HOUR);
+    let keys = [
+        format!("block:{}", block.id),
+        format!("plan:{}", task.id),
+        format!("due:{}", task.id),
+    ];
+    assert_eq!(run(&s, &mut server).created, 3);
+
+    let set_block = |skip: bool| Command::UpdateTimeBlock {
+        id: block.id.clone(),
+        changes: vec![TimeBlockChange::SkipCalendar(skip)],
+    };
+    let set_plan = |skip: bool| Command::UpdateTask {
+        id: task.id.clone(),
+        changes: vec![TaskChange::PlanSkipCalendar(skip)],
+    };
+    let set_due = |skip: bool| Command::UpdateTask {
+        id: task.id.clone(),
+        changes: vec![TaskChange::DueSkipCalendar(skip)],
+    };
+    // Each choice takes only its own item out; the item itself stays in the app.
+    for (i, command) in [set_block(true), set_plan(true), set_due(true)]
+        .into_iter()
+        .enumerate()
+    {
+        s.borrow_mut().execute(command).unwrap();
+        let report = run(&s, &mut server);
+        assert_eq!((report.created, report.deleted), (0, 1));
+        for (j, key) in keys.iter().enumerate() {
+            let linked = linked_event(&s.borrow(), key).unwrap().is_some();
+            assert_eq!(linked, j > i, "{key} after choice {i}");
+        }
+    }
+    // The server lists those deletions as changes: they do not come back as edits here.
+    let report = run(&s, &mut server);
+    assert_eq!((report.created, report.deleted, report.pulled), (0, 0, 0));
+    assert!(block_of(&s, &block.id).is_some_and(|b| b.skip_calendar));
+    let kept = s.borrow().snapshot().unwrap().tasks.remove(0);
+    assert_eq!(kept.today_on.as_deref(), Some(TODAY));
+    assert_eq!(kept.due_date.as_deref(), Some(TODAY));
+    assert!(kept.plan_skip_calendar && kept.due_skip_calendar);
+
+    // Sent again, and undo takes a choice back.
+    s.borrow_mut().execute(set_block(false)).unwrap();
+    s.borrow_mut().execute(set_plan(false)).unwrap();
+    assert_eq!(run(&s, &mut server).created, 2);
+    s.borrow_mut().undo().unwrap();
+    assert_eq!(run(&s, &mut server).deleted, 1);
+}
+
+#[test]
+fn an_item_kept_out_before_the_first_sync_is_never_pushed() {
+    let (s, mut server) = setup();
+    let task = add_task(&s, "Private errand", None);
+    let block = schedule(&s, &task.id, NOW, NOW + HOUR);
+    s.borrow_mut()
+        .execute(Command::UpdateTimeBlock {
+            id: block.id.clone(),
+            changes: vec![TimeBlockChange::SkipCalendar(true)],
+        })
+        .unwrap();
+    let report = run(&s, &mut server);
+    assert_eq!((report.created, report.updated), (0, 0));
+    assert!(
+        server
+            .writes
+            .iter()
+            .all(|w| !format!("{w:?}").contains("Private errand"))
+    );
+}

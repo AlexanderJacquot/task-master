@@ -385,7 +385,8 @@ struct Local {
 
 /// The pushable state of `block:<id>`, `plan:<task id>`, `due:<task id>` or
 /// `meeting:<id>`; `None` when it should not be in the calendar (deleted, cancelled or
-/// missed, no longer planned or due, a meeting still being recorded).
+/// missed, no longer planned or due, kept out by the user (ADR 043), a meeting still being
+/// recorded).
 fn local_item(conn: &Connection, key: &str) -> Result<Option<Local>> {
     let Some((kind, id)) = key.split_once(':') else {
         return Ok(None);
@@ -402,6 +403,7 @@ fn local_item(conn: &Connection, key: &str) -> Result<Option<Local>> {
             let block = match query::time_block(conn, id) {
                 Ok(b)
                     if b.deleted_at.is_none()
+                        && !b.skip_calendar
                         && !matches!(b.outcome, BlockOutcome::Cancelled | BlockOutcome::Missed) =>
                 {
                     b
@@ -442,6 +444,14 @@ fn local_item(conn: &Connection, key: &str) -> Result<Option<Local>> {
             let Some(task) = live_task(id)? else {
                 return Ok(None);
             };
+            let skipped = if kind == "due" {
+                task.due_skip_calendar
+            } else {
+                task.plan_skip_calendar
+            };
+            if skipped {
+                return Ok(None);
+            }
             let Some(day) = (if kind == "due" {
                 task.due_date.clone()
             } else {
@@ -574,13 +584,15 @@ fn wanted_keys(conn: &Connection, now: Timestamp, today: &str) -> Result<Vec<Str
     let mut stmt = conn.prepare(
         "SELECT 'block:' || b.id FROM time_blocks b JOIN tasks t ON t.id = b.task_id
          WHERE b.deleted_at IS NULL AND t.deleted_at IS NULL AND b.outcome NOT IN ('cancelled', 'missed')
-           AND b.end_at >= ?1
+           AND b.skip_calendar = 0 AND b.end_at >= ?1
          UNION ALL
          SELECT 'plan:' || id FROM tasks
          WHERE deleted_at IS NULL AND today_on IS NOT NULL AND today_on >= ?2
+           AND plan_skip_calendar = 0
          UNION ALL
          SELECT 'due:' || id FROM tasks
          WHERE deleted_at IS NULL AND due_date IS NOT NULL AND due_date >= ?2
+           AND due_skip_calendar = 0
          UNION ALL
          SELECT 'meeting:' || id FROM meetings
          WHERE deleted_at IS NULL AND ended_at IS NOT NULL AND ended_at >= ?1",

@@ -80,7 +80,7 @@ export function CalendarSettings() {
   return (
     <Section
       title="Calendar"
-      hint="Two-way sync with Google Calendar, iCloud or another CalDAV calendar, or classic Outlook on Windows: your time blocks, day plans and due dates go to your calendar (moving or deleting them there comes back here). Due dates appear as all-day “Due:” events marked as free. The calendars you pick below show in the Calendar view, read-only."
+      hint="Two-way sync with Google Calendar, iCloud or another CalDAV calendar, or classic Outlook on Windows: your time blocks, day plans and due dates go to your calendar (moving or deleting them there comes back here). Due dates appear as all-day “Due:” events marked as free. Right-click an item in the Calendar view to keep it out. The calendars you pick below show in the Calendar view, read-only."
     >
       {status?.connected && status.can_set_runner && setRunner && (
         <fieldset className="flex items-center gap-3" disabled={waiting}>
