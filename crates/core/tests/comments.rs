@@ -266,3 +266,88 @@ fn comments_follow_their_task_into_the_team_space() {
     assert_eq!(s.team_snapshot().unwrap().unwrap().comments.len(), 1);
     assert!(s.snapshot().unwrap().comments.is_empty());
 }
+
+#[test]
+fn board_comments_are_their_authors_and_become_notices() {
+    let mut ada = team_store(ADA);
+    let board = ada
+        .execute(Command::CreateBoard {
+            board: NewBoard::default(),
+        })
+        .unwrap()
+        .boards
+        .remove(0);
+    let say = |s: &mut Store, parent: Option<&Id>, body: &str| {
+        let comment = NewBoardComment {
+            board_id: board.id.clone(),
+            parent_id: parent.cloned(),
+            x: parent.is_none().then_some(0.0),
+            y: parent.is_none().then_some(0.0),
+            body: body.into(),
+            ..NewBoardComment::default()
+        };
+        s.execute(Command::CreateBoardComment { comment })
+            .unwrap()
+            .board_comments
+            .remove(0)
+    };
+    let hers = say(&mut ada, None, "@Bob, is this right?");
+    say(&mut ada, None, "Nobody in particular");
+    let mut bob = bob_from(&ada);
+    let edit = |s: &mut Store, change| {
+        s.execute(Command::UpdateBoardComment {
+            id: hers.id.clone(),
+            changes: vec![change],
+        })
+    };
+    assert!(edit(&mut bob, BoardCommentChange::Body("No".into())).is_err());
+    let delete = Command::DeleteBoardComment {
+        id: hers.id.clone(),
+    };
+    assert!(bob.execute(delete.clone()).is_err());
+    let notices = bob.notices(0, 10).unwrap();
+    let [n] = &notices[..] else {
+        panic!("{notices:?}")
+    };
+    assert_eq!(n.kind, "mention");
+    assert_eq!(
+        (n.board_id.as_ref(), n.thread_id.as_ref()),
+        (Some(&board.id), Some(&hers.id))
+    );
+    assert_eq!(
+        (&n.task_id, &n.comment_id, &n.note_id),
+        (&None, &None, &None)
+    );
+
+    // Bob answers; anyone resolves. Ada hears of the answer, not of Bob's own thread.
+    say(&mut bob, Some(&hers.id), "It is");
+    let his = say(&mut bob, None, "My own");
+    edit(&mut bob, BoardCommentChange::Resolved(true)).unwrap();
+    let page = bob.ops_after(0, 1000).unwrap();
+    ada.apply_remote(page.ops, None).unwrap();
+    let got = ada.notices(0, 10).unwrap();
+    let kinds: Vec<_> = got
+        .iter()
+        .map(|n| (n.kind.as_str(), n.thread_id.as_ref()))
+        .collect();
+    assert_eq!(kinds, [("reply", Some(&hers.id))]);
+    // One that also mentions her is a mention, once.
+    say(&mut bob, Some(&his.id), "@ada look");
+    say(&mut bob, Some(&hers.id), "@ada look here too");
+    let page = bob.ops_after(0, 1000).unwrap();
+    ada.apply_remote(page.ops, None).unwrap();
+    let kinds: Vec<_> = ada
+        .notices(0, 10)
+        .unwrap()
+        .into_iter()
+        .map(|n| n.kind)
+        .collect();
+    assert_eq!(kinds, ["mention", "mention", "reply"]);
+
+    // A deleted thread, and a deleted board, drop out.
+    ada.execute(delete).unwrap();
+    assert!(bob_from(&ada).notices(0, 10).unwrap().is_empty());
+    assert_eq!(ada.notices(0, 10).unwrap().len(), 1);
+    ada.execute(Command::DeleteBoard { id: board.id }).unwrap();
+    assert!(ada.notices(0, 10).unwrap().is_empty());
+}

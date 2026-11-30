@@ -61,6 +61,15 @@ export const FIXED_SHORTCUTS: Array<{ keys: string; what: string }> = [
   { keys: "Ctrl+A", what: "List or board: select every task in the view" },
   { keys: "Alt+← / Alt+→", what: "Board: move the focused card to the previous / next column" },
   { keys: "Space, arrows", what: "Board: pick up a card and move it with the keyboard" },
+  {
+    keys: "V H P M E S T R O D L C F K X",
+    what: "On a board: pick a tool (Esc goes back to Select; X, the laser, on a team board)",
+  },
+  { keys: "← / →", what: "On a board, nothing selected: go to the previous / next frame" },
+  {
+    keys: "Shift+1 / Shift+2",
+    what: "On a board: show everything / the selection (Ctrl+wheel zooms, Space drags the view)",
+  },
   { keys: "1–9", what: "Plan my day: add the numbered suggestion to Today" },
 ];
 

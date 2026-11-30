@@ -8,12 +8,14 @@ pub mod auth;
 pub mod backup;
 pub mod calendar;
 pub mod config;
+pub mod live;
 pub mod mcp;
 pub mod raster;
 pub mod roadmap;
 
 use std::collections::HashMap;
 use std::convert::Infallible;
+use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
@@ -26,6 +28,7 @@ use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
+use axum::serve::{Listener, ListenerExt};
 use futures_util::Stream;
 use serde::Deserialize;
 use taskmaster_core::{
@@ -87,6 +90,8 @@ pub struct AppState {
     main: Arc<Replica>,
     /// The team space (`TM_TEAM=on`, ADR 033).
     pub team: Option<Arc<Replica>>,
+    /// Who is on which team board now (ADR 043). Never stored.
+    pub live: live::Live,
     /// Members' personal spaces, opened on first use, by user id.
     personal: Mutex<HashMap<String, Arc<Replica>>>,
 }
@@ -155,6 +160,7 @@ impl AppState {
             heads: main.heads.clone(),
             main,
             team: team.map(Replica::new),
+            live: live::Live::default(),
             personal: Mutex::new(HashMap::new()),
         })
     }
@@ -341,7 +347,7 @@ fn bearer(headers: &HeaderMap) -> Option<&str> {
 /// The replica a device's request reads and writes, and the member making it (ADR 033).
 /// `/team/…` routes serve the team space, to members only. The others serve the caller's
 /// personal space: on a team server, a member's own; else the server's.
-fn replica(
+pub(crate) fn replica(
     state: &AppState,
     headers: &HeaderMap,
     space: Space,
@@ -458,6 +464,12 @@ pub fn router(state: Arc<AppState>) -> Router {
         .merge(calendar);
     if state.team.is_some() {
         app = app.merge(space_routes(&state, "/team", Space::Team));
+        app = app.merge(
+            live::routes().route_layer(axum::middleware::from_fn_with_state(
+                state.clone(),
+                require_sync,
+            )),
+        );
     }
     app.with_state(state.clone()).merge(mcp::routes(state))
 }
@@ -795,10 +807,20 @@ async fn oidc_exchange(
     .await
 }
 
+/// A listener whose connections send small events at once: held back until the last one is
+/// acknowledged (Nagle), a live frame could wait 40 ms.
+pub async fn listen(address: &str) -> std::io::Result<impl Listener<Addr = SocketAddr>> {
+    Ok(tokio::net::TcpListener::bind(address)
+        .await?
+        .tap_io(|stream| {
+            let _ = stream.set_nodelay(true);
+        }))
+}
+
 /// Serves until Ctrl+C or SIGTERM.
 pub async fn serve(state: Arc<AppState>) -> Result<(), String> {
     calendar::spawn(state.clone());
-    let listener = tokio::net::TcpListener::bind(&state.config.listen)
+    let listener = listen(&state.config.listen)
         .await
         .map_err(|e| format!("cannot listen on {}: {e}", state.config.listen))?;
     eprintln!(
@@ -814,6 +836,7 @@ pub async fn serve(state: Arc<AppState>) -> Result<(), String> {
             shutdown().await;
             // End every open event stream, so the server can stop.
             let _ = stopping.heads.send(-1);
+            stopping.live.close();
             if let Some(team) = &stopping.team {
                 let _ = team.heads.send(-1);
             }

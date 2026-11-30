@@ -3,8 +3,9 @@ import { DropdownMenu } from "radix-ui";
 import { useState } from "react";
 import { DownloadIcon } from "../../components/TaskIcons";
 import { Button, cx, MENU, MENU_ITEM, MENU_SEPARATOR } from "../../components/ui";
+import type { ImageFormat } from "../../lib/imageFile";
 import type { RoadmapImage } from "../../lib/types";
-import { copyImage, type ImageFormat, saveImageAs } from "./exportImage";
+import { copyImage, saveImageAs } from "./exportImage";
 
 /**
  * "Export image" in the Roadmap's header: the whole timeline (only its bars) as a PNG on the

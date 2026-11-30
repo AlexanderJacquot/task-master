@@ -305,6 +305,7 @@ fn meetings_take_attachments_hidden_with_them() {
             task_id,
             meeting_id,
             note_id: None,
+            board_id: None,
             hash: stored.hash.clone(),
             name: "slides.pdf".into(),
             mime: None,

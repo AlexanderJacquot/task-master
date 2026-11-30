@@ -6,6 +6,7 @@
 //! See `docs/plan.md`.
 
 mod agent_workflow;
+mod boards;
 mod brief;
 pub mod calendar;
 mod clock;
@@ -16,6 +17,7 @@ mod error;
 mod events;
 mod files;
 mod history;
+mod live;
 mod model;
 mod notes;
 mod ops;
@@ -30,6 +32,14 @@ mod sync;
 mod terminal;
 
 pub use agent_workflow::{AgentWorkflow, IN_PROGRESS_STATUS_ID};
+pub use boards::{
+    Anchor, Board, BoardBackground, BoardCard, BoardChange, BoardComment, BoardCommentChange,
+    BoardContent, BoardElement, BoardElementUpdate, BoardFolder, BoardFolderChange, BoardHit,
+    BoardOwner, BoardTemplate, BuiltInTemplate, ConnectorEnd, ElementChange, ElementKind,
+    ElementShape, MAX_BOARD_ELEMENTS, MAX_BOARD_TITLE_CHARS, MAX_COORDINATE,
+    MAX_ELEMENT_TEXT_CHARS, MAX_POINTS_BYTES, NewBoard, NewBoardComment, NewBoardElement,
+    NewBoardFolder, TextAlign, built_in_templates,
+};
 pub use clock::{new_id, now_ms, utc_date};
 pub use commands::{
     AgentSessionChange, AttachmentChange, Command, EpicChange, MAX_BLOCK_MS, MAX_COMMENT_CHARS,
@@ -44,6 +54,7 @@ pub use events::{Changed, EntityRef};
 pub use files::{
     FileEntry, FileStore, MAX_ATTACHMENT_BYTES, StoredFile, clean_file_name, is_hash, mime_for,
 };
+pub use live::{LIVE_MAX_BYTES, LIVE_MAX_RATE, LIVE_TIMEOUT_MS, LiveFrames, LivePeer, LivePost};
 pub use model::{
     AgentNote, AgentRuntime, AgentSession, Attachment, BlockOutcome, CanvasPoint, Comment,
     DueFilter, Epic, EpicState, FILTER_NONE, GroupBy, Id, IsoDate, LaneKeys, LanePositions, Layout,

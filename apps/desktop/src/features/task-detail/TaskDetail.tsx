@@ -30,6 +30,7 @@ import type { Task, TaskChange } from "../../lib/types";
 import { adoptTask, deleteTask, setParent, toggleDone, updateTask } from "../../store/actions";
 import { useStoreState, useTaskStore } from "../../store/context";
 import { SessionsPanel } from "../agents/SessionsPanel";
+import { BoardsSection } from "../boards/BoardsSection";
 import { TaskNotes } from "../notes/TaskNotes";
 import { ProjectMark } from "../organize/ProjectMark";
 import { MeetingsSection } from "../scribe/MeetingsSection";
@@ -138,6 +139,7 @@ export function TaskEditor({
     void updateTask(store, task.id, changes);
     for (const c of changes) if ("status_id" in c) closeIfFinished(c.status_id);
   };
+  const boardOwner = useMemo(() => ({ task: task.id }), [task.id]);
   const [descriptionFolded, setDescriptionFolded] = useDescriptionFolded(variant, focusDescription);
   const excerpt = descriptionFolded ? descriptionExcerpt(task.description) : "";
   // Active epics of the task's project (or of none); its own epic stays whatever it is.
@@ -424,6 +426,13 @@ export function TaskEditor({
       {page ? [subtasks, attachmentList] : [attachmentList, subtasks]}
       <DependencyList task={task} page={page} />
       <TaskNotes task={task} page={page} />
+      <BoardsSection
+        owner={boardOwner}
+        shows={task.id}
+        title={task.title}
+        always
+        className={page ? "pl-10" : undefined}
+      />
       <MeetingsSection link={{ task: task.id }} page={page} />
       <SessionsPanel task={task} page={page} />
       <div className={page ? "pl-10" : undefined}>

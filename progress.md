@@ -4,6 +4,178 @@ Running log for task-master. Read at the start of every session; update at the e
 
 ## Current milestone
 
+**Boards (whiteboard), W9: templates and MCP** (2026-11-30, branch `w9-board-templates-mcp`, on
+`w8-board-export`): the last milestone of `docs/whiteboard-plan.md`. Core: `boards/templates.rs`
+and `templates/*.json`, `CreateBoardFromTemplate`. Page: `NewBoardHost` and `NewBoardDialog` (the
+picker), `templates.ts`, "Save as template". MCP: `boards.rs`, `board_layout.rs` (seven tools;
+docs/mcp.md, "Boards"). What was settled is in ADR 043, "As built, W9". No schema change; no new
+dependency.
+Checked in the real app (`scripts/team-sim`, two debug builds, isolated folders, WebKitWebDriver, and
+the real `task-master-mcp` on one app's database): the picker, a board from a template, an agent's
+frame with stickies, a card and a connector in the open app, stickies made tasks, saving as a template
+and undo, a team template made by one member and used by the other.
+Not checked by hand: the remote MCP of the sync server, "Make it a board" (tested), a template with
+pictures (tested in the core), parchment, macOS and Windows.
+Startup JavaScript: +8.7 KB gzipped since before boards (budget 10).
+**Left of boards before a release**: W1 to W9 are stacked branches off `main`; PDF export (W8, waits for
+a decision); what each milestone lists as not checked, first of all pictures in exports on Windows and
+macOS, a real pen, the laptop's benchmark, and two machines over a network.
+
+**Boards (whiteboard), W8: export, done but for PDF** (2026-11-30, branch `w8-board-export`, on
+`w7-board-comments`). Engine: `svg.ts` (the SVG `Painter`), `export.ts` (what is shown, drawing it);
+page: `ExportDialog.tsx`, `exportBoard.ts` (pictures), `exportFonts.ts`; `lib/imageFile.ts` shared
+with the Roadmap. Shell: the `tm:` protocol lets the app's page read images back (`is_app` in
+`lib.rs`). What was settled is in ADR 043, "As built, W8". No schema change; no new dependency.
+**PDF waits for a decision** on `svg2pdf` (the facts are in the same section).
+Checked in the real app (debug build, isolated folders, WebKitWebDriver; the save dialog answered by
+the script): PNG at 1 and 4 times, SVG, a frame, no background, copy, PNG and SVG compared.
+Not checked by hand: **pictures on Windows and macOS** (other origins), the native save dialog, what
+the clipboard holds, an SVG in Inkscape or Illustrator, ink (in the snapshot), a board of
+thousands of elements.
+Startup JavaScript: +8.3 KB gzipped since before boards (budget 10).
+
+**Boards (whiteboard), W7: comments** (2026-11-30, branch `w7-board-comments`, on
+`w6-board-live`). Core: `boards/comments.rs` (create, update, delete; threads freed from elements
+that go; repair), notices of mentions and replies on boards, comments going along with a shared
+board. Store: `board_comments` of the open board, beside its elements. Engine: `pins.ts`, the
+Comment tool (K). Page: `Comments.tsx` (thread card, panel), `threads.ts`, `shades.ts`;
+`components/CommentBody.tsx` shared with task comments; "For you" leads to the thread. What was
+settled is in ADR 043, "As built, W7". No schema change; no new dependency.
+Found and fixed at the end: a thread deleted, then brought back by undo on a board opened in
+between, had lost its replies; editing a comment began at its start and left the focus nowhere (the
+next keys were the board's tools); the tick of a resolved pin could not be seen.
+Checked in the real app (`scripts/team-sim`, two debug builds, isolated folders, WebKitWebDriver):
+the mention picker, "For you" and its count, opening the thread from it, replies, pins during a drag
+on both sides, resolving and showing resolved ones, deleting a thread and undo on both sides, a
+deleted sticky, drafts, editing, a personal board, sharing it, dark.
+Not checked by hand: two machines over a network, macOS and Windows, parchment, touch, a board
+with hundreds of threads (the panel is virtualized; pins are not measured in the benchmark).
+Startup JavaScript: +8.1 KB gzipped since before boards (budget 10).
+
+**Boards (whiteboard), W6: the live layer** (2026-11-30, branch `w6-board-live`, on
+`w5-board-team`). Server: `live.rs` (`POST /team/live/{board}`, `GET …/events`;
+in memory, members only, rate and size limits, roster). Wire types in `core/live.rs`,
+`Client::live_send` and `watch_live`. Shell: `live.rs` (`live_join`, `live_send`, `live_leave`,
+event `live-update`; joins again after losses, pings). Engine: `live.ts` (frames, `Others`,
+`Outbox`), `liveOverlay.ts`, `laser.ts`; page: `live.ts` (loaded by team boards only), `People.tsx`
+(avatars, Follow). Cursors, selections, drags, strokes, "is editing", the laser (X), following.
+What was settled is in ADR 043, "As built, W6". No schema change; no new dependency.
+Also: the server sets `TCP_NODELAY`, and writes a token's last use once a minute at most.
+Checked in the real app (`scripts/team-sim`, two debug builds, isolated folders, WebKitWebDriver):
+presence, a drag and its landing (no jump back), live ink, editing, laser, follow and letting go,
+cursor latency (median 12 ms on one machine), the server stopped (only the live layer goes;
+a sticky made meanwhile arrives) and back, one app asleep 30 s (gone after 22 s, back in 0.6 s)
+and killed (gone at once), a reload, leaving and coming back.
+Benchmark: `board.sh live:0.5`, 17 ms a frame (docs/rendering-performance.md).
+Not checked by hand: two machines over a network or behind a proxy, more than two people (five in
+the server's test), macOS and Windows, pen pressure live, dark and parchment, an AppImage or the
+laptop in the benchmark. In a Nix shell `board.sh` needs its harness built without
+`NIX_CFLAGS_COMPILE` ("argument list too long").
+Startup JavaScript: +7.7 KB gzipped since before boards (budget 10).
+
+**Boards (whiteboard), W5: team boards** (2026-11-29, branch `w5-board-team`, on
+`w4-board-links`). Core: `share_board`, boards going along with
+`share_project`, sharing again after an undo, `unknown_refs`. Desktop: urgent and team-only sync
+rounds (`Kick`, `gather` in `server_sync.rs`). UI: `ShareDialog` (one host in the layout, lazy),
+"Share to team" in a board's menus, "Private" cards, catching up without the snapshot. What was
+settled is in ADR 043, "As built, W5".
+Found and fixed on the way: undo of an added element did nothing on a team board (W1); sharing a
+project again after an undo failed. From reading the code, not reproduced: sharing a project with
+a board open hung the store's write queue (the re-read waited for itself); a round whose team part
+kept failing repeated without a pause.
+Checked in the real app (`scripts/team-sim`, two debug builds on a local server, isolated folders,
+WebKitWebDriver): a team board made and opened, a sticky, landing times (0.36 s), a move and a
+recolour at once, undo, sharing with and without a project, an image, undo and sharing again, the
+server killed and back. Once, early on, Alice's WebDriver session stopped answering; the app's
+threads were idle and five later runs of that scenario passed: not explained.
+Not checked by hand: two machines over a network, macOS and Windows, the note card and "Private"
+placeholders (tested), how many reads a teammate's edits cost (tested).
+Startup JavaScript: +7.6 KB gzipped since before boards (budget 10).
+Left out: Restore on a deleted card (ADR 043).
+
+**Boards (whiteboard), W4: tasks and notes on the board** (2026-11-29, branch `w4-board-links`,
+on `w3-board-ink`). Task and note cards (`engine/card.ts`, `cards.ts`), the
+search panel (`CardPanel`: click, drag, "New task"), status and assignee of cards from the
+selection bar, opening a card (double click, Enter), stickies to tasks (`MakeTasksDialog`,
+`makeTasks`), the owner chip in the header (`OwnerChip`), the Boards sections of project, epic,
+task and note pages (`BoardsSection`), tasks dropped on a sidebar board, `board:` links (chips,
+`[[`, "Copy link"). Core: `boards_showing` (store, spaces, IPC). What was settled is in ADR 043,
+"As built, W4".
+Checked in the real app (isolated folders): cards from the panel (Enter, drag, new task), making
+tasks with undo and redo, status from the bar, the task panel beside the board, the owner, the
+sections, a `board:` chip opening its element, a task edited and deleted elsewhere.
+Not checked by hand: a team board (assignee, team tasks; tested), dropping a task on a sidebar
+board (tested), what "Copy link" leaves on the clipboard.
+Startup JavaScript: +7.2 KB gzipped since before boards. The budget is now 10 KB for all of W1
+to W9 (2026-11-29, ADR 043 "As built, W4"), so W5 to W9 have under 3 KB left.
+
+**Boards (whiteboard), W3: ink, connectors and images, done but for other machines** (2026-11-29,
+branch `w3-board-ink`, on `w2-board-canvas`). Engine: `points.ts` (the core's
+codec, shared vectors), `ink.ts` (smoothing, simplifying, outline, cache), `connector.ts` (ends,
+straight, elbow and curved routes, heads), `style.ts`; `Scene` routes connectors and finds strokes
+for the eraser; `BoardController` gained pen, highlighter, eraser (also a pen's other end),
+connector, dragging a connector's ends, images. Page: pen bar (colours and widths, remembered),
+shapes in one menu, connector and dash menus, images pasted, dropped or picked (`pictures.ts`
+decodes and caches them), one pointer per gesture. Core side: none; shell: `image_size.rs`,
+`StoredUpload` has `width` and `height`. Settings → Files counts board images. What was settled is
+in ADR 043, "As built, W3".
+Checked in the real app (as W2): pen, highlighter, eraser, connectors (following, freed by a
+delete, labels, elbow, curve, dashed), undo and redo of each, an image dropped and pasted, a
+duplicated board, Settings → Files, a pen with pressure (synthetic events), dark.
+Left before W3 closes: a real pen on Windows and macOS, the laptop's numbers (`board.sh`), the
+Image button's file dialog, copying an image to another board by hand (tested, not tried).
+Startup JavaScript: +4.99 KB gzipped since before boards, at the 5 KB budget of the
+time (10 KB since W4, above).
+
+**Boards (whiteboard), W2: the canvas, done but for other machines** (2026-11-29, branch
+`w2-board-canvas`, on `w1-board-core`). The engine in `apps/desktop/src/features/boards/engine/`
+(plain TypeScript: biome refuses React, Tauri and store imports there): geometry, camera, spatial
+index, scene, palette, text layout, `Painter` with its canvas backend, drawing with level of
+detail, `BoardView` (layers, panning by moving pixels), `BoardController` (tools, selection,
+gestures, keys). The app around it: the store's `board` slice and actions, the lazy
+`/board/$boardId` (`BoardPage`), bars, text editor, clipboard, off-screen list, the sidebar
+section with nested folders and Team boards, palette entries, search, a demo board in the
+showcase. Second part: the selection bar with fill and line colours, line width, text size, bold
+(Ctrl+B), text alignment, z-order, aligning and spacing evenly; frames panel and ←/→ from frame
+to frame (nothing selected); "Snap to grid" (board ⋯ menu, per machine; guides win, Ctrl turns
+both off); Duplicate (sidebar and board menus, one undo step); lines edited by their ends, texts
+as high as their lines; nudging and aligning keep frames up to date; the camera remembered as it
+settles (it was lost when the window closed); layouts measured again when the font loads late;
+`scripts/paint-bench/board.sh`.
+Checked in the real app (debug build, WebKitGTK 2.54.2, isolated folders, driven through
+WebKitWebDriver): create, type, move, style, align, duplicate, delete, undo and redo of each,
+restart and reopening, search to an element, a zoomed page, dark and parchment, 5,000 elements.
+Numbers in docs/rendering-performance.md, "Boards": every budget met on WSL.
+Left before W2 closes, on other machines: the Linux laptop's numbers (`board.sh` with the release
+AppImage), macOS and Windows. Not checked by hand: touch and pinch.
+Moved: "Save as template" goes with the templates (W9), where templates also leave the sidebar.
+The startup JavaScript grew by 4.5 KB gzipped (18.9 KB raw; the
+budget of 5 KB is gzipped, settled 2026-11-29); the board's chunk is 66 KB. A router hook imported by `BoardPage`
+splits the startup chunk (+4 KB gzip): pass such things in from the route.
+**A database opened by this branch moves to schema 25** and then no longer syncs with a
+schema 24 server: try it with `XDG_DATA_HOME` and `XDG_CONFIG_HOME` set to empty folders.
+
+**Boards (whiteboard), W1: the core** (2026-11-29, branch `w1-board-core`, off `main` until
+W3: schema 25). Plan `docs/whiteboard-plan.md`, ADR 043 (accepted 2026-11-27; what W1 changed
+or settled is in its "As built, W1"). Built: migration 25 (`0025_boards`: folders, boards,
+elements, comments, search, `attachments.board_id`; folders nest like those of notes), `crates/core/src/boards/` (folder, board
+and element commands, reads, search, points codec, connector geometry, repairs), spaces
+routing and reference rules, export/import, undo, `Changes` and `Snapshot` (boards and
+folders only), IPC reads `board_elements`, `board_changes`, `search_boards`, bindings. No UI
+yet. `Command` and `Changes` are no longer `Eq` (they hold floats). Tests:
+`crates/core/tests/boards.rs` (35: commands, undo of gestures, validation, merges, each
+repair, convergence of random edits), spaces (5), migration, shared point vectors, perf
+budgets (`tests/perf.rs`, ignored). Left for later milestones:
+- W2: `store` slice, actions and the pages; nothing in the UI reads boards yet.
+- W3: the TS points codec against `test-vectors/board-points.json`; Settings → Files
+  (`lib/files.ts`) must count board images as used (the core already refuses to purge them).
+- W5: sharing a project must take its boards along; until then it releases them (their owner
+  is cleared). Do not ship W4's owners to a team without it.
+- Size: 5,000 elements take about 13 MB (rows, ops, field clocks). Op compaction (ADR 015)
+  does not cover the clocks; look at both before boards are used heavily.
+
+The PDF dependency (`svg2pdf`) is still to be proposed with W8.
+
 **Release 0.33.0** (2026-11-28, on `main`, tag `v0.33.0`; notes
 `docs/releases/0.33.0.md`): the entries below for the interface zoom and sidebar (PR 1) and
 for meeting reports and nested note folders (PR 2), now on `main`. **Schema 24**: the sync
@@ -3148,6 +3320,8 @@ Verified locally: all checks pass; the app creates and migrates its DB on first 
 
 ## Later
 
+- Startup JavaScript: load Calendar, Roadmap, Metrics, Scribe and Settings on demand in
+  `router.tsx` (about 590 KB gzipped loads at launch without boards). Measure before and after.
 - Scribe: recognise a voice across meetings (name Ada once, find her next week). Needs the
   speaker embeddings diarization computes and drops today: storing them per named voice is
   a schema and privacy change; propose it first (ADR 040).

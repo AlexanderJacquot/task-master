@@ -10,6 +10,7 @@ import {
   folderPath,
   linkedIds,
   linkedTaskIds,
+  linkMarkdown,
   meetingNoteHeader,
   meetingNoteTitle,
   notePlacement,
@@ -35,6 +36,15 @@ describe("note links", () => {
     expect(entityLink("task:not-an-id")).toBeNull();
     expect(entityLink("https://example.com")).toBeNull();
     expect(entityLink(undefined)).toBeNull();
+    expect(entityLink(`board:${TASK}`)).toEqual({ kind: "board", id: TASK });
+    expect(entityLink(`board:${TASK}#${OTHER}`)).toEqual({
+      kind: "board",
+      id: TASK,
+      element: OTHER,
+    });
+    expect(entityLink(`board:${TASK}#x`)).toBeNull();
+    expect(entityLink(`task:${TASK}#${OTHER}`)).toBeNull();
+    expect(linkMarkdown("board", TASK, "", OTHER)).toBe(`[Untitled board](board:${TASK}#${OTHER})`);
   });
 
   it("writes a task link with its brackets escaped", () => {

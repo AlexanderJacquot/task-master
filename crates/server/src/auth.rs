@@ -237,9 +237,13 @@ impl Tokens {
             }
             None => None,
         };
+        // At most once a minute: a board's live layer alone asks 15 times a second, and each
+        // write is a commit.
+        let now = now_ms();
         let _ = conn.execute(
-            "UPDATE tokens SET last_used_at = ?1 WHERE hash = ?2",
-            rusqlite::params![now_ms(), hash],
+            "UPDATE tokens SET last_used_at = ?1
+             WHERE hash = ?2 AND (last_used_at IS NULL OR last_used_at < ?1 - 60000)",
+            rusqlite::params![now, hash],
         );
         Some(Grant { scope, user })
     }

@@ -1,0 +1,282 @@
+{
+  "name": "User story map",
+  "about": "Activities and steps across, releases down.",
+  "background": "grid",
+  "elements": [
+    {
+      "kind": "text",
+      "x": -200,
+      "y": 60,
+      "w": 180,
+      "h": 26.0,
+      "text": "Activities",
+      "font_size": 20,
+      "style": "{\"bold\":true}",
+      "text_align": "right"
+    },
+    {
+      "kind": "text",
+      "x": -200,
+      "y": 230,
+      "w": 180,
+      "h": 26.0,
+      "text": "Steps",
+      "font_size": 20,
+      "style": "{\"bold\":true}",
+      "text_align": "right"
+    },
+    {
+      "kind": "sticky",
+      "x": 0,
+      "y": 0,
+      "w": 380,
+      "h": 120,
+      "fill_color": "blue",
+      "text": "Activity"
+    },
+    {
+      "kind": "sticky",
+      "x": 0,
+      "y": 160,
+      "w": 180,
+      "h": 160,
+      "fill_color": "green",
+      "text": "Step",
+      "font_size": 20
+    },
+    {
+      "kind": "sticky",
+      "x": 200,
+      "y": 160,
+      "w": 180,
+      "h": 160,
+      "fill_color": "green",
+      "text": "Step",
+      "font_size": 20
+    },
+    {
+      "kind": "sticky",
+      "x": 400,
+      "y": 0,
+      "w": 380,
+      "h": 120,
+      "fill_color": "blue",
+      "text": "Activity"
+    },
+    {
+      "kind": "sticky",
+      "x": 400,
+      "y": 160,
+      "w": 180,
+      "h": 160,
+      "fill_color": "green",
+      "text": "Step",
+      "font_size": 20
+    },
+    {
+      "kind": "sticky",
+      "x": 600,
+      "y": 160,
+      "w": 180,
+      "h": 160,
+      "fill_color": "green",
+      "text": "Step",
+      "font_size": 20
+    },
+    {
+      "kind": "sticky",
+      "x": 800,
+      "y": 0,
+      "w": 380,
+      "h": 120,
+      "fill_color": "blue",
+      "text": "Activity"
+    },
+    {
+      "kind": "sticky",
+      "x": 800,
+      "y": 160,
+      "w": 180,
+      "h": 160,
+      "fill_color": "green",
+      "text": "Step",
+      "font_size": 20
+    },
+    {
+      "kind": "sticky",
+      "x": 1000,
+      "y": 160,
+      "w": 180,
+      "h": 160,
+      "fill_color": "green",
+      "text": "Step",
+      "font_size": 20
+    },
+    {
+      "kind": "sticky",
+      "x": 1200,
+      "y": 0,
+      "w": 380,
+      "h": 120,
+      "fill_color": "blue",
+      "text": "Activity"
+    },
+    {
+      "kind": "sticky",
+      "x": 1200,
+      "y": 160,
+      "w": 180,
+      "h": 160,
+      "fill_color": "green",
+      "text": "Step",
+      "font_size": 20
+    },
+    {
+      "kind": "sticky",
+      "x": 1400,
+      "y": 160,
+      "w": 180,
+      "h": 160,
+      "fill_color": "green",
+      "text": "Step",
+      "font_size": 20
+    },
+    {
+      "id": "release0",
+      "kind": "frame",
+      "x": -20,
+      "y": 400,
+      "w": 1620,
+      "h": 220,
+      "text": "First release"
+    },
+    {
+      "kind": "sticky",
+      "x": 0,
+      "y": 430,
+      "w": 160,
+      "h": 160,
+      "fill_color": "yellow",
+      "frame_id": "release0"
+    },
+    {
+      "kind": "sticky",
+      "x": 200,
+      "y": 430,
+      "w": 160,
+      "h": 160,
+      "fill_color": "yellow",
+      "frame_id": "release0"
+    },
+    {
+      "kind": "sticky",
+      "x": 400,
+      "y": 430,
+      "w": 160,
+      "h": 160,
+      "fill_color": "yellow",
+      "frame_id": "release0"
+    },
+    {
+      "kind": "sticky",
+      "x": 600,
+      "y": 430,
+      "w": 160,
+      "h": 160,
+      "fill_color": "yellow",
+      "frame_id": "release0"
+    },
+    {
+      "kind": "sticky",
+      "x": 800,
+      "y": 430,
+      "w": 160,
+      "h": 160,
+      "fill_color": "yellow",
+      "frame_id": "release0"
+    },
+    {
+      "kind": "sticky",
+      "x": 1000,
+      "y": 430,
+      "w": 160,
+      "h": 160,
+      "fill_color": "yellow",
+      "frame_id": "release0"
+    },
+    {
+      "kind": "sticky",
+      "x": 1200,
+      "y": 430,
+      "w": 160,
+      "h": 160,
+      "fill_color": "yellow",
+      "frame_id": "release0"
+    },
+    {
+      "kind": "sticky",
+      "x": 1400,
+      "y": 430,
+      "w": 160,
+      "h": 160,
+      "fill_color": "yellow",
+      "frame_id": "release0"
+    },
+    { "id": "release1", "kind": "frame", "x": -20, "y": 680, "w": 1620, "h": 220, "text": "Next" },
+    {
+      "kind": "sticky",
+      "x": 0,
+      "y": 710,
+      "w": 160,
+      "h": 160,
+      "fill_color": "yellow",
+      "frame_id": "release1"
+    },
+    {
+      "kind": "sticky",
+      "x": 200,
+      "y": 710,
+      "w": 160,
+      "h": 160,
+      "fill_color": "yellow",
+      "frame_id": "release1"
+    },
+    {
+      "kind": "sticky",
+      "x": 400,
+      "y": 710,
+      "w": 160,
+      "h": 160,
+      "fill_color": "yellow",
+      "frame_id": "release1"
+    },
+    {
+      "kind": "sticky",
+      "x": 600,
+      "y": 710,
+      "w": 160,
+      "h": 160,
+      "fill_color": "yellow",
+      "frame_id": "release1"
+    },
+    { "id": "release2", "kind": "frame", "x": -20, "y": 960, "w": 1620, "h": 220, "text": "Later" },
+    {
+      "kind": "sticky",
+      "x": 0,
+      "y": 990,
+      "w": 160,
+      "h": 160,
+      "fill_color": "yellow",
+      "frame_id": "release2"
+    },
+    {
+      "kind": "sticky",
+      "x": 200,
+      "y": 990,
+      "w": 160,
+      "h": 160,
+      "fill_color": "yellow",
+      "frame_id": "release2"
+    }
+  ]
+}

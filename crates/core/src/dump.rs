@@ -32,13 +32,17 @@ pub(crate) const TABLES: &[&str] = &[
     "views",
     "meetings",
     "transcript_segments",
+    "note_folders",
+    "notes",
+    "board_folders",
+    "boards",
+    "board_elements",
+    "board_comments",
     "attachments",
     "time_blocks",
     "agent_sessions",
     "agent_notes",
     "terminal_sessions",
-    "note_folders",
-    "notes",
     "task_marks",
     "comments",
     "ops",
@@ -70,6 +74,8 @@ pub struct ImportSummary {
     pub transcript_segments: u32,
     #[serde(default)]
     pub notes: u32,
+    #[serde(default)]
+    pub boards: u32,
     /// Attachments whose file was not found (an export copied without its folder).
     pub missing_files: u32,
 }
@@ -242,6 +248,7 @@ pub(crate) fn import(
             "meetings" => summary.meetings = n,
             "transcript_segments" => summary.transcript_segments = n,
             "notes" => summary.notes = n,
+            "boards" => summary.boards = n,
             _ => {}
         }
     }

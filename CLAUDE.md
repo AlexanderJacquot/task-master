@@ -20,8 +20,12 @@ The full plan is in docs/plan.md. Architecture decisions are in docs/adr/.
   and meeting recording and transcription on the device (scribe_*: status, devices,
   settings, start/stop, audio, recover, purge, usage, models, download/delete model,
   process/cancel; `tm://localhost/meeting-audio/…` plays it; ADR 025, ADR 026), plus the
-  transcript reads `meeting_transcript` and `search_transcripts`, and roadmap images
-  (`roadmap_svg` draws one in the core, `save_image` writes a PNG or SVG; ADR 034).
+  transcript reads `meeting_transcript` and `search_transcripts`, roadmap images
+  (`roadmap_svg` draws one in the core, `save_image` writes a PNG or SVG; ADR 034), and the
+  board reads `board_elements`, `board_changes`, `boards_showing` and `search_boards` (ADR 043),
+  the moves to the team `share_project` and `share_board` (ADR 033, ADR 043), and the live
+  layer of the open team board (`live_join`, `live_send`, `live_leave`, event `live-update`;
+  nothing of it is stored; ADR 043).
 - apps/desktop/src/bindings.ts is generated. Never edit it by hand.
 
 ## Frontend

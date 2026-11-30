@@ -67,6 +67,8 @@ edits can merge into a state no single device would allow. After applying incomi
 core repairs it with ordinary local ops (they sync like any edit). Every rule is
 deterministic, so replicas that repair the same state reach the same rows:
 
+(Board rows: ADR 043 and docs/whiteboard-plan.md, section 3.)
+
 | Merged state | Repair |
 | --- | --- |
 | Live task under a deleted parent | Deleted too (the delete wins, as a local subtree delete) |

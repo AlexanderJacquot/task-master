@@ -14,11 +14,13 @@
 //! Progress notes (`add_note`) and the session summary need a session. The user's Notes
 //! pages (ADR 032) are read and written with `list_notes`, `get_note`, `create_note`,
 //! `update_note` and `delete_note`: writing one is always allowed, changing the user's
-//! follows the setting. Projects and epics have no owner: those
+//! follows the setting; their boards (ADR 043, `boards.rs`) work the same way. Projects and epics have no owner: those
 //! an agent creates are the user's, so creating one returns an existing one of the same
 //! name in the same place instead of a duplicate. Every write reports its change id;
 //! `undo` reverts it.
 
+mod board_layout;
+mod boards;
 mod calendar;
 mod edit;
 mod lineage;
@@ -68,6 +70,8 @@ pub struct TaskServer {
     written: Arc<Mutex<HashSet<Id>>>,
     /// Notes this server wrote: they stay editable with editing turned off.
     created_notes: Arc<Mutex<HashSet<Id>>>,
+    /// Boards this server made: likewise.
+    created_boards: Arc<Mutex<HashSet<Id>>>,
     on_write: Option<WriteHook>,
     tool_router: ToolRouter<Self>,
 }
@@ -92,8 +96,12 @@ impl TaskServer {
             local_files: true,
             written: Arc::default(),
             created_notes: Arc::default(),
+            created_boards: Arc::default(),
             on_write: None,
-            tool_router: Self::tool_router() + Self::edit_router() + Self::notes_router(),
+            tool_router: Self::tool_router()
+                + Self::edit_router()
+                + Self::notes_router()
+                + Self::boards_router(),
         })
     }
 
@@ -108,8 +116,12 @@ impl TaskServer {
             local_files: false,
             written: Arc::default(),
             created_notes: Arc::default(),
+            created_boards: Arc::default(),
             on_write: None,
-            tool_router: Self::tool_router() + Self::edit_router() + Self::notes_router(),
+            tool_router: Self::tool_router()
+                + Self::edit_router()
+                + Self::notes_router()
+                + Self::boards_router(),
         }
     }
 
@@ -1877,7 +1889,10 @@ impl TaskServer {
                              (markdown pages in nested folders, linked to tasks, projects, \
                              epics and meetings) are read with \
                              list_notes and get_note and written with create_note and \
-                             update_note; add_note is only your progress note on a task.";
+                             update_note; add_note is only your progress note on a task. \
+                             The user's boards (whiteboards) are read with list_boards and \
+                             get_board and written with create_board and \
+                             add_board_elements.";
         let edit = if self.edit_user_tasks {
             "You may do anything the user can do in the app when they ask: edit their tasks \
              (update_task: status, fields, project, epic, parent, tags, order), create tasks of \

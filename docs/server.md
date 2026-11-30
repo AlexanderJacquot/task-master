@@ -101,8 +101,9 @@ in `/data`, and the desktop's OIDC client is public (section 5).
 **Reverse proxy.** Any proxy that terminates TLS works (Caddy, Traefik, nginx, ...).
 Two things matter:
 
-- Do not buffer responses: the server pushes change notifications over a long-lived
-  server-sent events stream.
+- Do not buffer responses: the server pushes change notifications, and what teammates do on
+  a board right now, over long-lived server-sent events streams. A rate limit must let through
+  15 small requests a second per device that has a team board open with others.
 - Do not put forward-auth (an SSO login page in front of the whole host) on it. Desktops,
   headless clients and Claude send bearer tokens, which forward-auth would refuse. The
   server checks every request itself.

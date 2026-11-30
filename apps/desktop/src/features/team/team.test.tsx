@@ -8,7 +8,7 @@ import type { Changes, Command, Notice, Snapshot } from "../../lib/types";
 import { createAppRouter } from "../../router";
 import { StoreProvider } from "../../store/context";
 import { createTaskStore } from "../../store/store";
-import { fakeParse, note, project, STATUS, snapshot, task } from "../../test/fixtures";
+import { board, fakeParse, note, project, STATUS, snapshot, task } from "../../test/fixtures";
 
 const NO_CHANGES = { batch_id: null, op_seq: null } as unknown as Changes;
 
@@ -45,6 +45,7 @@ async function renderAt(path: string, team: Snapshot | null) {
       <RouterProvider router={router} />
     </StoreProvider>,
   );
+  return { router };
 }
 
 const ada = { id: "a", name: "Ada", color: null, created_at: 0, updated_at: 0, deleted_at: null };
@@ -219,5 +220,20 @@ describe("team mode", () => {
     fireEvent.click(within(forYou).getByText("Q3 plan"));
     expect(await screen.findByDisplayValue("Q3 plan")).toBeTruthy();
     expect(localStorage.getItem("task-master.team-notices-seen")).toBe("9");
+  });
+
+  it("leads to the thread of a board where one was mentioned or answered", async () => {
+    const plans = board({ title: "Plans" });
+    notices = [
+      { seq: 9, at: 1, kind: "reply", board_id: plans.id, thread_id: "c1", author_id: "a" },
+      { seq: 8, at: 1, kind: "mention", board_id: "deleted", thread_id: "c2", author_id: "a" },
+    ] as Notice[];
+    const { router } = await renderAt("/team", { ...teamSpace, boards: [plans] });
+    const forYou = await screen.findByRole("region", { name: "For you" });
+    expect(within(forYou).getAllByRole("button")).toHaveLength(1);
+    expect(forYou.textContent).toContain("answered you on Plans");
+    fireEvent.click(within(forYou).getByRole("button"));
+    await waitFor(() => expect(router.state.location.pathname).toBe(`/board/${plans.id}`));
+    expect(router.state.location.search).toEqual({ thread: "c1" });
   });
 });

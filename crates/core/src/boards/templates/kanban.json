@@ -1,0 +1,64 @@
+{
+  "name": "Kanban sketch",
+  "about": "Work on stickies, from left to right.",
+  "background": "dots",
+  "elements": [
+    { "id": "column0", "kind": "frame", "x": 0, "y": 0, "w": 260, "h": 700, "text": "To do" },
+    {
+      "kind": "sticky",
+      "x": 30,
+      "y": 30,
+      "w": 200,
+      "h": 160,
+      "fill_color": "yellow",
+      "frame_id": "column0"
+    },
+    {
+      "kind": "sticky",
+      "x": 30,
+      "y": 210,
+      "w": 200,
+      "h": 160,
+      "fill_color": "yellow",
+      "frame_id": "column0"
+    },
+    {
+      "kind": "sticky",
+      "x": 30,
+      "y": 390,
+      "w": 200,
+      "h": 160,
+      "fill_color": "yellow",
+      "frame_id": "column0"
+    },
+    { "id": "column1", "kind": "frame", "x": 300, "y": 0, "w": 260, "h": 700, "text": "Doing" },
+    {
+      "kind": "sticky",
+      "x": 330,
+      "y": 30,
+      "w": 200,
+      "h": 160,
+      "fill_color": "blue",
+      "frame_id": "column1"
+    },
+    {
+      "kind": "sticky",
+      "x": 330,
+      "y": 210,
+      "w": 200,
+      "h": 160,
+      "fill_color": "blue",
+      "frame_id": "column1"
+    },
+    { "id": "column2", "kind": "frame", "x": 600, "y": 0, "w": 260, "h": 700, "text": "Done" },
+    {
+      "kind": "sticky",
+      "x": 630,
+      "y": 30,
+      "w": 200,
+      "h": 160,
+      "fill_color": "green",
+      "frame_id": "column2"
+    }
+  ]
+}

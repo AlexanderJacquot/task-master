@@ -1,0 +1,384 @@
+{
+  "name": "Brainstorm",
+  "about": "Ideas on stickies, and dots to vote with.",
+  "background": "dots",
+  "elements": [
+    {
+      "kind": "text",
+      "x": 0,
+      "y": -100,
+      "w": 1000,
+      "h": 52.0,
+      "text": "How might we…?",
+      "font_size": 40,
+      "style": "{\"bold\":true}"
+    },
+    { "id": "ideas", "kind": "frame", "x": 0, "y": 0, "w": 1000, "h": 620, "text": "Ideas" },
+    {
+      "kind": "sticky",
+      "x": 40,
+      "y": 40,
+      "w": 160,
+      "h": 160,
+      "fill_color": "yellow",
+      "frame_id": "ideas"
+    },
+    {
+      "kind": "sticky",
+      "x": 230,
+      "y": 40,
+      "w": 160,
+      "h": 160,
+      "fill_color": "yellow",
+      "frame_id": "ideas"
+    },
+    {
+      "kind": "sticky",
+      "x": 420,
+      "y": 40,
+      "w": 160,
+      "h": 160,
+      "fill_color": "yellow",
+      "frame_id": "ideas"
+    },
+    {
+      "kind": "sticky",
+      "x": 610,
+      "y": 40,
+      "w": 160,
+      "h": 160,
+      "fill_color": "yellow",
+      "frame_id": "ideas"
+    },
+    {
+      "kind": "sticky",
+      "x": 800,
+      "y": 40,
+      "w": 160,
+      "h": 160,
+      "fill_color": "yellow",
+      "frame_id": "ideas"
+    },
+    {
+      "kind": "sticky",
+      "x": 40,
+      "y": 230,
+      "w": 160,
+      "h": 160,
+      "fill_color": "blue",
+      "frame_id": "ideas"
+    },
+    {
+      "kind": "sticky",
+      "x": 230,
+      "y": 230,
+      "w": 160,
+      "h": 160,
+      "fill_color": "blue",
+      "frame_id": "ideas"
+    },
+    {
+      "kind": "sticky",
+      "x": 420,
+      "y": 230,
+      "w": 160,
+      "h": 160,
+      "fill_color": "blue",
+      "frame_id": "ideas"
+    },
+    {
+      "kind": "sticky",
+      "x": 610,
+      "y": 230,
+      "w": 160,
+      "h": 160,
+      "fill_color": "blue",
+      "frame_id": "ideas"
+    },
+    {
+      "kind": "sticky",
+      "x": 800,
+      "y": 230,
+      "w": 160,
+      "h": 160,
+      "fill_color": "blue",
+      "frame_id": "ideas"
+    },
+    {
+      "kind": "sticky",
+      "x": 40,
+      "y": 420,
+      "w": 160,
+      "h": 160,
+      "fill_color": "green",
+      "frame_id": "ideas"
+    },
+    {
+      "kind": "sticky",
+      "x": 230,
+      "y": 420,
+      "w": 160,
+      "h": 160,
+      "fill_color": "green",
+      "frame_id": "ideas"
+    },
+    {
+      "kind": "sticky",
+      "x": 420,
+      "y": 420,
+      "w": 160,
+      "h": 160,
+      "fill_color": "green",
+      "frame_id": "ideas"
+    },
+    {
+      "kind": "sticky",
+      "x": 610,
+      "y": 420,
+      "w": 160,
+      "h": 160,
+      "fill_color": "green",
+      "frame_id": "ideas"
+    },
+    {
+      "kind": "sticky",
+      "x": 800,
+      "y": 420,
+      "w": 160,
+      "h": 160,
+      "fill_color": "green",
+      "frame_id": "ideas"
+    },
+    { "id": "votes", "kind": "frame", "x": 1040, "y": 0, "w": 240, "h": 620, "text": "Votes" },
+    {
+      "kind": "text",
+      "x": 1060,
+      "y": 24,
+      "w": 200,
+      "h": 42,
+      "text": "Drag a dot onto the ideas you like.",
+      "font_size": 16,
+      "frame_id": "votes"
+    },
+    {
+      "kind": "shape",
+      "shape": "ellipse",
+      "x": 1070,
+      "y": 100,
+      "w": 32,
+      "h": 32,
+      "fill_color": "red",
+      "stroke_color": "red",
+      "frame_id": "votes"
+    },
+    {
+      "kind": "shape",
+      "shape": "ellipse",
+      "x": 1118,
+      "y": 100,
+      "w": 32,
+      "h": 32,
+      "fill_color": "red",
+      "stroke_color": "red",
+      "frame_id": "votes"
+    },
+    {
+      "kind": "shape",
+      "shape": "ellipse",
+      "x": 1166,
+      "y": 100,
+      "w": 32,
+      "h": 32,
+      "fill_color": "red",
+      "stroke_color": "red",
+      "frame_id": "votes"
+    },
+    {
+      "kind": "shape",
+      "shape": "ellipse",
+      "x": 1214,
+      "y": 100,
+      "w": 32,
+      "h": 32,
+      "fill_color": "red",
+      "stroke_color": "red",
+      "frame_id": "votes"
+    },
+    {
+      "kind": "shape",
+      "shape": "ellipse",
+      "x": 1070,
+      "y": 148,
+      "w": 32,
+      "h": 32,
+      "fill_color": "red",
+      "stroke_color": "red",
+      "frame_id": "votes"
+    },
+    {
+      "kind": "shape",
+      "shape": "ellipse",
+      "x": 1118,
+      "y": 148,
+      "w": 32,
+      "h": 32,
+      "fill_color": "red",
+      "stroke_color": "red",
+      "frame_id": "votes"
+    },
+    {
+      "kind": "shape",
+      "shape": "ellipse",
+      "x": 1166,
+      "y": 148,
+      "w": 32,
+      "h": 32,
+      "fill_color": "red",
+      "stroke_color": "red",
+      "frame_id": "votes"
+    },
+    {
+      "kind": "shape",
+      "shape": "ellipse",
+      "x": 1214,
+      "y": 148,
+      "w": 32,
+      "h": 32,
+      "fill_color": "red",
+      "stroke_color": "red",
+      "frame_id": "votes"
+    },
+    {
+      "kind": "shape",
+      "shape": "ellipse",
+      "x": 1070,
+      "y": 196,
+      "w": 32,
+      "h": 32,
+      "fill_color": "red",
+      "stroke_color": "red",
+      "frame_id": "votes"
+    },
+    {
+      "kind": "shape",
+      "shape": "ellipse",
+      "x": 1118,
+      "y": 196,
+      "w": 32,
+      "h": 32,
+      "fill_color": "red",
+      "stroke_color": "red",
+      "frame_id": "votes"
+    },
+    {
+      "kind": "shape",
+      "shape": "ellipse",
+      "x": 1166,
+      "y": 196,
+      "w": 32,
+      "h": 32,
+      "fill_color": "red",
+      "stroke_color": "red",
+      "frame_id": "votes"
+    },
+    {
+      "kind": "shape",
+      "shape": "ellipse",
+      "x": 1214,
+      "y": 196,
+      "w": 32,
+      "h": 32,
+      "fill_color": "red",
+      "stroke_color": "red",
+      "frame_id": "votes"
+    },
+    {
+      "kind": "shape",
+      "shape": "ellipse",
+      "x": 1070,
+      "y": 244,
+      "w": 32,
+      "h": 32,
+      "fill_color": "red",
+      "stroke_color": "red",
+      "frame_id": "votes"
+    },
+    {
+      "kind": "shape",
+      "shape": "ellipse",
+      "x": 1118,
+      "y": 244,
+      "w": 32,
+      "h": 32,
+      "fill_color": "red",
+      "stroke_color": "red",
+      "frame_id": "votes"
+    },
+    {
+      "kind": "shape",
+      "shape": "ellipse",
+      "x": 1166,
+      "y": 244,
+      "w": 32,
+      "h": 32,
+      "fill_color": "red",
+      "stroke_color": "red",
+      "frame_id": "votes"
+    },
+    {
+      "kind": "shape",
+      "shape": "ellipse",
+      "x": 1214,
+      "y": 244,
+      "w": 32,
+      "h": 32,
+      "fill_color": "red",
+      "stroke_color": "red",
+      "frame_id": "votes"
+    },
+    {
+      "kind": "shape",
+      "shape": "ellipse",
+      "x": 1070,
+      "y": 292,
+      "w": 32,
+      "h": 32,
+      "fill_color": "red",
+      "stroke_color": "red",
+      "frame_id": "votes"
+    },
+    {
+      "kind": "shape",
+      "shape": "ellipse",
+      "x": 1118,
+      "y": 292,
+      "w": 32,
+      "h": 32,
+      "fill_color": "red",
+      "stroke_color": "red",
+      "frame_id": "votes"
+    },
+    {
+      "kind": "shape",
+      "shape": "ellipse",
+      "x": 1166,
+      "y": 292,
+      "w": 32,
+      "h": 32,
+      "fill_color": "red",
+      "stroke_color": "red",
+      "frame_id": "votes"
+    },
+    {
+      "kind": "shape",
+      "shape": "ellipse",
+      "x": 1214,
+      "y": 292,
+      "w": 32,
+      "h": 32,
+      "fill_color": "red",
+      "stroke_color": "red",
+      "frame_id": "votes"
+    }
+  ]
+}

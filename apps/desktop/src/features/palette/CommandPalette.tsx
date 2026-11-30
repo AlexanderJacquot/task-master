@@ -2,12 +2,14 @@ import { useNavigate } from "@tanstack/react-router";
 import { Dialog } from "radix-ui";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { cx, NO_TEXT_PREDICTION } from "../../components/ui";
+import { boardTitle } from "../../lib/boards";
 import { folderPath, noteSnippet, noteTitle } from "../../lib/notes";
 import { type PaletteItem, rankItems } from "../../lib/palette";
 import { plainSnippet, speakerLabel } from "../../lib/transcript";
-import type { NoteHit, TranscriptHit } from "../../lib/types";
+import type { BoardHit, NoteHit, TranscriptHit } from "../../lib/types";
 import { categoryOf } from "../../lib/views";
 import { useApi, useStoreState, useTaskStore } from "../../store/context";
+import { newBoard } from "../boards/NewBoardHost";
 import { useNewNote } from "../notes/NotesTree";
 import { useOpenTask } from "../shell/useOpenTask";
 import { NEW_TASK_INPUT_ID } from "../shell/useShortcuts";
@@ -48,6 +50,9 @@ export function CommandPalette({
   const [hits, setHits] = useState<string[]>([]);
   const [lines, setLines] = useState<TranscriptHit[]>([]);
   const [noteHits, setNoteHits] = useState<NoteHit[]>([]);
+  const boards = useStoreState((s) => s.boards);
+  const boardFolders = useStoreState((s) => s.board_folders);
+  const [boardHits, setBoardHits] = useState<BoardHit[]>([]);
   const [active, setActive] = useState(0);
   const listRef = useRef<HTMLUListElement>(null);
 
@@ -58,6 +63,7 @@ export function CommandPalette({
       setHits([]);
       setLines([]);
       setNoteHits([]);
+      setBoardHits([]);
       return;
     }
     let live = true;
@@ -74,6 +80,10 @@ export function CommandPalette({
         .searchNotes?.(text, 8)
         .then((found) => live && setNoteHits(found))
         .catch(() => live && setNoteHits([]));
+      api
+        .searchBoards?.(text, 8)
+        .then((found) => live && setBoardHits(found))
+        .catch(() => live && setBoardHits([]));
     }, 80);
     return () => {
       live = false;
@@ -120,6 +130,16 @@ export function CommandPalette({
         run: () => {
           close();
           void newNote();
+        },
+      },
+      {
+        key: "action:board",
+        group: "Actions",
+        label: "New board",
+        keywords: "whiteboard canvas draw sketch",
+        run: () => {
+          close();
+          newBoard();
         },
       },
       {
@@ -263,6 +283,32 @@ export function CommandPalette({
         run: () => go("/note/$noteId", { noteId: n.id }),
       });
     }
+    // Boards: what is written on them that matches, then every board by its title.
+    for (const hit of boardHits) {
+      const b = boards[hit.board_id];
+      if (!b || !hit.element_id) continue;
+      list.push({
+        key: `element:${hit.element_id}`,
+        group: "Boards",
+        label: clip(noteSnippet(hit.snippet)),
+        hint: boardTitle(b),
+        run: () => go("/board/$boardId", { boardId: b.id }, { element: hit.element_id ?? "" }),
+      });
+    }
+    for (const b of Object.values(boards)) {
+      if (b.is_template) continue;
+      list.push({
+        key: `board:${b.id}`,
+        group: "Boards",
+        label: boardTitle(b),
+        hint:
+          b.folder_id && boardFolders[b.folder_id]
+            ? folderPath(boardFolders, b.folder_id)
+            : undefined,
+        keywords: "whiteboard",
+        run: () => go("/board/$boardId", { boardId: b.id }),
+      });
+    }
     for (const m of Object.values(meetings)) {
       list.push({
         key: `meeting:${m.id}`,
@@ -298,6 +344,9 @@ export function CommandPalette({
     notes,
     noteHits,
     noteFolders,
+    boards,
+    boardFolders,
+    boardHits,
     newNote,
     store,
     openTask,
@@ -311,11 +360,12 @@ export function CommandPalette({
         ...hits.map((id) => `task:${id}`),
         ...lines.map((l) => `line:${l.segment_id}`),
         ...noteHits.map((h) => `note:${h.note_id}`),
+        ...boardHits.map((h) => (h.element_id ? `element:${h.element_id}` : `board:${h.board_id}`)),
       ]),
     });
     const byKey = new Map(items.map((i) => [i.key, i]));
     return ranked.map((r) => byKey.get(r.key) as Runnable);
-  }, [items, query, hits, lines, noteHits]);
+  }, [items, query, hits, lines, noteHits, boardHits]);
 
   const current = Math.min(active, Math.max(results.length - 1, 0));
   useEffect(() => {

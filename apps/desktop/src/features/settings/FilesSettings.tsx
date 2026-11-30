@@ -11,6 +11,7 @@ import type { FilesOverview_Serialize } from "../../bindings";
 import { FileIcon, FileTextIcon } from "../../components/TaskIcons";
 import { Button, Checkbox, cx, Select } from "../../components/ui";
 import { formatSize, isImage } from "../../lib/attachments";
+import { boardTitle } from "../../lib/boards";
 import { isoDate } from "../../lib/dates";
 import {
   type FileFilter,
@@ -132,6 +133,7 @@ function FileLine({
   onOpenTask,
   onOpenMeeting,
   onOpenNote,
+  onOpenBoard,
   onHover,
   onPin,
   active,
@@ -146,6 +148,7 @@ function FileLine({
   onOpenTask: (id: string) => void;
   onOpenMeeting: (id: string) => void;
   onOpenNote: (id: string) => void;
+  onOpenBoard: (id: string) => void;
 }) {
   const where =
     !row.onDevice && row.onServer
@@ -201,6 +204,14 @@ function FileLine({
             >
               Note: {noteTitle(row.note)}
             </button>
+          ) : row.board ? (
+            <button
+              type="button"
+              className="truncate hover:text-accent hover:underline"
+              onClick={() => row.board && onOpenBoard(row.board.id)}
+            >
+              Board: {boardTitle(row.board)}
+            </button>
           ) : (
             <span>No task uses it</span>
           )}
@@ -228,6 +239,7 @@ export function FilesSettings() {
   const tasks = useStoreState((s) => s.tasks);
   const meetings = useStoreState((s) => s.meetings);
   const notes = useStoreState((s) => s.notes);
+  const boards = useStoreState((s) => s.boards);
   const [overview, setOverview] = useState<FilesOverview_Serialize | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -266,9 +278,10 @@ export function FilesSettings() {
             tasks,
             meetings,
             notes,
+            boards,
           })
         : [],
-    [overview, server, attachments, tasks, meetings, notes],
+    [overview, server, attachments, tasks, meetings, notes, boards],
   );
   const shown = useMemo(
     () => sortFiles(filterFiles(rows, filter, Date.now()), sort),
@@ -473,6 +486,9 @@ export function FilesSettings() {
                       }
                       onOpenNote={(noteId) =>
                         void navigate({ to: "/note/$noteId", params: { noteId }, search: {} })
+                      }
+                      onOpenBoard={(boardId) =>
+                        void navigate({ to: "/board/$boardId", params: { boardId }, search: {} })
                       }
                     />
                   </div>

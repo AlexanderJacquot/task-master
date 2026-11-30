@@ -3,10 +3,10 @@
 // stays as it was.
 
 import { useMemo, useRef, useState } from "react";
+import { CommentBody } from "../../components/CommentBody";
 import { useTextareaMentions } from "../../components/MentionMenu";
 import { Button, cx, FOCUS } from "../../components/ui";
 import { formatAgo } from "../../lib/dates";
-import { mentionParts } from "../../lib/mentions";
 import { initials, isTeamTask, memberName } from "../../lib/team";
 import type { Task } from "../../lib/types";
 import { addComment, deleteComment, editComment } from "../../store/actions";
@@ -33,7 +33,6 @@ export function Comments({ task }: { task: Task }) {
         .sort((a, b) => a.created_at - b.created_at),
     [all, task.id],
   );
-  const memberList = useMemo(() => Object.values(members), [members]);
   if (!isTeamTask(task, teamIds)) return null;
 
   const post = async () => {
@@ -99,19 +98,7 @@ export function Comments({ task }: { task: Task }) {
                   className="w-full rounded-lg border border-line bg-surface p-2 text-[13px]"
                 />
               ) : (
-                <p className="text-[13px] whitespace-pre-wrap text-ink">
-                  {mentionParts(c.body, memberList).map((part, i) =>
-                    part.mention ? (
-                      // biome-ignore lint/suspicious/noArrayIndexKey: parts of one fixed body
-                      <span key={i} className="rounded bg-accent/15 px-0.5 font-medium">
-                        {part.text}
-                      </span>
-                    ) : (
-                      // biome-ignore lint/suspicious/noArrayIndexKey: parts of one fixed body
-                      <span key={i}>{part.text}</span>
-                    ),
-                  )}
-                </p>
+                <CommentBody body={c.body} />
               )}
             </div>
           </article>

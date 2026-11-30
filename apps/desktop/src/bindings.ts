@@ -18,6 +18,11 @@ export const commands = {
 	/**  Moves a personal project to the team space (ADR 033), as one undoable action. */
 	shareProject: (projectId: string) => typedError<Changes_Serialize, CommandError>(__TAURI_INVOKE("share_project", { projectId })),
 	/**
+	 *  Moves a personal board to the team space (ADR 043), with the projects of its cards the
+	 *  user chose.
+	 */
+	shareBoard: (boardId: string, projectIds: string[]) => typedError<Changes_Serialize, CommandError>(__TAURI_INVOKE("share_board", { boardId, projectIds })),
+	/**
 	 *  Runs the commands atomically as one undoable batch. `space` names where rows without a
 	 *  container go (ADR 033); everything else follows the rows it names.
 	 */
@@ -32,6 +37,17 @@ export const commands = {
 	searchTranscripts: (text: string, limit: number) => typedError<TranscriptHit[], CommandError>(__TAURI_INVOKE("search_transcripts", { text, limit })),
 	/**  Live notes matching every word of `text` in their title or body, best first (ADR 032). */
 	searchNotes: (text: string, limit: number) => typedError<NoteHit[], CommandError>(__TAURI_INVOKE("search_notes", { text, limit })),
+	/**  Live boards matching every word of `text`, by title, then by an element's text (ADR 043). */
+	searchBoards: (text: string, limit: number) => typedError<BoardHit_Serialize[], CommandError>(__TAURI_INVOKE("search_boards", { text, limit })),
+	/**  Everything on a board (ADR 043; not part of the snapshot). */
+	boardElements: (boardId: string) => typedError<BoardContent_Serialize, CommandError>(__TAURI_INVOKE("board_elements", { boardId })),
+	/**
+	 *  What changed on a board since `after_seq`, the `head` of an earlier read (deleted
+	 *  elements and comments included).
+	 */
+	boardChanges: (boardId: string, afterSeq: number) => typedError<BoardContent_Serialize, CommandError>(__TAURI_INVOKE("board_changes", { boardId, afterSeq })),
+	/**  The live boards with a card of a task or a note (ADR 043). */
+	boardsShowing: (refId: string) => typedError<BoardCard[], CommandError>(__TAURI_INVOKE("boards_showing", { refId })),
 	/**  A task's change history, newest first (read from the ops log). */
 	taskActivity: (taskId: string, limit: number) => typedError<Activity_Serialize[], CommandError>(__TAURI_INVOKE("task_activity", { taskId, limit })),
 	/**
@@ -63,12 +79,12 @@ export const commands = {
 	 *  Stores a file from disk (picked in a dialog or dropped on the window). The store lock
 	 *  is not held while copying.
 	 */
-	storeFile: (path: string) => typedError<StoredUpload, CommandError>(__TAURI_INVOKE("store_file", { path })),
+	storeFile: (path: string) => typedError<StoredUpload_Serialize, CommandError>(__TAURI_INVOKE("store_file", { path })),
 	/**
 	 *  Stores pasted content (base64), e.g. a screenshot from the clipboard. `mime` is what
 	 *  the clipboard reported; empty means unknown.
 	 */
-	storeData: (name: string, mime: string, base64: string) => typedError<StoredUpload, CommandError>(__TAURI_INVOKE("store_data", { name, mime, base64 })),
+	storeData: (name: string, mime: string, base64: string) => typedError<StoredUpload_Serialize, CommandError>(__TAURI_INVOKE("store_data", { name, mime, base64 })),
 	/**  Opens the attachment with the system's default app for its type. */
 	openAttachment: (id: string) => typedError<null, CommandError>(__TAURI_INVOKE("open_attachment", { id })),
 	/**  Saves a copy of the attachment to `path` (chosen in a save dialog). */
@@ -158,6 +174,12 @@ export const commands = {
 	 *  later sends everything again (the server ignores what it has).
 	 */
 	syncDisconnect: () => typedError<SyncStatus_Serialize, CommandError>(__TAURI_INVOKE("sync_disconnect")),
+	/**  Joins a team board's live layer, leaving the one joined before. */
+	liveJoin: (boardId: string) => typedError<null, CommandError>(__TAURI_INVOKE("live_join", { boardId })),
+	/**  Sends frames (a JSON array) to the others on the board; done when the server has them. */
+	liveSend: (boardId: string, frames: string) => typedError<null, CommandError>(__TAURI_INVOKE("live_send", { boardId, frames })),
+	/**  Leaves a board's live layer, if it is the one joined. */
+	liveLeave: (boardId: string) => __TAURI_INVOKE<void>("live_leave", { boardId }),
 	/**
 	 *  Starts a session on a task. The session is recorded even when Claude Code cannot be
 	 *  started (as failed, with the reason), so the attempt shows on the task.
@@ -268,6 +290,7 @@ export const events = {
 	agentActivity: makeEvent<AgentActivity_Serialize, AgentActivity_Deserialize>("agent-activity"),
 	calendarSynced: makeEvent<CalendarSynced_Serialize, CalendarSynced_Deserialize>("calendar-synced"),
 	captureOpened: makeEvent<CaptureOpened, CaptureOpened>("capture-opened"),
+	liveUpdate: makeEvent<LiveUpdate, LiveUpdate>("live-update"),
 	scribeChanged: makeEvent<ScribeChanged, ScribeChanged>("scribe-changed"),
 	scribeLevels: makeEvent<ScribeLevels_Serialize, ScribeLevels_Deserialize>("scribe-levels"),
 	scribeModelProgress: makeEvent<ScribeModelProgress_Serialize, ScribeModelProgress_Deserialize>("scribe-model-progress"),
@@ -591,8 +614,11 @@ export type AgentSurface =
 /**  A new Code session in the Claude desktop app, which the user sends (ADR 029). */
 "desktop";
 
+/**  Where a connector meets an element's box. */
+export type Anchor = "top" | "right" | "bottom" | "left" | "center";
+
 /**
- *  A file attached to a task or a meeting (exactly one of the two). The content is stored
+ *  A file attached to a task, meeting, note or board (exactly one). The content is stored
  *  by hash outside the database (see [`crate::FileStore`]); several rows may share one file.
  */
 export type Attachment = Attachment_Serialize | Attachment_Deserialize;
@@ -600,7 +626,7 @@ export type Attachment = Attachment_Serialize | Attachment_Deserialize;
 export type AttachmentChange = { name: string };
 
 /**
- *  A file attached to a task or a meeting (exactly one of the two). The content is stored
+ *  A file attached to a task, meeting, note or board (exactly one). The content is stored
  *  by hash outside the database (see [`crate::FileStore`]); several rows may share one file.
  */
 export type Attachment_Deserialize = {
@@ -608,6 +634,8 @@ export type Attachment_Deserialize = {
 	task_id?: string | null,
 	meeting_id?: string | null,
 	note_id?: string | null,
+	/**  An image on a board (ADR 043). */
+	board_id?: string | null,
 	/**  SHA-256 of the content, lowercase hex. */
 	hash: string,
 	/**  File name, without any folder. */
@@ -621,7 +649,7 @@ export type Attachment_Deserialize = {
 };
 
 /**
- *  A file attached to a task or a meeting (exactly one of the two). The content is stored
+ *  A file attached to a task, meeting, note or board (exactly one). The content is stored
  *  by hash outside the database (see [`crate::FileStore`]); several rows may share one file.
  */
 export type Attachment_Serialize = {
@@ -629,6 +657,8 @@ export type Attachment_Serialize = {
 	task_id: string | null,
 	meeting_id: string | null,
 	note_id: string | null,
+	/**  An image on a board (ADR 043). */
+	board_id: string | null,
 	/**  SHA-256 of the content, lowercase hex. */
 	hash: string,
 	/**  File name, without any folder. */
@@ -734,6 +764,349 @@ export type BlockOutcome = "planned" |
 "worked" | 
 /**  Planned but not worked on: no time logged, and the task is back to be planned. */
 "missed" | "cancelled";
+
+/**
+ *  An infinite whiteboard (ADR 043). Its elements are not part of the snapshot: they are
+ *  read per board.
+ */
+export type Board = Board_Serialize | Board_Deserialize;
+
+/**  What a board shows behind its elements. */
+export type BoardBackground = "dots" | "grid" | "none";
+
+/**  A board that shows a task or a note as a card. */
+export type BoardCard = {
+	board_id: string,
+	/**  Its card, the lowest one when it has several. */
+	element_id: string,
+};
+
+export type BoardChange = BoardChange_Serialize | BoardChange_Deserialize;
+
+export type BoardChange_Deserialize = ({ title: string }) & { background?: never; folder_id?: never; is_template?: never; owner?: never; rank?: never } | 
+/**
+ *  Moves it to a folder (`None`: the top level). Without a `Rank` change in the same
+ *  update it goes to the end of that folder.
+ */
+({ folder_id?: string | null }) & { background?: never; is_template?: never; owner?: never; rank?: never; title?: never } | ({ owner?: BoardOwner | null }) & { background?: never; folder_id?: never; is_template?: never; rank?: never; title?: never } | ({ background: BoardBackground }) & { folder_id?: never; is_template?: never; owner?: never; rank?: never; title?: never } | ({ is_template: boolean }) & { background?: never; folder_id?: never; owner?: never; rank?: never; title?: never } | ({ rank: string }) & { background?: never; folder_id?: never; is_template?: never; owner?: never; title?: never };
+
+export type BoardChange_Serialize = ({ title: string }) & { background?: never; folder_id?: never; is_template?: never; owner?: never; rank?: never } | 
+/**
+ *  Moves it to a folder (`None`: the top level). Without a `Rank` change in the same
+ *  update it goes to the end of that folder.
+ */
+({ folder_id: string | null }) & { background?: never; is_template?: never; owner?: never; rank?: never; title?: never } | ({ owner: BoardOwner | null }) & { background?: never; folder_id?: never; is_template?: never; rank?: never; title?: never } | ({ background: BoardBackground }) & { folder_id?: never; is_template?: never; owner?: never; rank?: never; title?: never } | ({ is_template: boolean }) & { background?: never; folder_id?: never; owner?: never; rank?: never; title?: never } | ({ rank: string }) & { background?: never; folder_id?: never; is_template?: never; owner?: never; title?: never };
+
+/**  A comment on a board, pinned to an element or to a point, or a reply to one. */
+export type BoardComment = BoardComment_Serialize | BoardComment_Deserialize;
+
+export type BoardCommentChange = 
+/**  In a team space, by its author only. */
+({ body: string }) & { resolved?: never } | 
+/**  Of a whole thread, on its first comment; by anyone. */
+({ resolved: boolean }) & { body?: never };
+
+/**  A comment on a board, pinned to an element or to a point, or a reply to one. */
+export type BoardComment_Deserialize = {
+	id: string,
+	board_id: string,
+	element_id?: string | null,
+	/**
+	 *  With `y`: a point of the board, or the place in the element's box (0 to 1 from its
+	 *  left and top).
+	 */
+	x?: number | null,
+	y?: number | null,
+	/**  `None` for a thread's root; replies name the root. */
+	parent_id?: string | null,
+	/**  Markdown; `@Name` mentions a member. */
+	body: string,
+	author_id?: string | null,
+	/**  Set on a resolved thread's root. */
+	resolved_at?: number | null,
+	created_at: number,
+	updated_at: number,
+	deleted_at?: number | null,
+};
+
+/**  A comment on a board, pinned to an element or to a point, or a reply to one. */
+export type BoardComment_Serialize = {
+	id: string,
+	board_id: string,
+	element_id: string | null,
+	/**
+	 *  With `y`: a point of the board, or the place in the element's box (0 to 1 from its
+	 *  left and top).
+	 */
+	x: number | null,
+	y: number | null,
+	/**  `None` for a thread's root; replies name the root. */
+	parent_id: string | null,
+	/**  Markdown; `@Name` mentions a member. */
+	body: string,
+	author_id: string | null,
+	/**  Set on a resolved thread's root. */
+	resolved_at: number | null,
+	created_at: number,
+	updated_at: number,
+	deleted_at: number | null,
+};
+
+/**  The contents of one board, or what changed in them. */
+export type BoardContent = BoardContent_Serialize | BoardContent_Deserialize;
+
+/**  The contents of one board, or what changed in them. */
+export type BoardContent_Deserialize = {
+	/**  By z-order. */
+	elements: BoardElement_Deserialize[],
+	/**  Oldest first. */
+	comments: BoardComment_Deserialize[],
+	/**  The newest op `seq` of the board's space: pass it to the next `board_changes`. */
+	head: number,
+	/**
+	 *  Tasks and notes shown as cards on the board (all of it, also in what changed) that
+	 *  no space of this device has: private to someone, not deleted.
+	 */
+	unknown_refs?: string[],
+};
+
+/**  The contents of one board, or what changed in them. */
+export type BoardContent_Serialize = {
+	/**  By z-order. */
+	elements: BoardElement_Serialize[],
+	/**  Oldest first. */
+	comments: BoardComment_Serialize[],
+	/**  The newest op `seq` of the board's space: pass it to the next `board_changes`. */
+	head: number,
+	/**
+	 *  Tasks and notes shown as cards on the board (all of it, also in what changed) that
+	 *  no space of this device has: private to someone, not deleted.
+	 */
+	unknown_refs?: string[],
+};
+
+/**  Something on a board. Which fields a kind uses is in [`ElementKind`]. */
+export type BoardElement = BoardElement_Serialize | BoardElement_Deserialize;
+
+/**  The changes to one element of a [`crate::Command::UpdateBoardElements`]. */
+export type BoardElementUpdate = BoardElementUpdate_Serialize | BoardElementUpdate_Deserialize;
+
+/**  The changes to one element of a [`crate::Command::UpdateBoardElements`]. */
+export type BoardElementUpdate_Deserialize = {
+	id: string,
+	changes: ElementChange_Deserialize[],
+};
+
+/**  The changes to one element of a [`crate::Command::UpdateBoardElements`]. */
+export type BoardElementUpdate_Serialize = {
+	id: string,
+	changes: ElementChange_Serialize[],
+};
+
+/**  Something on a board. Which fields a kind uses is in [`ElementKind`]. */
+export type BoardElement_Deserialize = {
+	id: string,
+	board_id: string,
+	kind: ElementKind,
+	/**  Z-order; ties by id. */
+	rank: string,
+	/**  The frame it sits in; frames do not nest. */
+	frame_id?: string | null,
+	/**  World units; the top-left of the unrotated box. */
+	x: number,
+	y: number,
+	w: number,
+	h: number,
+	/**  Radians, around the centre of the box. */
+	rotation: number,
+	shape?: ElementShape | null,
+	/**  A palette key, or `#rrggbb`. */
+	stroke_color?: string | null,
+	fill_color?: string | null,
+	stroke_width?: number | null,
+	font_size?: number | null,
+	text_align?: TextAlign | null,
+	/**  A JSON object of rarely edited extras (dash, opacity, arrowheads, ...). */
+	style?: string | null,
+	text?: string | null,
+	/**  Encoded points of a stroke, or of a connector's free ends. */
+	points?: string | null,
+	/**  The task, note or attachment a task card, note card or image shows. */
+	ref_id?: string | null,
+	/**  A connector's ends: an element and an anchor, or a free point in `points`. */
+	from_id?: string | null,
+	from_anchor?: Anchor | null,
+	to_id?: string | null,
+	to_anchor?: Anchor | null,
+	locked: boolean,
+	/**  Who added it, in a team space. */
+	author_id?: string | null,
+	created_at: number,
+	updated_at: number,
+	deleted_at?: number | null,
+};
+
+/**  Something on a board. Which fields a kind uses is in [`ElementKind`]. */
+export type BoardElement_Serialize = {
+	id: string,
+	board_id: string,
+	kind: ElementKind,
+	/**  Z-order; ties by id. */
+	rank: string,
+	/**  The frame it sits in; frames do not nest. */
+	frame_id: string | null,
+	/**  World units; the top-left of the unrotated box. */
+	x: number,
+	y: number,
+	w: number,
+	h: number,
+	/**  Radians, around the centre of the box. */
+	rotation: number,
+	shape: ElementShape | null,
+	/**  A palette key, or `#rrggbb`. */
+	stroke_color: string | null,
+	fill_color: string | null,
+	stroke_width: number | null,
+	font_size: number | null,
+	text_align: TextAlign | null,
+	/**  A JSON object of rarely edited extras (dash, opacity, arrowheads, ...). */
+	style: string | null,
+	text: string | null,
+	/**  Encoded points of a stroke, or of a connector's free ends. */
+	points: string | null,
+	/**  The task, note or attachment a task card, note card or image shows. */
+	ref_id: string | null,
+	/**  A connector's ends: an element and an anchor, or a free point in `points`. */
+	from_id: string | null,
+	from_anchor: Anchor | null,
+	to_id: string | null,
+	to_anchor: Anchor | null,
+	locked: boolean,
+	/**  Who added it, in a team space. */
+	author_id: string | null,
+	created_at: number,
+	updated_at: number,
+	deleted_at: number | null,
+};
+
+export type BoardFolder = BoardFolder_Serialize | BoardFolder_Deserialize;
+
+export type BoardFolderChange = BoardFolderChange_Serialize | BoardFolderChange_Deserialize;
+
+export type BoardFolderChange_Deserialize = ({ name: string }) & { parent_id?: never; rank?: never } | 
+/**
+ *  Moves it into another folder (`None`: the top level). Without a `Rank` change in
+ *  the same update it goes after the folders already there.
+ */
+({ parent_id?: string | null }) & { name?: never; rank?: never } | ({ rank: string }) & { name?: never; parent_id?: never };
+
+export type BoardFolderChange_Serialize = ({ name: string }) & { parent_id?: never; rank?: never } | 
+/**
+ *  Moves it into another folder (`None`: the top level). Without a `Rank` change in
+ *  the same update it goes after the folders already there.
+ */
+({ parent_id: string | null }) & { name?: never; rank?: never } | ({ rank: string }) & { name?: never; parent_id?: never };
+
+export type BoardFolder_Deserialize = {
+	id: string,
+	name: string,
+	/**  The folder it sits in; `None` at the top level. */
+	parent_id?: string | null,
+	/**  Order among its siblings. */
+	rank: string,
+	created_at: number,
+	updated_at: number,
+	deleted_at?: number | null,
+};
+
+export type BoardFolder_Serialize = {
+	id: string,
+	name: string,
+	/**  The folder it sits in; `None` at the top level. */
+	parent_id: string | null,
+	/**  Order among its siblings. */
+	rank: string,
+	created_at: number,
+	updated_at: number,
+	deleted_at: number | null,
+};
+
+/**  A board matching a search, by its title or by an element's text. */
+export type BoardHit = BoardHit_Serialize | BoardHit_Deserialize;
+
+/**  A board matching a search, by its title or by an element's text. */
+export type BoardHit_Deserialize = {
+	board_id: string,
+	/**  The element whose text matches; `None` when the title does. */
+	element_id?: string | null,
+	/**  The text around the matches, which are between `[` and `]`. */
+	snippet: string,
+};
+
+/**  A board matching a search, by its title or by an element's text. */
+export type BoardHit_Serialize = {
+	board_id: string,
+	/**  The element whose text matches; `None` when the title does. */
+	element_id: string | null,
+	/**  The text around the matches, which are between `[` and `]`. */
+	snippet: string,
+};
+
+/**  What a board belongs to. */
+export type BoardOwner = ({ project: string }) & { epic?: never; task?: never } | ({ epic: string }) & { project?: never; task?: never } | ({ task: string }) & { epic?: never; project?: never };
+
+/**  What a new board starts from. */
+export type BoardTemplate = 
+/**  One that comes with the app, by its key. */
+({ built_in: string }) & { board?: never } | 
+/**  A board of the same space, a template or not, copied as it is. */
+({ board: string }) & { built_in?: never };
+
+/**
+ *  An infinite whiteboard (ADR 043). Its elements are not part of the snapshot: they are
+ *  read per board.
+ */
+export type Board_Deserialize = {
+	id: string,
+	/**  May be blank; shown as "Untitled board". */
+	title: string,
+	/**  `None`: at the top level. */
+	folder_id?: string | null,
+	/**  The project, epic or task it belongs to: at most one of the three. */
+	project_id?: string | null,
+	epic_id?: string | null,
+	task_id?: string | null,
+	background: BoardBackground,
+	is_template: boolean,
+	/**  Order within its folder. */
+	rank: string,
+	created_at: number,
+	updated_at: number,
+	deleted_at?: number | null,
+};
+
+/**
+ *  An infinite whiteboard (ADR 043). Its elements are not part of the snapshot: they are
+ *  read per board.
+ */
+export type Board_Serialize = {
+	id: string,
+	/**  May be blank; shown as "Untitled board". */
+	title: string,
+	/**  `None`: at the top level. */
+	folder_id: string | null,
+	/**  The project, epic or task it belongs to: at most one of the three. */
+	project_id: string | null,
+	epic_id: string | null,
+	task_id: string | null,
+	background: BoardBackground,
+	is_template: boolean,
+	/**  Order within its folder. */
+	rank: string,
+	created_at: number,
+	updated_at: number,
+	deleted_at: number | null,
+};
 
 /**  A connected CalDAV account as settings show it (never the password). */
 export type CaldavAccount = {
@@ -980,9 +1353,18 @@ export type Changes_Deserialize = {
 	members?: Member_Deserialize[],
 	/**  Comments written (ADR 033). */
 	comments?: Comment_Deserialize[],
+	board_folders?: BoardFolder_Deserialize[],
+	boards?: Board_Deserialize[],
+	/**
+	 *  Elements and comments of boards written (ADR 043): not in the snapshot, read per
+	 *  board.
+	 */
+	board_elements?: BoardElement_Deserialize[],
+	board_comments?: BoardComment_Deserialize[],
 	/**
 	 *  Ids of the entities above that live in the team space (ADR 033), so a front end
-	 *  knows where each row is. Empty without a team.
+	 *  knows where each row is. Empty without a team. Board elements and comments are not
+	 *  listed: they live where their board does.
 	 */
 	team_ids?: string[],
 };
@@ -1015,9 +1397,18 @@ export type Changes_Serialize = {
 	members?: Member_Serialize[],
 	/**  Comments written (ADR 033). */
 	comments?: Comment_Serialize[],
+	board_folders?: BoardFolder_Serialize[],
+	boards?: Board_Serialize[],
+	/**
+	 *  Elements and comments of boards written (ADR 043): not in the snapshot, read per
+	 *  board.
+	 */
+	board_elements?: BoardElement_Serialize[],
+	board_comments?: BoardComment_Serialize[],
 	/**
 	 *  Ids of the entities above that live in the team space (ADR 033), so a front end
-	 *  knows where each row is. Empty without a team.
+	 *  knows where each row is. Empty without a team. Board elements and comments are not
+	 *  listed: they live where their board does.
 	 */
 	team_ids?: string[],
 };
@@ -1144,7 +1535,31 @@ export type Command_Deserialize = { type: "create_task"; task: NewTask_Deseriali
 /**  Changes a comment's text; in a team space only its author may. */
 { type: "update_comment"; id: string; body: string } | 
 /**  Removes a comment; in a team space only its author may. Undo brings it back. */
-{ type: "delete_comment"; id: string };
+{ type: "delete_comment"; id: string } | { type: "create_board_folder"; folder: NewBoardFolder_Deserialize } | { type: "update_board_folder"; id: string; changes: BoardFolderChange_Deserialize[] } | 
+/**  Moves the folder's boards and subfolders up one level, then deletes it. */
+{ type: "delete_board_folder"; id: string } | 
+/**  Adds a board (ADR 043). */
+{ type: "create_board"; board: NewBoard_Deserialize } | { type: "update_board"; id: string; changes: BoardChange_Deserialize[] } | 
+/**  Removes a board with everything on it; undo brings it back. */
+{ type: "delete_board"; id: string } | 
+/**  Adds a board with a template's elements. A blank title is the template's. */
+{ type: "create_board_from_template"; template: BoardTemplate; board: NewBoard_Deserialize } | 
+/**  Adds elements to a board: one gesture. */
+{ type: "add_board_elements"; board_id: string; elements: NewBoardElement_Deserialize[] } | 
+/**  Changes elements of a board: one gesture. Elements deleted since are skipped. */
+{ type: "update_board_elements"; board_id: string; updates: BoardElementUpdate_Deserialize[] } | 
+/**
+ *  Removes elements of a board; those already deleted are skipped. Connectors attached
+ *  to them stay, with a free end.
+ */
+{ type: "delete_board_elements"; board_id: string; ids: string[] } | 
+/**  Comments on a board, as the store's author: a thread, or a reply to one. */
+{ type: "create_board_comment"; comment: NewBoardComment_Deserialize } | { type: "update_board_comment"; id: string; changes: BoardCommentChange[] } | 
+/**
+ *  Removes a comment, with its replies if it starts a thread; in a team space only its
+ *  author may. Undo brings it back.
+ */
+{ type: "delete_board_comment"; id: string };
 
 /**  A user action. Several commands sent together form one undoable batch. */
 export type Command_Serialize = { type: "create_task"; task: NewTask_Serialize } | { type: "update_task"; id: string; changes: TaskChange_Serialize[] } | 
@@ -1251,7 +1666,31 @@ export type Command_Serialize = { type: "create_task"; task: NewTask_Serialize }
 /**  Changes a comment's text; in a team space only its author may. */
 { type: "update_comment"; id: string; body: string } | 
 /**  Removes a comment; in a team space only its author may. Undo brings it back. */
-{ type: "delete_comment"; id: string };
+{ type: "delete_comment"; id: string } | { type: "create_board_folder"; folder: NewBoardFolder_Serialize } | { type: "update_board_folder"; id: string; changes: BoardFolderChange_Serialize[] } | 
+/**  Moves the folder's boards and subfolders up one level, then deletes it. */
+{ type: "delete_board_folder"; id: string } | 
+/**  Adds a board (ADR 043). */
+{ type: "create_board"; board: NewBoard_Serialize } | { type: "update_board"; id: string; changes: BoardChange_Serialize[] } | 
+/**  Removes a board with everything on it; undo brings it back. */
+{ type: "delete_board"; id: string } | 
+/**  Adds a board with a template's elements. A blank title is the template's. */
+{ type: "create_board_from_template"; template: BoardTemplate; board: NewBoard_Serialize } | 
+/**  Adds elements to a board: one gesture. */
+{ type: "add_board_elements"; board_id: string; elements: NewBoardElement_Serialize[] } | 
+/**  Changes elements of a board: one gesture. Elements deleted since are skipped. */
+{ type: "update_board_elements"; board_id: string; updates: BoardElementUpdate_Serialize[] } | 
+/**
+ *  Removes elements of a board; those already deleted are skipped. Connectors attached
+ *  to them stay, with a free end.
+ */
+{ type: "delete_board_elements"; board_id: string; ids: string[] } | 
+/**  Comments on a board, as the store's author: a thread, or a reply to one. */
+{ type: "create_board_comment"; comment: NewBoardComment_Serialize } | { type: "update_board_comment"; id: string; changes: BoardCommentChange[] } | 
+/**
+ *  Removes a comment, with its replies if it starts a thread; in a team space only its
+ *  author may. Undo brings it back.
+ */
+{ type: "delete_board_comment"; id: string };
 
 /**  A comment on a task (ADR 033, T5). `@Name` in the body mentions a member. */
 export type Comment = Comment_Serialize | Comment_Deserialize;
@@ -1315,6 +1754,12 @@ export type ConfigView_Serialize = {
 	managed_by: string | null,
 };
 
+/**  The element and anchor a connector's end is attached to. */
+export type ConnectorEnd = {
+	id: string,
+	anchor: Anchor,
+};
+
 export type DueFilter = 
 /**  Before today and still open. */
 "overdue" | 
@@ -1325,8 +1770,32 @@ export type DueFilter =
 /**  No due date. */
 "none";
 
+export type ElementChange = ElementChange_Serialize | ElementChange_Deserialize;
+
+export type ElementChange_Deserialize = 
+/**
+ *  Turns a sticky, text, shape, task card or note card into another of these. Fields
+ *  the new kind does not use are cleared.
+ */
+({ kind: ElementKind }) & { fill_color?: never; font_size?: never; frame_id?: never; from?: never; h?: never; locked?: never; points?: never; rank?: never; ref_id?: never; rotation?: never; shape?: never; stroke_color?: never; stroke_width?: never; style?: never; text?: never; text_align?: never; to?: never; w?: never; x?: never; y?: never } | ({ rank: string }) & { fill_color?: never; font_size?: never; frame_id?: never; from?: never; h?: never; kind?: never; locked?: never; points?: never; ref_id?: never; rotation?: never; shape?: never; stroke_color?: never; stroke_width?: never; style?: never; text?: never; text_align?: never; to?: never; w?: never; x?: never; y?: never } | ({ frame_id?: string | null }) & { fill_color?: never; font_size?: never; from?: never; h?: never; kind?: never; locked?: never; points?: never; rank?: never; ref_id?: never; rotation?: never; shape?: never; stroke_color?: never; stroke_width?: never; style?: never; text?: never; text_align?: never; to?: never; w?: never; x?: never; y?: never } | ({ x: number }) & { fill_color?: never; font_size?: never; frame_id?: never; from?: never; h?: never; kind?: never; locked?: never; points?: never; rank?: never; ref_id?: never; rotation?: never; shape?: never; stroke_color?: never; stroke_width?: never; style?: never; text?: never; text_align?: never; to?: never; w?: never; y?: never } | ({ y: number }) & { fill_color?: never; font_size?: never; frame_id?: never; from?: never; h?: never; kind?: never; locked?: never; points?: never; rank?: never; ref_id?: never; rotation?: never; shape?: never; stroke_color?: never; stroke_width?: never; style?: never; text?: never; text_align?: never; to?: never; w?: never; x?: never } | ({ w: number }) & { fill_color?: never; font_size?: never; frame_id?: never; from?: never; h?: never; kind?: never; locked?: never; points?: never; rank?: never; ref_id?: never; rotation?: never; shape?: never; stroke_color?: never; stroke_width?: never; style?: never; text?: never; text_align?: never; to?: never; x?: never; y?: never } | ({ h: number }) & { fill_color?: never; font_size?: never; frame_id?: never; from?: never; kind?: never; locked?: never; points?: never; rank?: never; ref_id?: never; rotation?: never; shape?: never; stroke_color?: never; stroke_width?: never; style?: never; text?: never; text_align?: never; to?: never; w?: never; x?: never; y?: never } | ({ rotation: number }) & { fill_color?: never; font_size?: never; frame_id?: never; from?: never; h?: never; kind?: never; locked?: never; points?: never; rank?: never; ref_id?: never; shape?: never; stroke_color?: never; stroke_width?: never; style?: never; text?: never; text_align?: never; to?: never; w?: never; x?: never; y?: never } | ({ shape: ElementShape }) & { fill_color?: never; font_size?: never; frame_id?: never; from?: never; h?: never; kind?: never; locked?: never; points?: never; rank?: never; ref_id?: never; rotation?: never; stroke_color?: never; stroke_width?: never; style?: never; text?: never; text_align?: never; to?: never; w?: never; x?: never; y?: never } | ({ stroke_color?: string | null }) & { fill_color?: never; font_size?: never; frame_id?: never; from?: never; h?: never; kind?: never; locked?: never; points?: never; rank?: never; ref_id?: never; rotation?: never; shape?: never; stroke_width?: never; style?: never; text?: never; text_align?: never; to?: never; w?: never; x?: never; y?: never } | ({ fill_color?: string | null }) & { font_size?: never; frame_id?: never; from?: never; h?: never; kind?: never; locked?: never; points?: never; rank?: never; ref_id?: never; rotation?: never; shape?: never; stroke_color?: never; stroke_width?: never; style?: never; text?: never; text_align?: never; to?: never; w?: never; x?: never; y?: never } | ({ stroke_width?: number | null }) & { fill_color?: never; font_size?: never; frame_id?: never; from?: never; h?: never; kind?: never; locked?: never; points?: never; rank?: never; ref_id?: never; rotation?: never; shape?: never; stroke_color?: never; style?: never; text?: never; text_align?: never; to?: never; w?: never; x?: never; y?: never } | ({ font_size?: number | null }) & { fill_color?: never; frame_id?: never; from?: never; h?: never; kind?: never; locked?: never; points?: never; rank?: never; ref_id?: never; rotation?: never; shape?: never; stroke_color?: never; stroke_width?: never; style?: never; text?: never; text_align?: never; to?: never; w?: never; x?: never; y?: never } | ({ text_align?: TextAlign | null }) & { fill_color?: never; font_size?: never; frame_id?: never; from?: never; h?: never; kind?: never; locked?: never; points?: never; rank?: never; ref_id?: never; rotation?: never; shape?: never; stroke_color?: never; stroke_width?: never; style?: never; text?: never; to?: never; w?: never; x?: never; y?: never } | ({ style?: string | null }) & { fill_color?: never; font_size?: never; frame_id?: never; from?: never; h?: never; kind?: never; locked?: never; points?: never; rank?: never; ref_id?: never; rotation?: never; shape?: never; stroke_color?: never; stroke_width?: never; text?: never; text_align?: never; to?: never; w?: never; x?: never; y?: never } | ({ text?: string | null }) & { fill_color?: never; font_size?: never; frame_id?: never; from?: never; h?: never; kind?: never; locked?: never; points?: never; rank?: never; ref_id?: never; rotation?: never; shape?: never; stroke_color?: never; stroke_width?: never; style?: never; text_align?: never; to?: never; w?: never; x?: never; y?: never } | ({ points?: string | null }) & { fill_color?: never; font_size?: never; frame_id?: never; from?: never; h?: never; kind?: never; locked?: never; rank?: never; ref_id?: never; rotation?: never; shape?: never; stroke_color?: never; stroke_width?: never; style?: never; text?: never; text_align?: never; to?: never; w?: never; x?: never; y?: never } | ({ ref_id: string }) & { fill_color?: never; font_size?: never; frame_id?: never; from?: never; h?: never; kind?: never; locked?: never; points?: never; rank?: never; rotation?: never; shape?: never; stroke_color?: never; stroke_width?: never; style?: never; text?: never; text_align?: never; to?: never; w?: never; x?: never; y?: never } | 
+/**  A connector's start: an element and an anchor, or `None` for a free point. */
+({ from?: ConnectorEnd | null }) & { fill_color?: never; font_size?: never; frame_id?: never; h?: never; kind?: never; locked?: never; points?: never; rank?: never; ref_id?: never; rotation?: never; shape?: never; stroke_color?: never; stroke_width?: never; style?: never; text?: never; text_align?: never; to?: never; w?: never; x?: never; y?: never } | ({ to?: ConnectorEnd | null }) & { fill_color?: never; font_size?: never; frame_id?: never; from?: never; h?: never; kind?: never; locked?: never; points?: never; rank?: never; ref_id?: never; rotation?: never; shape?: never; stroke_color?: never; stroke_width?: never; style?: never; text?: never; text_align?: never; w?: never; x?: never; y?: never } | ({ locked: boolean }) & { fill_color?: never; font_size?: never; frame_id?: never; from?: never; h?: never; kind?: never; points?: never; rank?: never; ref_id?: never; rotation?: never; shape?: never; stroke_color?: never; stroke_width?: never; style?: never; text?: never; text_align?: never; to?: never; w?: never; x?: never; y?: never };
+
+export type ElementChange_Serialize = 
+/**
+ *  Turns a sticky, text, shape, task card or note card into another of these. Fields
+ *  the new kind does not use are cleared.
+ */
+({ kind: ElementKind }) & { fill_color?: never; font_size?: never; frame_id?: never; from?: never; h?: never; locked?: never; points?: never; rank?: never; ref_id?: never; rotation?: never; shape?: never; stroke_color?: never; stroke_width?: never; style?: never; text?: never; text_align?: never; to?: never; w?: never; x?: never; y?: never } | ({ rank: string }) & { fill_color?: never; font_size?: never; frame_id?: never; from?: never; h?: never; kind?: never; locked?: never; points?: never; ref_id?: never; rotation?: never; shape?: never; stroke_color?: never; stroke_width?: never; style?: never; text?: never; text_align?: never; to?: never; w?: never; x?: never; y?: never } | ({ frame_id: string | null }) & { fill_color?: never; font_size?: never; from?: never; h?: never; kind?: never; locked?: never; points?: never; rank?: never; ref_id?: never; rotation?: never; shape?: never; stroke_color?: never; stroke_width?: never; style?: never; text?: never; text_align?: never; to?: never; w?: never; x?: never; y?: never } | ({ x: number }) & { fill_color?: never; font_size?: never; frame_id?: never; from?: never; h?: never; kind?: never; locked?: never; points?: never; rank?: never; ref_id?: never; rotation?: never; shape?: never; stroke_color?: never; stroke_width?: never; style?: never; text?: never; text_align?: never; to?: never; w?: never; y?: never } | ({ y: number }) & { fill_color?: never; font_size?: never; frame_id?: never; from?: never; h?: never; kind?: never; locked?: never; points?: never; rank?: never; ref_id?: never; rotation?: never; shape?: never; stroke_color?: never; stroke_width?: never; style?: never; text?: never; text_align?: never; to?: never; w?: never; x?: never } | ({ w: number }) & { fill_color?: never; font_size?: never; frame_id?: never; from?: never; h?: never; kind?: never; locked?: never; points?: never; rank?: never; ref_id?: never; rotation?: never; shape?: never; stroke_color?: never; stroke_width?: never; style?: never; text?: never; text_align?: never; to?: never; x?: never; y?: never } | ({ h: number }) & { fill_color?: never; font_size?: never; frame_id?: never; from?: never; kind?: never; locked?: never; points?: never; rank?: never; ref_id?: never; rotation?: never; shape?: never; stroke_color?: never; stroke_width?: never; style?: never; text?: never; text_align?: never; to?: never; w?: never; x?: never; y?: never } | ({ rotation: number }) & { fill_color?: never; font_size?: never; frame_id?: never; from?: never; h?: never; kind?: never; locked?: never; points?: never; rank?: never; ref_id?: never; shape?: never; stroke_color?: never; stroke_width?: never; style?: never; text?: never; text_align?: never; to?: never; w?: never; x?: never; y?: never } | ({ shape: ElementShape }) & { fill_color?: never; font_size?: never; frame_id?: never; from?: never; h?: never; kind?: never; locked?: never; points?: never; rank?: never; ref_id?: never; rotation?: never; stroke_color?: never; stroke_width?: never; style?: never; text?: never; text_align?: never; to?: never; w?: never; x?: never; y?: never } | ({ stroke_color: string | null }) & { fill_color?: never; font_size?: never; frame_id?: never; from?: never; h?: never; kind?: never; locked?: never; points?: never; rank?: never; ref_id?: never; rotation?: never; shape?: never; stroke_width?: never; style?: never; text?: never; text_align?: never; to?: never; w?: never; x?: never; y?: never } | ({ fill_color: string | null }) & { font_size?: never; frame_id?: never; from?: never; h?: never; kind?: never; locked?: never; points?: never; rank?: never; ref_id?: never; rotation?: never; shape?: never; stroke_color?: never; stroke_width?: never; style?: never; text?: never; text_align?: never; to?: never; w?: never; x?: never; y?: never } | ({ stroke_width: number | null }) & { fill_color?: never; font_size?: never; frame_id?: never; from?: never; h?: never; kind?: never; locked?: never; points?: never; rank?: never; ref_id?: never; rotation?: never; shape?: never; stroke_color?: never; style?: never; text?: never; text_align?: never; to?: never; w?: never; x?: never; y?: never } | ({ font_size: number | null }) & { fill_color?: never; frame_id?: never; from?: never; h?: never; kind?: never; locked?: never; points?: never; rank?: never; ref_id?: never; rotation?: never; shape?: never; stroke_color?: never; stroke_width?: never; style?: never; text?: never; text_align?: never; to?: never; w?: never; x?: never; y?: never } | ({ text_align: TextAlign | null }) & { fill_color?: never; font_size?: never; frame_id?: never; from?: never; h?: never; kind?: never; locked?: never; points?: never; rank?: never; ref_id?: never; rotation?: never; shape?: never; stroke_color?: never; stroke_width?: never; style?: never; text?: never; to?: never; w?: never; x?: never; y?: never } | ({ style: string | null }) & { fill_color?: never; font_size?: never; frame_id?: never; from?: never; h?: never; kind?: never; locked?: never; points?: never; rank?: never; ref_id?: never; rotation?: never; shape?: never; stroke_color?: never; stroke_width?: never; text?: never; text_align?: never; to?: never; w?: never; x?: never; y?: never } | ({ text: string | null }) & { fill_color?: never; font_size?: never; frame_id?: never; from?: never; h?: never; kind?: never; locked?: never; points?: never; rank?: never; ref_id?: never; rotation?: never; shape?: never; stroke_color?: never; stroke_width?: never; style?: never; text_align?: never; to?: never; w?: never; x?: never; y?: never } | ({ points: string | null }) & { fill_color?: never; font_size?: never; frame_id?: never; from?: never; h?: never; kind?: never; locked?: never; rank?: never; ref_id?: never; rotation?: never; shape?: never; stroke_color?: never; stroke_width?: never; style?: never; text?: never; text_align?: never; to?: never; w?: never; x?: never; y?: never } | ({ ref_id: string }) & { fill_color?: never; font_size?: never; frame_id?: never; from?: never; h?: never; kind?: never; locked?: never; points?: never; rank?: never; rotation?: never; shape?: never; stroke_color?: never; stroke_width?: never; style?: never; text?: never; text_align?: never; to?: never; w?: never; x?: never; y?: never } | 
+/**  A connector's start: an element and an anchor, or `None` for a free point. */
+({ from: ConnectorEnd | null }) & { fill_color?: never; font_size?: never; frame_id?: never; h?: never; kind?: never; locked?: never; points?: never; rank?: never; ref_id?: never; rotation?: never; shape?: never; stroke_color?: never; stroke_width?: never; style?: never; text?: never; text_align?: never; to?: never; w?: never; x?: never; y?: never } | ({ to: ConnectorEnd | null }) & { fill_color?: never; font_size?: never; frame_id?: never; from?: never; h?: never; kind?: never; locked?: never; points?: never; rank?: never; ref_id?: never; rotation?: never; shape?: never; stroke_color?: never; stroke_width?: never; style?: never; text?: never; text_align?: never; w?: never; x?: never; y?: never } | ({ locked: boolean }) & { fill_color?: never; font_size?: never; frame_id?: never; from?: never; h?: never; kind?: never; points?: never; rank?: never; ref_id?: never; rotation?: never; shape?: never; stroke_color?: never; stroke_width?: never; style?: never; text?: never; text_align?: never; to?: never; w?: never; x?: never; y?: never };
+
+export type ElementKind = "stroke" | "shape" | "sticky" | "text" | "frame" | "image" | "connector" | "task" | "note";
+
+export type ElementShape = "rect" | "round" | "ellipse" | "diamond" | "triangle" | "line";
+
 /**  Kinds of entity front ends get back in [`crate::Changes`] and events. */
-export type EntityKind = "task" | "project" | "epic" | "tag" | "view" | "status" | "attachment" | "time_block" | "agent_session" | "agent_note" | "meeting" | "transcript_segment" | "terminal_session" | "note_folder" | "note" | "task_mark" | "member" | "comment";
+export type EntityKind = "task" | "project" | "epic" | "tag" | "view" | "status" | "attachment" | "time_block" | "agent_session" | "agent_note" | "meeting" | "transcript_segment" | "terminal_session" | "note_folder" | "note" | "task_mark" | "member" | "comment" | "board_folder" | "board" | "board_element" | "board_comment";
 
 export type EntityRef = {
 	kind: EntityKind,
@@ -1549,6 +2018,7 @@ export type ImportSummary_Deserialize = {
 	meetings: number,
 	transcript_segments?: number,
 	notes?: number,
+	boards?: number,
 	/**  Attachments whose file was not found (an export copied without its folder). */
 	missing_files: number,
 };
@@ -1565,6 +2035,7 @@ export type ImportSummary_Serialize = {
 	meetings: number,
 	transcript_segments: number,
 	notes: number,
+	boards: number,
 	/**  Attachments whose file was not found (an export copied without its folder). */
 	missing_files: number,
 };
@@ -1679,6 +2150,15 @@ export type LineageSpec_Serialize = {
 	collapsed: LaneKeys_Serialize,
 };
 
+/**
+ *  A device on a board. `peer` names one opening of the board on one device; `user` is the
+ *  member it belongs to, as the server knows them.
+ */
+export type LivePeer = {
+	peer: string,
+	user: string,
+};
+
 /**  The recording in progress. */
 export type LiveRecording = LiveRecording_Serialize | LiveRecording_Deserialize;
 
@@ -1699,6 +2179,20 @@ export type LiveRecording_Serialize = {
 	/**  The output device recorded, when the computer's sound is. */
 	system: string | null,
 };
+
+/**  What the page hears of a team board. */
+export type LiveUpdate = {
+	board_id: string,
+	event: LiveUpdateEvent,
+};
+
+export type LiveUpdateEvent = 
+/**  Who is on the board; `me` is this device. */
+{ type: "roster"; me: string; peers: LivePeer[] } | 
+/**  What another device sends: a JSON array the page reads (and checks). */
+{ type: "frames"; peer: string; user: string; frames: string } | 
+/**  The connection is lost; a roster says when it is back. */
+{ type: "down" };
 
 /**
  *  What Settings → MCP needs to show how to add `task-master-mcp` to the user's own Claude
@@ -2031,10 +2525,11 @@ export type NewAttachment = NewAttachment_Serialize | NewAttachment_Deserialize;
 
 export type NewAttachment_Deserialize = {
 	id?: string | null,
-	/**  The task, meeting or note it is attached to: exactly one of the three. */
+	/**  The task, meeting, note or board it is attached to: exactly one of the four. */
 	task_id?: string | null,
 	meeting_id?: string | null,
 	note_id?: string | null,
+	board_id?: string | null,
 	/**  From `FileStore::put_*`. */
 	hash: string,
 	/**  Folders are stripped. */
@@ -2046,10 +2541,11 @@ export type NewAttachment_Deserialize = {
 
 export type NewAttachment_Serialize = {
 	id: string | null,
-	/**  The task, meeting or note it is attached to: exactly one of the three. */
+	/**  The task, meeting, note or board it is attached to: exactly one of the four. */
 	task_id: string | null,
 	meeting_id: string | null,
 	note_id: string | null,
+	board_id: string | null,
 	/**  From `FileStore::put_*`. */
 	hash: string,
 	/**  Folders are stripped. */
@@ -2057,6 +2553,162 @@ export type NewAttachment_Serialize = {
 	/**  Guessed from the name when absent. */
 	mime: string | null,
 	size: number,
+};
+
+export type NewBoard = NewBoard_Serialize | NewBoard_Deserialize;
+
+/**  A comment to add: a thread on an element or at a point, or a reply. */
+export type NewBoardComment = NewBoardComment_Serialize | NewBoardComment_Deserialize;
+
+/**  A comment to add: a thread on an element or at a point, or a reply. */
+export type NewBoardComment_Deserialize = {
+	id?: string | null,
+	board_id: string,
+	/**  The element the thread is on. */
+	element_id?: string | null,
+	/**
+	 *  The point of the board the thread is at. On an element: the place in its box, 0 to 1
+	 *  from its left and top (its top right corner when absent).
+	 */
+	x?: number | null,
+	y?: number | null,
+	/**  The thread's first comment, for a reply. */
+	parent_id?: string | null,
+	body: string,
+};
+
+/**  A comment to add: a thread on an element or at a point, or a reply. */
+export type NewBoardComment_Serialize = {
+	id: string | null,
+	board_id: string,
+	/**  The element the thread is on. */
+	element_id: string | null,
+	/**
+	 *  The point of the board the thread is at. On an element: the place in its box, 0 to 1
+	 *  from its left and top (its top right corner when absent).
+	 */
+	x: number | null,
+	y: number | null,
+	/**  The thread's first comment, for a reply. */
+	parent_id: string | null,
+	body: string,
+};
+
+/**  An element to add. A field its kind does not use must be absent. */
+export type NewBoardElement = NewBoardElement_Serialize | NewBoardElement_Deserialize;
+
+/**  An element to add. A field its kind does not use must be absent. */
+export type NewBoardElement_Deserialize = {
+	/**  Client-generated UUID; generated when absent. */
+	id?: string | null,
+	kind: ElementKind,
+	/**  Defaults to above everything on the board. */
+	rank?: string | null,
+	frame_id?: string | null,
+	x: number,
+	y: number,
+	w: number,
+	h: number,
+	rotation?: number,
+	shape?: ElementShape | null,
+	stroke_color?: string | null,
+	fill_color?: string | null,
+	stroke_width?: number | null,
+	font_size?: number | null,
+	text_align?: TextAlign | null,
+	style?: string | null,
+	text?: string | null,
+	points?: string | null,
+	ref_id?: string | null,
+	/**
+	 *  A connector's ends: an element and an anchor, or `None` for a free point, kept in
+	 *  `points`.
+	 */
+	from?: ConnectorEnd | null,
+	to?: ConnectorEnd | null,
+	locked?: boolean,
+};
+
+/**  An element to add. A field its kind does not use must be absent. */
+export type NewBoardElement_Serialize = {
+	/**  Client-generated UUID; generated when absent. */
+	id: string | null,
+	kind: ElementKind,
+	/**  Defaults to above everything on the board. */
+	rank: string | null,
+	frame_id: string | null,
+	x: number,
+	y: number,
+	w: number,
+	h: number,
+	rotation: number,
+	shape: ElementShape | null,
+	stroke_color: string | null,
+	fill_color: string | null,
+	stroke_width: number | null,
+	font_size: number | null,
+	text_align: TextAlign | null,
+	style: string | null,
+	text: string | null,
+	points: string | null,
+	ref_id: string | null,
+	/**
+	 *  A connector's ends: an element and an anchor, or `None` for a free point, kept in
+	 *  `points`.
+	 */
+	from: ConnectorEnd | null,
+	to: ConnectorEnd | null,
+	locked: boolean,
+};
+
+export type NewBoardFolder = NewBoardFolder_Serialize | NewBoardFolder_Deserialize;
+
+export type NewBoardFolder_Deserialize = {
+	/**  Client-generated UUID; generated when absent. */
+	id?: string | null,
+	name?: string,
+	/**  The folder to create it in; `None` at the top level. */
+	parent_id?: string | null,
+	/**  Defaults to after the last folder at that level. */
+	rank?: string | null,
+};
+
+export type NewBoardFolder_Serialize = {
+	/**  Client-generated UUID; generated when absent. */
+	id: string | null,
+	name: string,
+	/**  The folder to create it in; `None` at the top level. */
+	parent_id: string | null,
+	/**  Defaults to after the last folder at that level. */
+	rank: string | null,
+};
+
+export type NewBoard_Deserialize = {
+	/**  Client-generated UUID; generated when absent. */
+	id?: string | null,
+	/**  May be blank. */
+	title?: string,
+	folder_id?: string | null,
+	owner?: BoardOwner | null,
+	/**  Defaults to dots. */
+	background?: BoardBackground | null,
+	is_template?: boolean,
+	/**  Defaults to the end of its folder. */
+	rank?: string | null,
+};
+
+export type NewBoard_Serialize = {
+	/**  Client-generated UUID; generated when absent. */
+	id: string | null,
+	/**  May be blank. */
+	title: string,
+	folder_id: string | null,
+	owner: BoardOwner | null,
+	/**  Defaults to dots. */
+	background: BoardBackground | null,
+	is_template: boolean,
+	/**  Defaults to the end of its folder. */
+	rank: string | null,
 };
 
 export type NewComment = NewComment_Serialize | NewComment_Deserialize;
@@ -2509,48 +3161,57 @@ export type Note_Serialize = {
 
 /**
  *  Something a teammate did that concerns a member (ADR 033, T5): a mention of them in a
- *  comment, a task's description or a note, or a task assigned to them.
+ *  comment, a task's description, a note or on a board, a task assigned to them, or a reply in
+ *  a thread they started on a board.
  */
 export type Notice = Notice_Serialize | Notice_Deserialize;
 
 /**
  *  Something a teammate did that concerns a member (ADR 033, T5): a mention of them in a
- *  comment, a task's description or a note, or a task assigned to them.
+ *  comment, a task's description, a note or on a board, a task assigned to them, or a reply in
+ *  a thread they started on a board.
  */
 export type Notice_Deserialize = {
 	/**  The op's `seq`: notices after the last one seen are new. */
 	seq: number,
 	/**  When it happened, Unix ms. */
 	at: number,
-	/**  `mention` or `assigned`. */
+	/**  `mention`, `assigned` or `reply`. */
 	kind: string,
-	/**  The task it is about; `None` for a mention in a note. */
+	/**  The task it is about; `None` for a note or a board. */
 	task_id?: string | null,
 	/**  Set for a mention in a comment. */
 	comment_id?: string | null,
 	/**  Set for a mention in a note. */
 	note_id?: string | null,
+	/**  Set for a comment on a board, with the first comment of its thread (ADR 043). */
+	board_id?: string | null,
+	thread_id?: string | null,
 	/**  Who did it. */
 	author_id: string,
 };
 
 /**
  *  Something a teammate did that concerns a member (ADR 033, T5): a mention of them in a
- *  comment, a task's description or a note, or a task assigned to them.
+ *  comment, a task's description, a note or on a board, a task assigned to them, or a reply in
+ *  a thread they started on a board.
  */
 export type Notice_Serialize = {
 	/**  The op's `seq`: notices after the last one seen are new. */
 	seq: number,
 	/**  When it happened, Unix ms. */
 	at: number,
-	/**  `mention` or `assigned`. */
+	/**  `mention`, `assigned` or `reply`. */
 	kind: string,
-	/**  The task it is about; `None` for a mention in a note. */
+	/**  The task it is about; `None` for a note or a board. */
 	task_id: string | null,
 	/**  Set for a mention in a comment. */
 	comment_id: string | null,
 	/**  Set for a mention in a note. */
 	note_id: string | null,
+	/**  Set for a comment on a board, with the first comment of its thread (ADR 043). */
+	board_id?: string,
+	thread_id?: string,
 	/**  Who did it. */
 	author_id: string,
 };
@@ -2980,7 +3641,7 @@ export type Snapshot_Deserialize = {
 	statuses: Status_Deserialize[],
 	tags: Tag_Deserialize[],
 	views: View_Deserialize[],
-	/**  Attachments of live tasks and live meetings. */
+	/**  Attachments of live tasks, meetings, notes and boards. */
 	attachments: Attachment_Deserialize[],
 	/**  Time blocks of live tasks, by start. */
 	time_blocks: TimeBlock_Deserialize[],
@@ -2998,6 +3659,10 @@ export type Snapshot_Deserialize = {
 	members?: Member_Deserialize[],
 	/**  Live comments of live tasks, oldest first (ADR 033). */
 	comments?: Comment_Deserialize[],
+	/**  Live board folders, in order (ADR 043). */
+	board_folders?: BoardFolder_Deserialize[],
+	/**  Live boards, by rank. Their elements are read per board. */
+	boards?: Board_Deserialize[],
 };
 
 /**  Every live (non-deleted) entity, used to hydrate a front end. */
@@ -3008,7 +3673,7 @@ export type Snapshot_Serialize = {
 	statuses: Status_Serialize[],
 	tags: Tag_Serialize[],
 	views: View_Serialize[],
-	/**  Attachments of live tasks and live meetings. */
+	/**  Attachments of live tasks, meetings, notes and boards. */
 	attachments: Attachment_Serialize[],
 	/**  Time blocks of live tasks, by start. */
 	time_blocks: TimeBlock_Serialize[],
@@ -3026,6 +3691,10 @@ export type Snapshot_Serialize = {
 	members?: Member_Serialize[],
 	/**  Live comments of live tasks, oldest first (ADR 033). */
 	comments?: Comment_Serialize[],
+	/**  Live board folders, in order (ADR 043). */
+	board_folders?: BoardFolder_Serialize[],
+	/**  Live boards, by rank. Their elements are read per board. */
+	boards?: Board_Serialize[],
 };
 
 export type SortBy = 
@@ -3134,12 +3803,30 @@ export type StoredFileInfo = {
 };
 
 /**  A file stored in the attachment folder, ready to be attached with `create_attachment`. */
-export type StoredUpload = {
+export type StoredUpload = StoredUpload_Serialize | StoredUpload_Deserialize;
+
+/**  A file stored in the attachment folder, ready to be attached with `create_attachment`. */
+export type StoredUpload_Deserialize = {
 	hash: string,
 	size: number,
 	/**  Cleaned file name. */
 	name: string,
 	mime: string,
+	/**  Of an image whose header says so. */
+	width?: number | null,
+	height?: number | null,
+};
+
+/**  A file stored in the attachment folder, ready to be attached with `create_attachment`. */
+export type StoredUpload_Serialize = {
+	hash: string,
+	size: number,
+	/**  Cleaned file name. */
+	name: string,
+	mime: string,
+	/**  Of an image whose header says so. */
+	width: number | null,
+	height: number | null,
 };
 
 export type Swimlane = "none" | "project" | "epic" | "priority";
@@ -3531,6 +4218,8 @@ export type TerminalSession_Serialize = {
 	updated_at: number,
 	deleted_at: number | null,
 };
+
+export type TextAlign = "left" | "center" | "right";
 
 /**  A task placed on the calendar, from `start_at` to `end_at`. */
 export type TimeBlock = TimeBlock_Serialize | TimeBlock_Deserialize;
