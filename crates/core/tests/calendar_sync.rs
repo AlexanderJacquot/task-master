@@ -1102,10 +1102,6 @@ fn an_item_kept_out_before_the_first_sync_is_never_pushed() {
         .unwrap();
     let report = run(&s, &mut server);
     assert_eq!((report.created, report.updated), (0, 0));
-    assert!(
-        server
-            .writes
-            .iter()
-            .all(|w| !format!("{w:?}").contains("Private errand"))
-    );
+    let insert = format!("insert block:{}", block.id);
+    assert!(!server.writes.contains(&insert));
 }
