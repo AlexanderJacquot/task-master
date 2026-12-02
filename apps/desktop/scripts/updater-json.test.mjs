@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { missingPlatforms, updaterJson } from "./updater-json.mjs";
+import { findRelease, missingPlatforms, updaterJson } from "./updater-json.mjs";
 
 const NAMES = [
   "latest.json",
@@ -26,6 +26,33 @@ const signature = (name, version = "0.31.0") =>
   ).toString("base64");
 const signed = (names) => new Map(names.map((name) => [name, `${signature(name)}\n`]));
 const UPDATE_FILES = NAMES.filter((n) => !n.endsWith(".dmg") && n !== "latest.json");
+
+describe("findRelease", () => {
+  it("finds draft releases through the list endpoint", async () => {
+    const draft = { ...release, draft: true };
+    const found = await findRelease("owner/repo", release.tag_name, async (url) => {
+      expect(url).toBe("https://api.github.com/repos/owner/repo/releases?per_page=100&page=1");
+      return { json: async () => [draft] };
+    });
+    expect(found).toEqual(draft);
+  });
+
+  it("looks beyond the first page", async () => {
+    const found = await findRelease("owner/repo", release.tag_name, async (url) => ({
+      json: async () =>
+        url.endsWith("page=1")
+          ? Array.from({ length: 100 }, () => ({ tag_name: "other" }))
+          : [release],
+    }));
+    expect(found).toEqual(release);
+  });
+
+  it("reports a release that does not exist", async () => {
+    await expect(
+      findRelease("owner/repo", "v9.9.9", async () => ({ json: async () => [] })),
+    ).rejects.toThrow("release v9.9.9 not found (including drafts)");
+  });
+});
 
 describe("updaterJson", () => {
   it("lists every platform from the release's signed update files", () => {

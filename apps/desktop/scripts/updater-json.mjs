@@ -73,6 +73,22 @@ export function missingPlatforms(json) {
   return REQUIRED.filter((key) => !(key in json.platforms));
 }
 
+// GitHub's tag lookup only returns published releases. The list endpoint includes
+// drafts when authenticated, so finalization can validate before publishing.
+export async function findRelease(repo, tag, get) {
+  for (let page = 1; ; page++) {
+    const releases = await (
+      await get(
+        `https://api.github.com/repos/${repo}/releases?per_page=100&page=${page}`,
+        "application/vnd.github+json",
+      )
+    ).json();
+    const release = releases.find((item) => item.tag_name === tag);
+    if (release) return release;
+    if (releases.length < 100) throw new Error(`release ${tag} not found (including drafts)`);
+  }
+}
+
 async function main([tag, output]) {
   if (!tag || !output) {
     console.error("usage: updater-json.mjs <tag> <output file>");
@@ -88,12 +104,7 @@ async function main([tag, output]) {
     return res;
   };
 
-  const release = await (
-    await get(
-      `https://api.github.com/repos/${repo}/releases/tags/${tag}`,
-      "application/vnd.github+json",
-    )
-  ).json();
+  const release = await findRelease(repo, tag, get);
   const signatures = new Map();
   for (const asset of release.assets.filter((a) => a.name.endsWith(".sig"))) {
     const text = await (await get(asset.url, "application/octet-stream")).text();
