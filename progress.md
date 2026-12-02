@@ -4,6 +4,23 @@ Running log for task-master. Read at the start of every session; update at the e
 
 ## Current milestone
 
+**What each agent permission mode allows** (2026-12-01, branch `feat/agent-permissions`, off
+`main`, ADR 045 proposed; no schema change). 81 of 96 finished headless "Edit files"
+sessions had lost tools, nearly all Bash. `agents/scope.rs` writes the mode's Claude Code
+rules to `agents/<id>/settings.json`, passed with `--settings` to runs, follow-ups and
+terminals: edit mode (now "Edit and run commands") runs any command, reads anywhere and
+browses, except sudo, forced pushes and `gh repo delete`; plan and ask-first get read-only
+git, gh and web search rules; plan also sets `useAutoModeDuringPlan: false`, without which a
+plan-only run could commit. The prompt tells the session what it may do; the error names
+what was refused ("Bash (`git push -f origin`)"). Every mode also sets `advisorModel: ""`: the
+user's Opus advisor was 27% of what 8 runs sent together on 2026-12-01 used (3% on desktop);
+sessions sent together, all running at once, are the other reason background runs reach the
+5-hour limit (a queue or a cap is under Later). **For the release notes**: the default
+mode now runs commands. Checked: clippy,
+fmt, Rust tests, Vitest, tsc, biome, the ignored `real_claude` run, and the edit, plan and
+ask-first rules with real Claude Code 2.1.329 on macOS. Not tried: the dialog in the Tauri
+app, WSL, Windows.
+
 **Release 0.34.0** (2026-11-30, on `main`, tag `v0.34.0`; notes
 `docs/releases/0.34.0.md`): the entries below for the feedback items (PR 3) and boards, W1 to
 W9 (PR 4), now on `main`. **Schema 26**: the sync server must be updated with the app. Left
@@ -3344,6 +3361,10 @@ Verified locally: all checks pass; the app creates and migrates its DB on first 
 
 ## Later
 
+- Agents: a cap on background sessions running at once (the rest wait), so a batch sent
+  together does not use a plan's 5-hour window in minutes.
+- Agents: Claude Code 2.1.329's `--help` lists `manual` and `dontAsk`, no longer `default`,
+  as permission modes; "Ask first" still passes `default`, which works.
 - Startup JavaScript: load Calendar, Roadmap, Metrics, Scribe and Settings on demand in
   `router.tsx` (about 590 KB gzipped loads at launch without boards). Measure before and after.
 - Scribe: recognise a voice across meetings (name Ada once, find her next week). Needs the

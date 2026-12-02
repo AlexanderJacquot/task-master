@@ -11,6 +11,7 @@ pub mod desktop;
 pub mod git;
 pub mod launch;
 pub mod plan;
+pub mod scope;
 pub mod stream;
 pub mod terminal;
 
@@ -58,6 +59,9 @@ struct Live {
 
 /// In the session's folder: a readable log of the last run (its messages and tools).
 const RUN_LOG_FILE: &str = "run.log";
+
+/// Refused tools named in a session's error.
+const REFUSED_SHOWN: usize = 5;
 
 fn state_label(state: SessionState) -> &'static str {
     match state {
@@ -156,9 +160,15 @@ pub fn session_rules(
     task_title: &str,
     task_id: &str,
     done_status: &str,
+    permission_mode: &str,
     directive: Option<&str>,
 ) -> String {
-    let rules = app_rules(task_title, task_id, done_status);
+    let rules = app_rules(
+        task_title,
+        task_id,
+        done_status,
+        scope::rules(permission_mode),
+    );
     match directive.map(str::trim).filter(|d| !d.is_empty()) {
         Some(directive) => format!(
             "{rules}\n# The user's standing instructions\n\n\
@@ -169,7 +179,7 @@ pub fn session_rules(
     }
 }
 
-fn app_rules(task_title: &str, task_id: &str, done_status: &str) -> String {
+fn app_rules(task_title: &str, task_id: &str, done_status: &str, may: &str) -> String {
     format!(
         "You were started from task-master, the user's task manager, to work on the task \
          \"{task_title}\" (id `{task_id}`). Its context is in the first message; the \
@@ -183,8 +193,10 @@ fn app_rules(task_title: &str, task_id: &str, done_status: &str) -> String {
          left_open. The app then moves this task to \
          {done_status} for the user to check: do not mark it done yourself.\n\n\
          You run in the background: nobody can answer a question or approve a tool while \
-         you work. If you need a decision, stop, say what you need in your final message and \
-         in complete_session; the user will reply with a follow-up message.\n"
+         you work. {may} When a tool is refused, do not look for a way around it: carry on \
+         with what you can, and say what was refused in complete_session. If you need a \
+         decision, stop, say what you need in your final message and in complete_session; \
+         the user will reply with a follow-up message.\n"
     )
 }
 
@@ -344,19 +356,37 @@ pub fn outcome(
             changes.push(AgentSessionChange::DurationMs(Some(total)));
         }
     }
-    // Tools refused for want of an approval: from the result and from the stream.
+    // Tools refused, from the result and from the stream. The result says more, so a name
+    // from the stream only counts when the result does not have that tool.
     let mut tools: Vec<&str> = result
         .map(|r| r.denials.iter().map(String::as_str).collect())
         .unwrap_or_default();
-    tools.extend(denied.iter().map(String::as_str));
+    let named = |tools: &[&str], name: &str| {
+        tools.iter().any(|t| {
+            *t == name
+                || t.strip_prefix(name)
+                    .is_some_and(|rest| rest.starts_with(" ("))
+        })
+    };
+    for name in denied {
+        if !named(&tools, name) {
+            tools.push(name);
+        }
+    }
     tools.sort_unstable();
     tools.dedup();
+    let more = tools.len().saturating_sub(REFUSED_SHOWN);
+    tools.truncate(REFUSED_SHOWN);
+    let more = match more {
+        0 => String::new(),
+        n => format!(" and {n} more"),
+    };
     let error = match state {
         SessionState::Cancelled => None,
         SessionState::Done if tools.is_empty() => None,
         SessionState::Done => Some(format!(
-            "Needed approval, so not used: {}. Allow them with another permission mode, or \
-             continue in the terminal.",
+            "Not allowed, so not used: {}{more}. Allow them with another permission mode or in \
+             your Claude Code settings, or continue in the terminal.",
             tools.join(", ")
         )),
         _ => Some(
@@ -441,6 +471,19 @@ fn write_mcp_config(
     )
     .map_err(|e| format!("cannot write the MCP config: {e}"))?;
     Ok(config_file)
+}
+
+/// Writes the session's `settings.json` for Claude Code, its mode's scope (ADR 045), and
+/// returns its path. Rewritten for each run and terminal, like `mcp.json`.
+fn write_claude_settings(state: &AppState, session: &AgentSession) -> Result<PathBuf, String> {
+    let file = state
+        .data_dir
+        .join("agents")
+        .join(&session.id)
+        .join("settings.json");
+    std::fs::write(&file, scope::claude_settings(&session.permission_mode))
+        .map_err(|e| format!("cannot write the session's Claude Code settings: {e}"))?;
+    Ok(file)
 }
 
 /// A file of the app's as the runtime sees it.
@@ -584,6 +627,7 @@ fn spawn_run(
     let dir = state.data_dir.join("agents").join(&session.id);
     std::fs::create_dir_all(&dir).map_err(|e| format!("cannot write {}: {e}", dir.display()))?;
     let config_file = write_mcp_config(state, &settings, &session.id, runtime)?;
+    let claude_settings = write_claude_settings(state, session)?;
     let rules_file = dir.join("rules.md");
     if let Some(rules) = rules {
         std::fs::write(&rules_file, rules).map_err(|e| format!("cannot write the rules: {e}"))?;
@@ -595,6 +639,7 @@ fn spawn_run(
             claude_session_id: &session.claude_session_id,
             resume,
             permission_mode: &session.permission_mode,
+            claude_settings: &runtime_path(&claude_settings, runtime)?,
             model: session.model.as_deref(),
             mcp_config: &runtime_path(&config_file, runtime)?,
             rules: &runtime_path(&rules_file, runtime)?,
@@ -941,6 +986,7 @@ pub fn agent_start(
         &title,
         &input.task_id,
         &done_status,
+        &session.permission_mode,
         settings.directive.as_deref(),
     );
     if let Err(message) = spawn_run(&app, &state, &session, false, prompt, Some(rules)) {
@@ -1199,6 +1245,11 @@ pub fn agent_open_terminal(
         .is_file()
         .then(|| runtime_path(&config, session.runtime).ok())
         .flatten();
+    // Without it the terminal only asks more.
+    let claude_settings = write_claude_settings(&state, &session)
+        .inspect_err(|e| eprintln!("agent session {}: {e}", session.id))
+        .and_then(|file| runtime_path(&file, session.runtime))
+        .ok();
     // A run still going (it did not stop in time) stays the app's: the terminal forks its
     // conversation and is the user's to close. Any other session is continued here, and
     // watched.
@@ -1238,6 +1289,7 @@ pub fn agent_open_terminal(
             claude_session_id: &session.claude_session_id,
             mcp_config: config.as_deref(),
             permission_mode: &session.permission_mode,
+            claude_settings: claude_settings.as_deref(),
             model: session.model.as_deref(),
             // Stopped mid-turn: the terminal picks the turn up rather than waiting.
             interrupted: was_live && takes_over,
@@ -2204,12 +2256,24 @@ mod tests {
                 AgentSessionChange::Turns(Some(5)),
                 AgentSessionChange::DurationMs(Some(10_000)),
                 AgentSessionChange::Error(Some(
-                    "Needed approval, so not used: Bash, Write. Allow them with another \
-                     permission mode, or continue in the terminal."
+                    "Not allowed, so not used: Bash, Write. Allow them with another permission \
+                     mode or in your Claude Code settings, or continue in the terminal."
                         .into()
                 )),
             ]
         );
+    }
+
+    #[test]
+    fn refused_tools_are_named_once_and_not_all() {
+        let mut r = result(false);
+        r.denials = (1..=6).map(|i| format!("Bash (`cmd{i}`)")).collect();
+        let changes = outcome(&session(), false, Some(&r), &["Bash".into()], None);
+        let Some(AgentSessionChange::Error(Some(error))) = changes.last() else {
+            panic!("{changes:?}");
+        };
+        assert!(error.contains("Bash (`cmd1`), "), "{error}");
+        assert!(error.contains("Bash (`cmd5`) and 1 more. "), "{error}");
     }
 
     #[test]
@@ -2321,7 +2385,20 @@ mod tests {
         )
         .unwrap();
         let rules = dir.join("rules.md");
-        std::fs::write(&rules, session_rules(&task.title, &task.id, "Review", None)).unwrap();
+        let told = session_rules(
+            &task.title,
+            &task.id,
+            "Review",
+            &session.permission_mode,
+            None,
+        );
+        std::fs::write(&rules, told).unwrap();
+        let scope_file = dir.join("settings.json");
+        std::fs::write(
+            &scope_file,
+            scope::claude_settings(&session.permission_mode),
+        )
+        .unwrap();
         let settings = AgentSettings {
             model: Some("haiku".into()),
             ..AgentSettings::default()
@@ -2333,6 +2410,7 @@ mod tests {
                 claude_session_id: &session.claude_session_id,
                 resume: false,
                 permission_mode: &session.permission_mode,
+                claude_settings: &scope_file.display().to_string(),
                 model: session.model.as_deref(),
                 mcp_config: &config.display().to_string(),
                 rules: &rules.display().to_string(),
@@ -2467,20 +2545,30 @@ mod tests {
         assert!(
             opening_prompt("# Task: X", "Only fix the tests").ends_with("Only fix the tests\n")
         );
-        let rules = session_rules("Fix sync", "0190-id", "To check", None);
+        let rules = session_rules("Fix sync", "0190-id", "To check", "acceptEdits", None);
         assert!(rules.contains("\"Fix sync\" (id `0190-id`)"));
         assert!(rules.contains("complete_session"));
         assert!(rules.contains("moves this task to To check"));
         assert!(rules.contains("mark each one done"), "{rules}");
+        assert!(rules.contains("run any command"), "{rules}");
+        let plan = session_rules("Fix sync", "0190-id", "To check", "plan", None);
+        assert!(plan.contains("You may only look"), "{plan}");
         assert!(!rules.contains("standing instructions"));
         assert_eq!(
-            session_rules("Fix sync", "0190-id", "To check", Some("  \n ")),
+            session_rules(
+                "Fix sync",
+                "0190-id",
+                "To check",
+                "acceptEdits",
+                Some("  \n ")
+            ),
             rules
         );
         let directed = session_rules(
             "Fix sync",
             "0190-id",
             "To check",
+            "acceptEdits",
             Some("\nAnswer in French.\nCommit on a branch.\n\n"),
         );
         let (head, tail) = directed

@@ -157,19 +157,23 @@ export const DEFAULT_MODEL = "default";
 export const PERMISSION_MODES: Array<{ value: string; label: string; hint: string }> = [
   {
     value: "acceptEdits",
-    label: "Edit files",
-    hint: "Reads and edits files in the folder; other commands that need approval are skipped.",
+    label: "Edit and run commands",
+    hint: "Edits files in the folder and runs any command without asking (git, gh, tests, scripts), except sudo and forced pushes.",
   },
-  { value: "plan", label: "Plan only", hint: "Explores and proposes a plan; changes nothing." },
+  {
+    value: "plan",
+    label: "Plan only",
+    hint: "Reads files, git and GitHub, searches the web, and proposes a plan; anything that changes something is refused.",
+  },
   {
     value: "default",
     label: "Ask first",
-    hint: "Anything that needs approval is skipped, since nobody can approve it in the background.",
+    hint: "Reads files, git and GitHub, and searches the web. Anything else is skipped unless your Claude Code settings allow it, since nobody can approve it in the background.",
   },
   {
     value: "bypassPermissions",
     label: "Everything",
-    hint: "Runs any command without asking. Only in folders you can afford to lose.",
+    hint: "Edits and runs anything, anywhere, with no checks. Only in folders you can afford to lose.",
   },
 ];
 

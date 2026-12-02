@@ -47,6 +47,9 @@ pub struct Run<'a> {
     /// A follow-up turn of an existing session (`--resume`) rather than a new one.
     pub resume: bool,
     pub permission_mode: &'a str,
+    /// `--settings` file with the mode's scope (`scope::claude_settings`), as the runtime
+    /// sees it.
+    pub claude_settings: &'a str,
     /// `--model` for this session; the settings' model when `None`.
     pub model: Option<&'a str>,
     /// MCP config and rules files, as the runtime sees them.
@@ -76,6 +79,8 @@ pub fn claude_command(settings: &AgentSettings, run: &Run<'_>) -> Launch {
     claude.extend([
         "--permission-mode".into(),
         run.permission_mode.to_owned(),
+        "--settings".into(),
+        run.claude_settings.to_owned(),
         "--mcp-config".into(),
         run.mcp_config.to_owned(),
         // Headless runs cannot ask: our own tools never need a prompt.
@@ -179,6 +184,8 @@ pub struct Resume<'a> {
     pub mcp_config: Option<&'a str>,
     /// The session's `--permission-mode`, so the terminal asks no more than the run did.
     pub permission_mode: &'a str,
+    /// The session's `--settings` file (the mode's scope), as the runtime sees it.
+    pub claude_settings: Option<&'a str>,
     /// `--model` for this session; the settings' model when `None`.
     pub model: Option<&'a str>,
     /// The terminal stopped a turn in progress: a first message makes claude pick it up
@@ -211,12 +218,16 @@ pub fn resume_args(settings: &AgentSettings, resume: &Resume<'_>) -> Vec<String>
             resume.permission_mode.to_owned(),
         ]);
     }
+    if let Some(file) = resume.claude_settings {
+        args.extend(["--settings".into(), file.to_owned()]);
+    }
     let model = resume.model.or(settings.model.as_deref());
     if let Some(model) = model {
         args.extend(["--model".into(), model.to_owned()]);
     }
     if resume.interrupted {
-        if resume.permission_mode.is_empty() && model.is_none() {
+        if resume.permission_mode.is_empty() && resume.claude_settings.is_none() && model.is_none()
+        {
             // Nothing single-valued since `--allowedTools`: end the options.
             args.push("--".into());
         }
@@ -658,6 +669,7 @@ mod tests {
             claude_session_id: "0199a000-0000-7000-8000-00000000abcd",
             resume,
             permission_mode: "acceptEdits",
+            claude_settings: "/data/agents/s1/settings.json",
             model: None,
             mcp_config: "/mnt/c/Users/Alex J/AppData/agents/s1/mcp.json",
             rules: "/mnt/c/Users/Alex J/AppData/agents/s1/rules.md",
@@ -685,6 +697,8 @@ mod tests {
                 "/mnt/c/Users/Alex J/AppData/agents/s1/rules.md",
                 "--permission-mode",
                 "acceptEdits",
+                "--settings",
+                "/data/agents/s1/settings.json",
                 "--mcp-config",
                 "/mnt/c/Users/Alex J/AppData/agents/s1/mcp.json",
                 "--allowedTools",
@@ -741,6 +755,7 @@ mod tests {
                 claude_session_id: id,
                 mcp_config,
                 permission_mode: "",
+                claude_settings: None,
                 model: None,
                 interrupted: false,
             },
@@ -756,6 +771,7 @@ mod tests {
             claude_session_id: id,
             mcp_config: Some("/data/agents/s1/mcp.json"),
             permission_mode: "bypassPermissions",
+            claude_settings: Some("/data/agents/s1/settings.json"),
             model: Some("opus"),
             interrupted: true,
         };
@@ -770,6 +786,8 @@ mod tests {
                 "mcp__task-master",
                 "--permission-mode",
                 "bypassPermissions",
+                "--settings",
+                "/data/agents/s1/settings.json",
                 "--model",
                 "opus",
                 CONTINUE_PROMPT,
@@ -781,10 +799,11 @@ mod tests {
             interrupted: false,
             ..resume
         };
-        assert_eq!(resume_args(&s, &idle)[8..], ["--model", "sonnet"]);
+        assert_eq!(resume_args(&s, &idle)[10..], ["--model", "sonnet"]);
         // Without a single-valued option after `--allowedTools`, `--` ends the options.
         let bare = Resume {
             permission_mode: "",
+            claude_settings: None,
             model: None,
             ..resume
         };
