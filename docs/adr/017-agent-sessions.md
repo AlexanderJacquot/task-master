@@ -102,10 +102,11 @@ in the same space without cluttering the user's views. Decided with the user:
 - The end: cancelled when the user stopped it, done for a successful result, else failed
   with the result text, the end of stderr, or the exit status. The agent's own summary
   (`complete_session`) is kept over Claude's last message. Cost and turns add up over
-  follow-ups. Refused tools on a done run are reported in `error` ("Needed approval…").
+  follow-ups. Refused tools on a done run are reported in `error` ("Not allowed…", with
+  the start of each command since ADR 045).
   A start that cannot launch (missing folder, MCP binary or `claude`) still records the
   session, as failed with the reason.
-- Permission mode is chosen at spawn: `acceptEdits` by default, `plan`, `default` (tools
+- (What each mode allows: ADR 045.) Permission mode is chosen at spawn: `acceptEdits` by default, `plan`, `default` (tools
   that need approval are denied and listed in the result), `bypassPermissions` behind a
   confirmation. Approving tools from the app (`--permission-prompt-tool` served by our
   MCP) is a follow-up, noted under Later.

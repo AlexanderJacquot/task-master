@@ -16,7 +16,8 @@ pub struct RunResult {
     pub turns: Option<i64>,
     /// How long the run took, in ms.
     pub duration_ms: Option<i64>,
-    /// Tools refused because the permission mode needed an approval nobody could give.
+    /// Tools refused because the permission mode needed an approval nobody could give, each
+    /// with the start of its command or its file (see [`refused`]).
     pub denials: Vec<String>,
 }
 
@@ -39,6 +40,9 @@ pub enum Event {
 
 /// Longest activity line, in characters.
 const ACTIVITY_CHARS: usize = 90;
+
+/// Words kept of a refused command.
+const REFUSED_WORDS: usize = 4;
 
 pub fn parse_line(line: &str) -> Event {
     let Ok(value) = serde_json::from_str::<Value>(line.trim()) else {
@@ -152,8 +156,7 @@ fn result(value: &Value) -> RunResult {
         .as_array()
         .map(|list| {
             list.iter()
-                .filter_map(|d| d["tool_name"].as_str())
-                .map(str::to_owned)
+                .filter_map(|d| Some(refused(d["tool_name"].as_str()?, &d["tool_input"])))
                 .collect()
         })
         .unwrap_or_default();
@@ -172,6 +175,30 @@ fn result(value: &Value) -> RunResult {
         turns: value["num_turns"].as_i64(),
         duration_ms: value["duration_ms"].as_i64().filter(|ms| *ms >= 0),
         denials,
+    }
+}
+
+/// A refused tool, with enough to recognize it: "Bash (`git push -f origin`)", "Write
+/// (notes.txt)". This is kept with the session and synced, so a command is cut to its first
+/// words, without assignments (they may hold secrets).
+fn refused(tool: &str, input: &Value) -> String {
+    let field = |key: &str| input[key].as_str().unwrap_or_default();
+    let command = field("command")
+        .split_whitespace()
+        .filter(|word| !word.contains('='))
+        .take(REFUSED_WORDS)
+        .collect::<Vec<_>>()
+        .join(" ");
+    let file = ["file_path", "notebook_path"]
+        .into_iter()
+        .map(field)
+        .find(|path| !path.is_empty())
+        .and_then(|path| path.rsplit(['/', '\\']).next())
+        .unwrap_or_default();
+    match (tool, command.as_str(), file) {
+        ("Bash", command, _) if !command.is_empty() => format!("{tool} (`{}`)", clip(command)),
+        (_, _, "") => tool.to_owned(),
+        (_, _, file) => format!("{tool} ({file})"),
     }
 }
 
@@ -285,7 +312,7 @@ mod tests {
         assert_eq!(result.turns, Some(3));
         assert_eq!(result.cost_usd_micros, Some(3127));
         assert_eq!(result.duration_ms, Some(4414));
-        assert_eq!(result.denials, ["Write"]);
+        assert_eq!(result.denials, ["Write (notes.txt)"]);
         assert!(
             result
                 .text
@@ -296,6 +323,22 @@ mod tests {
         assert!(
             matches!(&events[events.len() - 2], Event::Activity(t) if t.starts_with("The shell"))
         );
+    }
+
+    #[test]
+    fn refused_tools_say_what_they_tried() {
+        let bash = |command: &str| refused("Bash", &serde_json::json!({ "command": command }));
+        assert_eq!(
+            bash("git push -f origin main"),
+            "Bash (`git push -f origin`)"
+        );
+        assert_eq!(bash("TOKEN=abc gh  api\nuser"), "Bash (`gh api user`)");
+        assert_eq!(bash(" "), "Bash");
+        assert_eq!(
+            refused("Edit", &serde_json::json!({ "file_path": r"C:\dev\a.rs" })),
+            "Edit (a.rs)"
+        );
+        assert_eq!(refused("WebSearch", &Value::Null), "WebSearch");
     }
 
     #[test]

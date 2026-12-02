@@ -39,13 +39,28 @@ On a task (side panel or page), the **Claude** section → **Send to Claude**:
   (`/home/you/project`) or pick a folder (`\\wsl.localhost\…` and `C:\…` are converted).
   The first folder used for a project without one becomes its folder.
 - **Claude may**:
-  - *Edit files* (default): reads and edits files in the folder. Other commands that need
-    approval are skipped.
-  - *Plan only*: explores and proposes a plan, changes nothing.
-  - *Ask first*: anything that needs approval is skipped, since nobody can approve it in
-    the background. The session lists what it was refused.
-  - *Everything*: runs any command without asking. Asks you to confirm first; use it only
-    in folders you can afford to lose.
+  - *Edit and run commands* (default): edits files in the folder, reads files anywhere,
+    browses the web, and runs any command without asking: git, gh, package managers, tests,
+    scripts. Commands run as you, so they can change things outside the folder too. `sudo`,
+    forced pushes (not `--force-with-lease`) and `gh repo delete` are refused; that guards
+    against a slip, it is not a sandbox. Use *Plan only* or *Ask first* for a folder or a
+    task you do not trust.
+  - *Plan only*: reads files, git and GitHub (`gh pr view`, `gh run list`, …), searches the
+    web (but opens no page), and proposes a plan. Commands that change something are refused.
+  - *Ask first*: reads the same. Anything else is skipped, since nobody can approve it in
+    the background, unless your Claude Code settings allow it.
+  - *Everything*: no checks at all, files outside the folder and protected files (such as
+    `.cargo/config.toml`) included. Asks you to confirm first; use it only in folders you
+    can afford to lose.
+
+  These add to your own Claude Code settings (`~/.claude/settings.json` and the project's
+  `.claude/settings.json`): what you allow there is allowed in every mode, and what you
+  deny there stays refused. The session lists what it was refused.
+
+  Background sessions run without the advisor, even if you set one (`advisorModel`): each
+  of its calls resends the whole conversation to another model at full price, which made
+  it about a quarter of what a short session used. Several sessions sent together all run
+  at once, and use your plan's 5-hour limit that much faster.
 - **Instructions**: optional. The task's context is always sent: title, description,
   subtasks, prerequisites and dependents, epic, project, tags, earlier sessions'
   summaries and notes. **What Claude gets** shows it.
@@ -155,8 +170,10 @@ are when Claude finishes.
   is installed.
 - **"the task-master MCP server is missing"**: reinstall the app. In development, run
   `cargo build -p taskmaster-mcp` (the dev app looks for it in `target/debug/`).
-- **Done, but "Needed approval…"**: the permission mode skipped tools. **Open in terminal**
-  continues the session interactively, where Claude Code can ask you; or start again
+- **Done, but "Not allowed…"** ("Needed approval…" before ADR 045): the permission mode
+  skipped the tools it names. Allow them in your Claude Code settings
+  (`"permissions": { "allow": ["Bash(make *)"] }`) and send a follow-up, or start again
+  with more permissions. **Open in terminal** continues the session interactively, where Claude Code can ask you; or start again
   with more permissions.
 - **Nothing happens in WSL**: `wsl.exe -l -q` in PowerShell must list the distribution;
   `wsl.exe -d <name> --exec claude --version` must print a version.
