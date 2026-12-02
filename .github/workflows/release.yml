@@ -244,11 +244,11 @@ jobs:
           tagName: ${{ github.ref_name }}
           releaseName: task-master ${{ github.ref_name }}
           releaseBody: |
-            Boards: whiteboards for you or your team, with task and note cards, ink, comments, live cursors, templates and PNG/SVG export. Quick entry has project and epic pickers, and a block, day plan or due date can be kept out of the connected calendar.
+            Background agents can run commands: "Edit and run commands" is the default mode and runs any command as you, except sudo, forced pushes and gh repo delete; Plan only can no longer commit. Lists and boards sort by date added, latest due date or title; frames on whiteboards are named from their title; the window no longer scrolls as a whole.
 
-            Database schema 26 (0.33 was at 24): update your sync server together with your desktops; they sync only at the same schema. Server image: ghcr.io/alexanderjacquot/task-master-server:v0.34.0.
+            Database schema 26, unchanged from 0.34, but update your desktops and sync server together: 0.34 cannot read views saved with the new sorts. Server image: ghcr.io/alexanderjacquot/task-master-server:v0.35.0.
 
-            Full release notes: https://github.com/AlexanderJacquot/task-master/blob/v0.34.0/docs/releases/0.34.0.md
+            Full release notes: https://github.com/AlexanderJacquot/task-master/blob/v0.35.0/docs/releases/0.35.0.md
 
             Installed apps (0.2.0 and later) pick this up from Settings → About.
             New install: Windows setup .exe, macOS .dmg; Linux .deb/.rpm, or the .AppImage elsewhere.

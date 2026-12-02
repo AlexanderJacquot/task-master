@@ -4,6 +4,16 @@ Running log for task-master. Read at the start of every session; update at the e
 
 ## Current milestone
 
+**Release 0.35.0** (2026-12-02, on `main`, tag `v0.35.0`; notes
+`docs/releases/0.35.0.md`): the entries below for the window scroll fix (PR 5), agent
+permission scopes (ADR 045), list and board sorts, naming frames and Scribe echo, plus Scribe
+voice detection on one thread and the `cookie` 0.18.3 bump. **Schema 26, unchanged**, but
+0.34 cannot read a view saved with the new sorts (`SortBy` is a strict enum, `view_row`
+fails the snapshot), so desktops and server are updated together.
+Frames and echo were written without running anything; they pass every check on `main`
+now, but were not tried in the app. Held back: `p2-ios-ui` and the three iOS patches in
+`.claude/worktrees/ios-*`, which apply on top of it.
+
 **The window no longer scrolls as a whole** (2026-12-01, branch `worktree-fix-ui-scroll`).
 `Framed` (`Layout.tsx`) was `overflow-hidden`, which focus and scrollIntoView still scroll, and
 `html`/`body` had no overflow or overscroll rule (the macOS webview can rubber-band the page).
@@ -32,18 +42,17 @@ fmt, Rust tests, Vitest, tsc, biome, the ignored `real_claude` run, and the edit
 ask-first rules with real Claude Code 2.1.329 on macOS. Not tried: the dialog in the Tauri
 app, WSL, Windows.
 
-**Boards: naming a frame** (2026-12-01, branch `worktree-fix-frame-title`, not on `main`). The
+**Boards: naming a frame** (2026-12-01, branch `worktree-fix-frame-title`, on `main` in 0.35.0). The
 name editor only opened from a frame's 5 px border. Now a new frame asks for its name, its
 name (or the space above its left corner when unnamed) selects it and opens the editor on a double
 click (`hitsTitle`; connectors and the eraser are unaffected), and the selection's bar has
-"Rename frame". Tests are written (`controller.test.ts`, `boards.test.tsx`). **Not run yet**:
-Vitest, tsc, biome, clippy, cargo test (the session could not run commands); not tried in the
-Tauri app.
+"Rename frame". Tests are written (`controller.test.ts`, `boards.test.tsx`). All checks pass
+on `main` (0.35.0); not tried in the Tauri app.
 
 **Scribe: the others' voices under "Me" on a Mac's speakers** (2026-12-01, branch
 `worktree-fix-scribe-echo`). Echo is now removed word by word (`scribe/merge.rs`
-`without_echo`, ADR 026 "Echo, word by word"), with tests. **Not compiled, linted or tested**:
-the session could not run cargo. Not tried on a real recording: transcribe the meeting of
+`without_echo`, ADR 026 "Echo, word by word"), with tests. Compiled, linted and tested on
+`main` (0.35.0). Not tried on a real recording: transcribe the meeting of
 2026-11-27 again and compare. What else it showed is under Later.
 
 **Release 0.34.0** (2026-11-30, on `main`, tag `v0.34.0`; notes
@@ -353,7 +362,7 @@ meeting audio path decoding, updater manifest written once after every build) an
 `updater-json` job: check that it passes and `latest.json` lists all four platforms.
 
 **Scribe: voice detection on one thread** (2026-11-26, branch `scribe-windows-speed`,
-uncommitted). A `scribe.log` from Windows 11, Intel Core Ultra 7 165U (2 P-cores, 8 E-cores,
+on `main` in 0.35.0). A `scribe.log` from Windows 11, Intel Core Ultra 7 165U (2 P-cores, 8 E-cores,
 2 low-power E-cores, 14 threads), plugged in, balanced plan, model small, 13 min recorded:
 done in 528 s. Voice detection 34.7 s on the mic track and 31.4 s on the computer-sound
 track (2 s of speech on it), with 7 threads; the mic's words 442 s (about 1.8× real time);
