@@ -9,7 +9,7 @@ import {
   ranksForDrop,
   type Swimlane,
 } from "./board";
-import type { Epic, Status, Task, ViewFilter, ViewScope } from "./types";
+import type { Epic, SortBy, Status, Task, ViewFilter, ViewScope } from "./types";
 import { EMPTY_FILTER, type ViewContext } from "./views";
 
 const TODAY = "2026-11-04";
@@ -23,6 +23,7 @@ interface Opts {
   showSubtasks: boolean;
   showCancelled: boolean;
   showClosedLanes?: boolean;
+  sort?: SortBy;
 }
 const plain: Opts = { swimlane: "none", showSubtasks: false, showCancelled: false };
 
@@ -45,6 +46,7 @@ function build(
       show_cancelled: o.showCancelled,
       show_agent_tasks: false,
       show_closed_lanes: o.showClosedLanes ?? false,
+      sort: o.sort ?? "manual",
     },
     c,
     list,
@@ -81,6 +83,26 @@ describe("buildBoard", () => {
     ];
     const board = build(tasks, { kind: "all" }, ctx(), statuses, none, plain);
     expect(titles(board.lanes[0]?.cells[STATUS.todo])).toEqual(["A", "B", "C"]);
+  });
+
+  it("orders cards by the view's sort when it is not manual", () => {
+    const tasks = [
+      task({ title: "beta", rank: "a1", created_at: 2, due_date: "2026-11-10" }),
+      task({ title: "Alpha", rank: "a2", created_at: 3 }),
+      task({ title: "item 10", rank: "a3", created_at: 1, due_date: "2026-11-20" }),
+      task({ title: "item 9", rank: "a4", created_at: 4 }),
+    ];
+    const cards = (sort: SortBy) =>
+      titles(
+        build(tasks, { kind: "all" }, ctx(), statuses, none, { ...plain, sort }).lanes[0]?.cells[
+          STATUS.todo
+        ],
+      );
+    expect(cards("manual")).toEqual(["beta", "Alpha", "item 10", "item 9"]);
+    expect(cards("default")).toEqual(["beta", "Alpha", "item 10", "item 9"]);
+    expect(cards("title")).toEqual(["Alpha", "beta", "item 9", "item 10"]);
+    expect(cards("created_asc")).toEqual(["item 10", "beta", "Alpha", "item 9"]);
+    expect(cards("due_desc")).toEqual(["item 10", "beta", "Alpha", "item 9"]);
   });
 
   it("applies the view filter and hides subtasks of shown parents unless toggled", () => {

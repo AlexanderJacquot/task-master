@@ -3699,7 +3699,7 @@ export type Snapshot_Serialize = {
 
 export type SortBy = 
 /**  Today, overdue, priority, due date, then manual rank. */
-"default" | "manual" | "due" | "priority" | "created" | "updated";
+"default" | "manual" | "due" | "priority" | "created" | "updated" | "created_asc" | "due_desc" | "title";
 
 /**
  *  Which database a row lives in (ADR 033). Every row lives in exactly one space; a

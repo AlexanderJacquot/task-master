@@ -1137,6 +1137,32 @@ fn view_commands_roundtrip_and_keep_the_spec_exactly() {
     assert_eq!(updated.views[0].name, "Homelab list");
     assert_eq!(updated.views[0].spec, list);
 
+    for (sort, wire) in [
+        (SortBy::CreatedAsc, "created_asc"),
+        (SortBy::DueDesc, "due_desc"),
+        (SortBy::Title, "title"),
+    ] {
+        assert_eq!(serde_json::to_value(sort).unwrap(), serde_json::json!(wire));
+        let mut spec = list.clone();
+        spec.sort = sort;
+        let saved = roundtrip(
+            &mut s,
+            Command::UpdateView {
+                id: view.id.clone(),
+                changes: vec![ViewChange::Spec(Box::new(spec.clone()))],
+            },
+        );
+        assert_eq!(saved.views[0].spec.sort, sort);
+    }
+    let restored = roundtrip(
+        &mut s,
+        Command::UpdateView {
+            id: view.id.clone(),
+            changes: vec![ViewChange::Spec(Box::new(list.clone()))],
+        },
+    );
+    assert_eq!(restored.views[0].spec, list);
+
     roundtrip(
         &mut s,
         Command::DeleteView {
