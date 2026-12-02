@@ -34,6 +34,8 @@ pub struct Config {
     pub team: bool,
     /// The team's name, shown in the app (`TM_TEAM_NAME`).
     pub team_name: String,
+    /// The built guest page of share links (ADR 046), served at `/b/` (`TM_WEB_DIR`).
+    pub web_dir: Option<PathBuf>,
 }
 
 impl Default for Config {
@@ -52,6 +54,7 @@ impl Default for Config {
             mcp_oauth_clients: vec!["task-master-claude".into()],
             team: false,
             team_name: "Team".into(),
+            web_dir: None,
         }
     }
 }
@@ -154,6 +157,7 @@ impl Config {
             mcp_oauth_clients,
             team,
             team_name: var("TM_TEAM_NAME").unwrap_or(defaults.team_name),
+            web_dir: var("TM_WEB_DIR").map(PathBuf::from),
         })
     }
 }

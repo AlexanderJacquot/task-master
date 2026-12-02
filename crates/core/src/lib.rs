@@ -36,9 +36,11 @@ pub use boards::{
     Anchor, Board, BoardBackground, BoardCard, BoardChange, BoardComment, BoardCommentChange,
     BoardContent, BoardElement, BoardElementUpdate, BoardFolder, BoardFolderChange, BoardHit,
     BoardOwner, BoardTemplate, BuiltInTemplate, ConnectorEnd, ElementChange, ElementKind,
-    ElementShape, MAX_BOARD_ELEMENTS, MAX_BOARD_TITLE_CHARS, MAX_COORDINATE,
-    MAX_ELEMENT_TEXT_CHARS, MAX_POINTS_BYTES, NewBoard, NewBoardComment, NewBoardElement,
-    NewBoardFolder, TextAlign, built_in_templates,
+    ElementShape, GuestBoard, GuestCard, GuestCommand, GuestWrite, IssuedShareLink,
+    MAX_BOARD_ELEMENTS, MAX_BOARD_TITLE_CHARS, MAX_COORDINATE, MAX_ELEMENT_TEXT_CHARS,
+    MAX_GUEST_COMMANDS, MAX_POINTS_BYTES, NewBoard, NewBoardComment, NewBoardElement,
+    NewBoardFolder, NewShareLink, ShareLink, ShareMode, TextAlign, built_in_templates,
+    guest_commands,
 };
 pub use clock::{new_id, now_ms, utc_date};
 pub use commands::{

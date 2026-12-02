@@ -1266,6 +1266,57 @@ mod tests {
             Ok(google::Callback::Code("abc".into()))
         );
     }
+
+    fn issued(url: Option<&str>) -> taskmaster_core::IssuedShareLink {
+        taskmaster_core::IssuedShareLink {
+            link: taskmaster_core::ShareLink {
+                id: "l".into(),
+                board_id: "b".into(),
+                mode: taskmaster_core::ShareMode::View,
+                created_by: "laptop".into(),
+                created_at: 1,
+                expires_at: None,
+                last_used_at: None,
+            },
+            token: "tms_abc".into(),
+            url: url.map(Into::into),
+        }
+    }
+
+    #[test]
+    fn a_link_opens_at_the_servers_address_unless_it_names_its_own() {
+        let mut made = issued(None);
+        link_url(&mut made, "https://tasks.example.org/");
+        assert_eq!(
+            made.url.as_deref(),
+            Some("https://tasks.example.org/b/#tms_abc")
+        );
+        let mut made = issued(Some("https://public.example.org/b/#tms_abc"));
+        link_url(&mut made, "http://10.0.0.2:8080");
+        assert_eq!(
+            made.url.as_deref(),
+            Some("https://public.example.org/b/#tms_abc")
+        );
+    }
+
+    #[test]
+    fn an_older_server_is_told_apart_from_a_missing_board_or_link() {
+        use taskmaster_client::Error::Http;
+        // What a 0.35 server answers a valid device token on a route it does not have.
+        let old = share_error(&Http(404, String::new()));
+        assert!(
+            old.message.contains("older than this app"),
+            "{}",
+            old.message
+        );
+        let board = share_error(&Http(
+            404,
+            "board b not found on the server: sync first".into(),
+        ));
+        assert!(board.message.contains("sync first"), "{}", board.message);
+        let link = share_error(&Http(404, "no such link".into()));
+        assert!(link.message.contains("no such link"), "{}", link.message);
+    }
 }
 
 /// What Settings → Files shows (ADR 023): the files on this device and, when this device
@@ -1311,4 +1362,86 @@ pub fn purge_files(
     let report = with_store(&state, |s| s.purge_files(&hashes))?;
     state.sync.kick();
     Ok(report)
+}
+
+// ---------------------------------------------------------------------------------------
+// Board share links (ADR 046): made, listed and revoked on the sync server, which keeps
+// only their hashes. A link's token comes back once, when it is made.
+
+/// The joined server's account, or why there is none.
+fn joined(state: &AppState) -> CommandResult<SyncAccount> {
+    account(state)
+        .filter(|a| a.joined)
+        .ok_or_else(|| invalid("share links live on your sync server: connect to one first"))
+}
+
+/// A server older than share links answers their routes with "not found".
+fn share_error(e: &taskmaster_client::Error) -> CommandError {
+    match e {
+        taskmaster_client::Error::Http(404 | 405, message)
+            if !(message.contains("board") || message.contains("link")) =>
+        {
+            invalid("the server is older than this app: update it to share boards by link")
+        }
+        _ => sync_error(e),
+    }
+}
+
+/// The page that opens a link: the server's own address for it (`TM_PUBLIC_URL`), or the
+/// one this device syncs with.
+fn link_url(issued: &mut taskmaster_core::IssuedShareLink, server: &str) {
+    if issued.url.is_none() {
+        let base = server.trim_end_matches('/');
+        issued.url = Some(format!("{base}/b/#{}", issued.token));
+    }
+}
+
+/// The links of `board_id`, or of every board this device's token reaches; newest first.
+#[tauri::command(async)]
+#[specta::specta]
+pub fn share_links(
+    state: State<'_, AppState>,
+    board_id: Option<String>,
+) -> CommandResult<Vec<taskmaster_core::ShareLink>> {
+    let account = joined(&state)?;
+    client_for(&account)
+        .share_links(board_id.as_deref())
+        .map_err(|e| share_error(&e))
+}
+
+/// Makes a link. A board made a moment ago may not be on the server yet: then this device
+/// syncs first and asks again.
+#[tauri::command(async)]
+#[specta::specta]
+pub fn create_share_link(
+    app: AppHandle,
+    link: taskmaster_core::NewShareLink,
+) -> CommandResult<taskmaster_core::IssuedShareLink> {
+    let state = app.state::<AppState>();
+    let account = joined(&state)?;
+    let client = client_for(&account);
+    let mut issued = match client.create_share_link(&link) {
+        Err(taskmaster_client::Error::Http(404, message)) if message.contains("sync first") => {
+            {
+                let _round = lock(&state.sync.round);
+                taskmaster_client::sync(&client, &state.store).map_err(|e| sync_error(&e))?;
+                sync_team_space(&app, &client).map_err(internal)?;
+            }
+            client.create_share_link(&link)
+        }
+        other => other,
+    }
+    .map_err(|e| share_error(&e))?;
+    link_url(&mut issued, &account.url);
+    Ok(issued)
+}
+
+/// Revokes a link: it stops opening at once, and pages showing it stop following.
+#[tauri::command(async)]
+#[specta::specta]
+pub fn revoke_share_link(state: State<'_, AppState>, id: String) -> CommandResult<()> {
+    let account = joined(&state)?;
+    client_for(&account)
+        .revoke_share_link(&id)
+        .map_err(|e| share_error(&e))
 }

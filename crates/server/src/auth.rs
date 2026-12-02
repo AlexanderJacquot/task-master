@@ -206,6 +206,19 @@ impl Tokens {
             .map_err(|e| e.to_string())
     }
 
+    /// The name of a valid token (who made a share link).
+    pub fn token_name(&self, token: &str) -> Option<String> {
+        self.conn()
+            .query_row(
+                "SELECT name FROM tokens WHERE hash = ?1",
+                [sha256_hex(token)],
+                |r| r.get(0),
+            )
+            .optional()
+            .ok()
+            .flatten()
+    }
+
     /// The scope of a valid token (and records its use).
     pub fn check(&self, token: &str) -> Option<Scope> {
         self.grant(token).map(|g| g.scope)

@@ -1,6 +1,11 @@
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { open, save } from "@tauri-apps/plugin-dialog";
-import { commands, events } from "../bindings";
+import {
+  commands,
+  events,
+  type IssuedShareLink_Serialize as IssuedShareLink,
+  type NewShareLink_Deserialize as NewShareLink,
+} from "../bindings";
 import type {
   Activity,
   AgentActivity,
@@ -28,6 +33,7 @@ import type {
   Notice,
   PlanUsage,
   ProjectFolder,
+  ShareLink,
   Snapshot,
   Space,
   StoredUpload,
@@ -217,6 +223,11 @@ export interface SyncApi {
   disconnect(): Promise<SyncStatus>;
   /** Called when a round starts and ends, and when the account changes. */
   onChanged(handler: (status: SyncStatus) => void): Promise<() => void>;
+  /** Board share links on the server (ADR 046): of one board, or of every board. */
+  shareLinks(boardId: string | null): Promise<ShareLink[]>;
+  /** Makes a link; its token and URL come back this once. */
+  createShareLink(link: NewShareLink): Promise<IssuedShareLink>;
+  revokeShareLink(id: string): Promise<null>;
 }
 
 export const tauriSync: SyncApi = {
@@ -228,6 +239,9 @@ export const tauriSync: SyncApi = {
   syncNow: () => commands.syncNow(),
   disconnect: () => unwrap(commands.syncDisconnect()),
   onChanged: (handler) => events.syncChanged.listen((event) => handler(event.payload)),
+  shareLinks: (boardId) => unwrap(commands.shareLinks(boardId)),
+  createShareLink: (link) => unwrap(commands.createShareLink(link)),
+  revokeShareLink: (id) => unwrap(commands.revokeShareLink(id)),
 };
 
 /**

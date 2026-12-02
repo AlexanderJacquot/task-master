@@ -92,6 +92,8 @@ export type {
   Schedule,
   SegmentChange,
   SessionState,
+  ShareLink_Serialize as ShareLink,
+  ShareMode,
   ShowAs,
   Snapshot_Serialize as Snapshot,
   SortBy,

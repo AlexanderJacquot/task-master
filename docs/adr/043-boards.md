@@ -321,6 +321,7 @@ Browser render (`/b/{board_id}` served by the server, the same engine over an HT
 `BoardSource`), guests as thin clients whose commands the server runs through
 `core::execute`, and share links as board-scoped tokens (`board:<id>:view|edit`) managed
 from an operator console. Private boards for some members would be a board in its own space.
+(Share links and the browser page are built since: ADR 046.)
 
 ## Consequences
 

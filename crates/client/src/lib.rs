@@ -20,8 +20,9 @@ use std::time::Duration;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use taskmaster_core::{
-    BlobList, IssuedToken, LiveFrames, LivePeer, LivePost, MAX_ATTACHMENT_BYTES, OidcExchange,
-    PullPage, PushRequest, PushResult, ServerInfo, Store, now_ms,
+    BlobList, IssuedShareLink, IssuedToken, LiveFrames, LivePeer, LivePost, MAX_ATTACHMENT_BYTES,
+    NewShareLink, OidcExchange, PullPage, PushRequest, PushResult, ServerInfo, ShareLink, Store,
+    now_ms,
 };
 
 /// Ops per push or pull request.
@@ -295,6 +296,26 @@ impl Client {
                 device_name: device_name.to_owned(),
             },
         )
+    }
+
+    /// The board share links this device's token reaches (ADR 046), newest first; with
+    /// `board_id`, that board's only.
+    pub fn share_links(&self, board_id: Option<&str>) -> Result<Vec<ShareLink>> {
+        match board_id {
+            Some(id) => self.get_json(&format!("/share/links?board_id={id}")),
+            None => self.get_json("/share/links"),
+        }
+    }
+
+    /// Makes a share link; its token comes back this once.
+    pub fn create_share_link(&self, new: &NewShareLink) -> Result<IssuedShareLink> {
+        self.post_json("/share/links", new)
+    }
+
+    /// Revokes a share link: it stops opening at once, and open pages stop following.
+    pub fn revoke_share_link(&self, id: &str) -> Result<()> {
+        let req = self.auth(self.agent.delete(self.url(&format!("/share/links/{id}"))));
+        self.check(req.call()).map(|_| ())
     }
 
     pub fn calendar_status(&self) -> Result<taskmaster_core::calendar::RunnerStatus> {
