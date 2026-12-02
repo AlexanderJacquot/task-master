@@ -36,17 +36,33 @@ export const REQUIRED = ["darwin-aarch64", "darwin-x86_64", "linux-x86_64", "win
  * signature are left out: the updater would refuse them.
  */
 export function updaterJson(release, signatures, pubDate) {
+  const version = release.tag_name.replace(/^v/, "");
   const platforms = {};
   for (const { pattern, keys } of PLATFORMS) {
     const asset = release.assets.find((a) => pattern.test(a.name) && signatures.has(a.name));
     if (!asset) continue;
+    const signature = signatures.get(asset.name).trim();
+    const comment = Buffer.from(signature, "base64")
+      .toString("utf8")
+      .split("\n")
+      .find((line) => line.startsWith("trusted comment: "));
+    const signedVersion = comment
+      ?.slice("trusted comment: ".length)
+      .split("\t")
+      .find((field) => field.startsWith("version:"))
+      ?.slice("version:".length);
+    if (signedVersion !== version) {
+      throw new Error(
+        `${asset.name}: signed version ${signedVersion ?? "missing"} does not match ${version}`,
+      );
+    }
     for (const key of keys) {
       // The API URL, as tauri-action writes it: the updater asks for octet-stream.
-      platforms[key] = { signature: signatures.get(asset.name).trim(), url: asset.url };
+      platforms[key] = { signature, url: asset.url };
     }
   }
   return {
-    version: release.tag_name.replace(/^v/, ""),
+    version,
     notes: release.body ?? "",
     pub_date: pubDate,
     platforms,

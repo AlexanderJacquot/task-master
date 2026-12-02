@@ -20,7 +20,11 @@ const release = {
   assets: NAMES.map((name, i) => ({ name, url: `https://api.github.com/assets/${i}` })),
 };
 
-const signed = (names) => new Map(names.map((name) => [name, `sig of ${name}\n`]));
+const signature = (name, version = "0.31.0") =>
+  Buffer.from(
+    `untrusted comment: test\nsignature\ntrusted comment: timestamp:1\tfile:${name}\tversion:${version}\nglobal-signature`,
+  ).toString("base64");
+const signed = (names) => new Map(names.map((name) => [name, `${signature(name)}\n`]));
 const UPDATE_FILES = NAMES.filter((n) => !n.endsWith(".dmg") && n !== "latest.json");
 
 describe("updaterJson", () => {
@@ -43,7 +47,7 @@ describe("updaterJson", () => {
       "windows-x86_64-nsis",
     ]);
     expect(json.platforms["darwin-aarch64"]).toEqual({
-      signature: "sig of Task.Master_0.31.0_aarch64.app.tar.gz",
+      signature: signature("Task.Master_0.31.0_aarch64.app.tar.gz"),
       url: "https://api.github.com/assets/6",
     });
     expect(json.platforms["windows-x86_64"].url).toBe("https://api.github.com/assets/4");
@@ -56,5 +60,22 @@ describe("updaterJson", () => {
     const json = updaterJson(release, signed(files), "2026-11-25T14:00:00.000Z");
     expect(json.platforms["darwin-aarch64"]).toBeUndefined();
     expect(missingPlatforms(json)).toEqual(["darwin-aarch64"]);
+  });
+
+  it("refuses to announce a tag newer than the signed builds", () => {
+    expect(() =>
+      updaterJson({ ...release, tag_name: "v0.32.0" }, signed(UPDATE_FILES), "now"),
+    ).toThrow(/signed version 0.31.0 does not match 0.32.0/);
+  });
+
+  it("refuses a signature without a version", () => {
+    const signatures = signed(UPDATE_FILES);
+    signatures.set(
+      UPDATE_FILES[0],
+      Buffer.from(
+        "untrusted comment: test\nsignature\ntrusted comment: timestamp:1\nglobal",
+      ).toString("base64"),
+    );
+    expect(() => updaterJson(release, signatures, "now")).toThrow(/signed version missing/);
   });
 });

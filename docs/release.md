@@ -70,7 +70,7 @@ manual-only `ci.yml` stub stays. Forks can ignore the `.forgejo/` folder.
 
 ## Cutting a release
 
-For v0.35.0, use [the release notes](releases/0.35.0.md). Validate the integrated branch
+For v0.36.1, use [the release notes](releases/0.36.1.md). Validate the integrated branch
 with the same checks as CI before tagging, including `cargo fmt --all -- --check` (v0.16.0
 failed its release build on that check alone and was never published) and `pnpm biome ci .`
 over the whole repository, Markdown included (v0.17.0 and v0.27.0 stopped on a format
@@ -84,16 +84,22 @@ together with their desktops.
 1. Bump `version` in `apps/desktop/src-tauri/tauri.conf.json`, the workspace `Cargo.toml`
    and `apps/desktop/package.json` on `main`. The version must grow: the app only offers
    a release newer than itself. Regenerate `Cargo.lock` with `cargo check` so workspace
-   package versions match.
-2. `git tag -a v0.35.0 -m … && git push origin main v0.35.0`: push to GitHub (`origin`). The tag
+   package versions match. Run `node apps/desktop/scripts/release-version.mjs v0.36.1`:
+   the workflow checks these versions and every workspace lockfile entry before building.
+   A tag alone does not change the app version: v0.36.0 pointed at 0.35.0 source and the
+   updater correctly refused its signed files. Use a fresh version instead of moving a
+   published tag.
+2. `git tag -a v0.36.1 -m … && git push origin main v0.36.1`: push to GitHub (`origin`). The tag
    push starts the release; the Forgejo mirror picks both up on its next sync.
 3. The tag push starts the *release* workflow on GitHub (it did for v0.2.0 and v0.3.0;
    check `gh run list -R AlexanderJacquot/task-master -L 3`). Only if no run appears,
    start it by hand: `gh workflow run release.yml -R AlexanderJacquot/task-master --ref
-   v0.35.0`. Do not do both: two runs publish to the same release.
+   v0.36.1`. Do not do both: two runs publish to the same release.
 4. On GitHub, the *release* workflow builds Linux (.deb, .AppImage, .rpm), Windows
    (.msi, setup .exe; approve its two SignPath requests, see below) and macOS (arm64 and x86_64 .dmg), plus signed update bundles and
-   `latest.json`, and **publishes** the release (about 30–40 minutes on a cold cache).
+   `latest.json` in a draft release (about 30–40 minutes on a cold cache). The final
+   `updater-json` job checks the signed versions and every required platform, then
+   **publishes** it once all builds and signature checks pass.
    Then the `aur` job (`aur.yml`) repackages the .deb as `task-master-bin`, installs and
    checks it in an Arch container, and pushes it to the AUR (`packaging/aur/PKGBUILD`,
    ADR 018). While the AUR account is pending this job fails at the publish step by
@@ -108,8 +114,8 @@ together with their desktops.
 **Windows signing (ADR 036).** Once SignPath is set up (setup step 5), the Windows job
 sends two signing requests, the executables and then the installers. Each waits for your
 approval in SignPath (SignPath emails the approvers) and times out after two hours: keep
-an eye on the run and approve both. While they wait, the release is already published
-for Linux and macOS but has no Windows files. If a request times out or is denied,
+an eye on the run and approve both. While they wait, the release stays a draft
+until every platform is ready. If a request times out or is denied,
 re-run the Windows job. The job then checks every Authenticode signature. The NSIS
 uninstaller inside the setup stays unsigned.
 

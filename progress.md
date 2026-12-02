@@ -4,6 +4,15 @@ Running log for task-master. Read at the start of every session; update at the e
 
 ## Current milestone
 
+**Release 0.36.1** (2026-12-02): replaces v0.36.0, whose tag pointed at 0.35.0
+source, so the updater refused the signature's version. All app/workspace/lockfile
+versions now match 0.36.1; notes in `docs/releases/0.36.1.md` cover board share links
+and the server update. Desktop and server release workflows check the tag against
+source versions before building; updater metadata rejects missing or mismatched signed
+versions. Builds stay in a draft release until every platform and updater validation
+pass. The broken run was cancelled, v0.36.0 marked as a prerelease, and v0.35.0 restored
+as latest while the replacement builds.
+
 **Boards: share links** (2026-12-02, branch `feat/board-share-links`, off `main` at 0.35.0,
 ADR 046; no schema change in `tasks.sqlite`, a `share_links` table in `server.sqlite`). A view
 or edit link opens one board in a browser, a phone's too, with no account: `/b/#tms_…`.

@@ -21,7 +21,20 @@ concurrency:
   group: release-${{ github.ref }}
 
 jobs:
+  version:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6.1.0
+      - uses: actions/setup-node@v7.0.0
+        with:
+          node-version: 24
+      - name: Check release versions match the tag
+        env:
+          TAG: ${{ github.ref_name }}
+        run: node apps/desktop/scripts/release-version.mjs "$TAG"
+
   check:
+    needs: version
     uses: ./.github/workflows/ci.yml
 
   build:
@@ -244,15 +257,17 @@ jobs:
           tagName: ${{ github.ref_name }}
           releaseName: task-master ${{ github.ref_name }}
           releaseBody: |
-            Background agents can run commands: "Edit and run commands" is the default mode and runs any command as you, except sudo, forced pushes and gh repo delete; Plan only can no longer commit. Lists and boards sort by date added, latest due date or title; frames on whiteboards are named from their title; the window no longer scrolls as a whole.
+            Share a board by link: guests can view or edit it in a browser, including on a phone, without an account. Create expiring links from the board menu and revoke them there or in Settings → Sync → Shared links.
 
-            Database schema 26, unchanged from 0.34, but update your desktops and sync server together: 0.34 cannot read views saved with the new sorts. Server image: ghcr.io/alexanderjacquot/task-master-server:v0.35.0.
+            Fixes the broken v0.36.0 release: the app, installers, signed updates and endpoint now all use version 0.36.1.
 
-            Full release notes: https://github.com/AlexanderJacquot/task-master/blob/v0.35.0/docs/releases/0.35.0.md
+            Database schema 26, unchanged. Update the sync server with the app to use share links. Server image: ghcr.io/alexanderjacquot/task-master-server:v0.36.1. Reverse proxies must allow /b/ and /share/ without their own sign-in.
+
+            Full release notes: https://github.com/AlexanderJacquot/task-master/blob/v0.36.1/docs/releases/0.36.1.md
 
             Installed apps (0.2.0 and later) pick this up from Settings → About.
             New install: Windows setup .exe, macOS .dmg; Linux .deb/.rpm, or the .AppImage elsewhere.
-          releaseDraft: false
+          releaseDraft: true
           includeUpdaterJson: true
           updaterJsonPreferNsis: true
           args: ${{ matrix.args }} --config src-tauri/tauri.updater.conf.json --config src-tauri/tauri.sidecar.conf.json
@@ -291,6 +306,9 @@ jobs:
       - name: Upload latest.json
         if: ${{ !cancelled() && hashFiles('latest.json') != '' }}
         run: gh release upload "$TAG" latest.json --clobber -R "$GITHUB_REPOSITORY"
+      - name: Publish the complete release
+        if: ${{ success() && needs.build.result == 'success' }}
+        run: gh release edit "$TAG" --draft=false --latest -R "$GITHUB_REPOSITORY"
 
   # Arch Linux package task-master-bin (ADR 018), after the release is published: a failure
   # here leaves the installers and in-app updates untouched. Until the AUR_SSH_PRIVATE_KEY
@@ -298,8 +316,8 @@ jobs:
   # package, then fails on purpose at the publish step. Stable tags only: pkgver cannot
   # hold a pre-release suffix.
   aur:
-    needs: build
-    if: ${{ !cancelled() && startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-') }}
+    needs: updater-json
+    if: ${{ success() && startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-') }}
     uses: ./.github/workflows/aur.yml
     with:
       tag: ${{ github.ref_name }}
