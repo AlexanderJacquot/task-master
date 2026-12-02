@@ -1,7 +1,18 @@
 import type { BoardElement } from "../../../lib/types";
 import { attachable, distanceToRoute, drawnRouteBox, type Route, routeOf } from "./connector";
 import { LABEL_WIDTH } from "./draw";
-import { bounds, contains, hits, inflate, type Point, type Rect, toLocal, union } from "./geometry";
+import {
+  bounds,
+  contains,
+  FRAME_TITLE,
+  hits,
+  hitsTitle,
+  inflate,
+  type Point,
+  type Rect,
+  toLocal,
+  union,
+} from "./geometry";
 import { widestOf } from "./ink";
 import { SpatialIndex } from "./spatial";
 
@@ -15,7 +26,9 @@ export function compareZ(a: BoardElement, b: BoardElement): number {
 function drawnBounds(e: BoardElement): Rect {
   if (e.kind === "stroke") return inflate(bounds(e), widestOf(e) / 2 + 1);
   const around = inflate(bounds(e), (e.stroke_width ?? 2) / 2 + 1);
-  if (e.kind === "frame") return { ...around, y: around.y - 28, h: around.h + 28 };
+  if (e.kind === "frame") {
+    return { ...around, y: around.y - FRAME_TITLE, h: around.h + FRAME_TITLE };
+  }
   return around;
 }
 
@@ -175,7 +188,7 @@ export class Scene {
   }
 
   private hits(e: BoardElement, p: Point, tolerance: number): boolean {
-    if (e.kind !== "connector") return hits(e, p, tolerance);
+    if (e.kind !== "connector") return hits(e, p, tolerance) || hitsTitle(e, p);
     return distanceToRoute(this.routeOf(e), p) <= tolerance + (e.stroke_width ?? 2) / 2;
   }
 

@@ -25,6 +25,7 @@ import {
   Minus,
   MousePointer2,
   Pen,
+  Pencil,
   Plus,
   RectangleHorizontal,
   Slash,
@@ -597,6 +598,11 @@ export function ContextBar({
           onClick={() => board.onOpen?.(lone)}
         >
           <SquareArrowOutUpRight size={15} />
+        </ToolButton>
+      )}
+      {lone?.kind === "frame" && !lone.locked && (
+        <ToolButton label="Rename frame" keys="Enter" onClick={() => board.edit(lone.id)}>
+          <Pencil size={15} />
         </ToolButton>
       )}
       <TaskMenus selected={selected} onDone={onDone} />

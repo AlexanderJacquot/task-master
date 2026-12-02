@@ -86,6 +86,7 @@ export function TextEditor({
         ref={ref}
         value={text}
         aria-label={frame ? "Frame name" : "Text"}
+        placeholder={frame ? "Frame name" : undefined}
         maxLength={10_000}
         spellCheck={false}
         onChange={(e) => {

@@ -1305,7 +1305,7 @@ export class BoardController {
       e.frame_id = this.scene.frameAt(centerOf(bounds(e)), new Set())?.id ?? null;
     }
     this.tool = "select";
-    this.create(e, kind === "sticky" || kind === "text");
+    this.create(e, kind !== "shape");
   }
 }
 

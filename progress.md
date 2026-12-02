@@ -4,6 +4,14 @@ Running log for task-master. Read at the start of every session; update at the e
 
 ## Current milestone
 
+**Boards: naming a frame** (2026-12-01, branch `worktree-fix-frame-title`, not on `main`). The
+name editor only opened from a frame's 5 px border. Now a new frame asks for its name, its
+name (or the space above its left corner when unnamed) selects it and opens the editor on a double
+click (`hitsTitle`; connectors and the eraser are unaffected), and the selection's bar has
+"Rename frame". Tests are written (`controller.test.ts`, `boards.test.tsx`). **Not run yet**:
+Vitest, tsc, biome, clippy, cargo test (the session could not run commands); not tried in the
+Tauri app.
+
 **Release 0.34.0** (2026-11-30, on `main`, tag `v0.34.0`; notes
 `docs/releases/0.34.0.md`): the entries below for the feedback items (PR 3) and boards, W1 to
 W9 (PR 4), now on `main`. **Schema 26**: the sync server must be updated with the app. Left
