@@ -12,6 +12,15 @@ source versions before building; updater metadata rejects missing or mismatched 
 versions. Builds stay in a draft release until every platform and updater validation
 pass. The broken run was cancelled, v0.36.0 marked as a prerelease, and v0.35.0 restored
 as latest while the replacement builds.
+Published v0.36.1 as latest after all eight version, CI and installer jobs passed;
+the matching server image also passed. The tag run's finalization hit a 404 because
+GitHub's release-by-tag endpoint excludes drafts. Fixed discovery on `main` to list
+releases (including drafts, with pagination), tested it, then finalized the existing
+draft with the fixed script; the original run still shows that failure and AUR was
+skipped. Verified the public endpoint's 11 platform entries and cryptographically
+verified all seven update files and their signed version against the app's public
+key: all 0.36.1. Local checks: fmt, clippy, cargo check, 603 Rust tests, biome,
+typecheck, 1,007 JS tests; the final draft-lookup fix passed all 13 release tests.
 
 **Boards: share links** (2026-12-02, branch `feat/board-share-links`, off `main` at 0.35.0,
 ADR 046; no schema change in `tasks.sqlite`, a `share_links` table in `server.sqlite`). A view
