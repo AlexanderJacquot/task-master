@@ -187,6 +187,23 @@ describe("the board page", () => {
     await waitFor(() => expect(row.getAttribute("aria-current")).toBe("true"));
   });
 
+  it("renames a frame from the selection's bar", async () => {
+    const b = board();
+    const frame = makeElement(b.id, "frame", { x: 0, y: 0, w: 400, h: 300 }, "Zz");
+    const { executed } = await renderApp(
+      `/board/${b.id}`,
+      { boards: [b] },
+      { boardElements: async () => ({ elements: [frame], comments: [], head: 1 }) },
+    );
+    await screen.findByRole("button", { name: "Frames 1" });
+    fireEvent.keyDown(window, { key: "a", ctrlKey: true });
+    fireEvent.click(await screen.findByRole("button", { name: "Rename frame" }));
+    const name = await screen.findByRole("textbox", { name: "Frame name" });
+    fireEvent.change(name, { target: { value: "Week 1" } });
+    fireEvent.keyDown(name, { key: "Enter" });
+    await waitFor(() => expect(JSON.stringify(executed)).toContain('"Week 1"'));
+  });
+
   it("puts dropped images on the board in one step, and refuses other files", async () => {
     const b = board();
     const storeFile = async (path: string) => ({

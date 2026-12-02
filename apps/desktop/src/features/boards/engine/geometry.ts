@@ -138,6 +138,20 @@ export function hits(e: BoardElement, p: Point, tolerance: number): boolean {
   }
 }
 
+/** Room above a frame for its name, in world units. */
+export const FRAME_TITLE = 28;
+/** Where an unnamed frame can be clicked to name it. */
+const UNNAMED_WIDTH = 120;
+
+/** Whether a world point is on a frame's name, or where it would be. About as wide as it. */
+export function hitsTitle(e: BoardElement, p: Point): boolean {
+  if (e.kind !== "frame") return false;
+  const q = toLocal(e, p);
+  const letters = e.text?.trim().length ?? 0;
+  const width = Math.min(e.w, Math.max(UNNAMED_WIDTH, letters * (e.font_size ?? 16) * 0.6));
+  return q.x >= 0 && q.x <= width && q.y >= -FRAME_TITLE && q.y <= 0;
+}
+
 /** Where an anchor of an element's box is (as `boards/connector.rs` in the core). */
 export function anchorPoint(
   e: Rect & { rotation: number },

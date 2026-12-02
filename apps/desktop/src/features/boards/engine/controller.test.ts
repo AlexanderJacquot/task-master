@@ -656,6 +656,36 @@ describe("creating", () => {
     expect(t.log[1]?.add?.[0]?.frame_id).toBe(frame.id);
   });
 
+  it("asks for a new frame's name, and keeps the frame without one", () => {
+    const t = board([]);
+    t.c.setTool("frame");
+    t.drag([100, 100], [400, 400]);
+    const id = t.log[0]?.add?.[0]?.id as string;
+    expect(t.c.editing).toEqual({ id, fresh: true });
+    t.c.writeText("", true);
+    expect(t.c.editing).toBeNull();
+    expect(t.scene.size).toBe(1);
+    expect(t.log).toHaveLength(1);
+  });
+
+  it("names a frame with a double click above it", () => {
+    const frame = el({ kind: "frame", x: 200, y: 200, w: 300, h: 300, rank: "Zz" });
+    const t = board([frame]);
+    t.click(220, 185);
+    expect([...t.c.selection]).toEqual([frame.id]);
+    t.c.doubleClick(t.at(220, 185));
+    expect(t.c.editing?.id).toBe(frame.id);
+    t.c.writeText("Ideas", true);
+    expect(t.get(frame.id).text).toBe("Ideas");
+    // Beside the name and well above it the board is still empty.
+    t.click(480, 185);
+    expect(t.c.selection.size).toBe(0);
+    t.click(220, 150);
+    expect(t.c.selection.size).toBe(0);
+    // Connectors keep to the border.
+    expect(t.scene.attachAt({ x: 220, y: 185 }, 5)).toBeNull();
+  });
+
   it("removes a text nothing was typed in, and grows one with its lines", () => {
     const t = board([]);
     t.c.doubleClick(t.at(300, 300));
