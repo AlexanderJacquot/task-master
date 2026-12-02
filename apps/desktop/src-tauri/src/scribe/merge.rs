@@ -4,9 +4,12 @@
 //! whose turn overlaps it most (or the nearest one), and voices are numbered `s1`, `s2`, …
 //! in the order they first speak. Words are grouped into segments per speaker, cut at
 //! pauses and in long monologues at a sentence end. Without headphones the others' voices
-//! leak into the microphone: a microphone segment whose words mostly match words said on
-//! the computer's sound at the same time is that echo, and is dropped.
+//! leak into the microphone, filling the pauses between my own words. That echo is dropped
+//! word by word, by matching runs of microphone words with the computer's sound
+//! ([`without_echo`]); then a remaining microphone segment whose words mostly match words
+//! said on the computer's sound at the same time is dropped too.
 
+use std::cmp::Reverse;
 use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
@@ -49,6 +52,18 @@ const NEAREST_TURN_MS: i64 = 1_000;
 const ECHO_WINDOW_MS: i64 = 700;
 /// A microphone segment with at least this share of echoed words is dropped.
 const ECHO_SHARE: f32 = 0.6;
+/// This many words in a row, the same on both tracks, are echo.
+const ECHO_RUN: usize = 3;
+/// Whisper times the same word differently on the two tracks: in a run, the microphone's
+/// word may start this much before the computer's…
+const ECHO_EARLY_MS: i64 = 1_000;
+/// … or this much after it (3 s seen on a real call).
+const ECHO_LATE_MS: i64 = 5_000;
+/// Runs count as echo only when at least this share of the computer's words came back
+/// through the microphone; on headphones a run is someone repeating what was said.
+const ECHO_PRESENT: f32 = 0.25;
+/// Up to this many microphone words between two runs can be echo heard differently.
+const ECHO_GAP_WORDS: usize = 6;
 
 /// Lowercase letters and digits only, for comparing words.
 fn normalized(word: &str) -> String {
@@ -184,6 +199,114 @@ fn group(words: &[(Word, String)]) -> Vec<Segment> {
     out
 }
 
+/// The words that compare as something, with their index in `words`.
+fn comparable(words: &[Word]) -> Vec<(usize, String)> {
+    words
+        .iter()
+        .enumerate()
+        .map(|(i, w)| (i, normalized(&w.text)))
+        .filter(|(_, n)| !n.is_empty())
+        .collect()
+}
+
+/// The microphone's words without the others' voices it picked up from the speakers.
+///
+/// Runs of at least [`ECHO_RUN`] words said on both tracks are echo. Each of the computer's
+/// words is matched once, so repeating what someone said stays: the echo comes first.
+/// Words between two runs are echo too when the computer's sound also has words there that
+/// are partly the same, or just as few (the same speech, heard differently); words the
+/// computer's sound has no room for are mine.
+fn without_echo(mic_words: &[Word], system_words: &[Word]) -> Vec<Word> {
+    let mic = comparable(mic_words);
+    let system = comparable(system_words);
+    let mut positions: HashMap<&str, Vec<usize>> = HashMap::new();
+    for (j, (_, text)) in system.iter().enumerate() {
+        positions.entry(text.as_str()).or_default().push(j);
+    }
+    // How long after the computer's word `j` the microphone's word `i` starts.
+    let late = |i: usize, j: usize| {
+        mic_words[mic[i].0].start_ms - system_words[system[j].0].start_ms
+    };
+
+    let mut used = vec![false; system.len()];
+    // Matched words, as (microphone, computer) positions, in the microphone's order.
+    let mut matches: Vec<(usize, usize)> = Vec::new();
+    let mut i = 0;
+    while i < mic.len() {
+        let run = |j: usize| {
+            (0..(mic.len() - i).min(system.len() - j))
+                .take_while(|&k| {
+                    !used[j + k]
+                        && mic[i + k].1 == system[j + k].1
+                        && (-ECHO_EARLY_MS..=ECHO_LATE_MS).contains(&late(i + k, j + k))
+                })
+                .count()
+        };
+        let best = positions
+            .get(mic[i].1.as_str())
+            .into_iter()
+            .flatten()
+            .map(|&j| (run(j), j))
+            // "Yeah, yeah, yeah" on both sides is two people agreeing.
+            .filter(|&(n, _)| n >= ECHO_RUN && mic[i..i + n].iter().any(|w| w.1 != mic[i].1))
+            .max_by_key(|&(n, j)| (n, Reverse(late(i, j).abs())));
+        match best {
+            Some((n, j)) => {
+                for k in 0..n {
+                    used[j + k] = true;
+                    matches.push((i + k, j + k));
+                }
+                i += n;
+            }
+            None => i += 1,
+        }
+    }
+    if (matches.len() as f32) < ECHO_PRESENT * system.len() as f32 {
+        return mic_words.to_vec();
+    }
+
+    let mut echo = vec![false; mic_words.len()];
+    for &(i, _) in &matches {
+        echo[mic[i].0] = true;
+    }
+    for pair in matches.windows(2) {
+        let ((i1, j1), (i2, j2)) = (pair[0], pair[1]);
+        let mine = i2 - i1 - 1;
+        if mine == 0 || mine > ECHO_GAP_WORDS || j2 <= j1 + 1 {
+            continue;
+        }
+        let theirs = j2 - j1 - 1;
+        let mut from = j1 + 1;
+        let mut common = 0;
+        for word in &mic[i1 + 1..i2] {
+            if let Some(j) = (from..j2).find(|&j| system[j].1 == word.1) {
+                common += 1;
+                from = j + 1;
+            }
+        }
+        let misheard = mine <= 2 && mine <= theirs && theirs <= mine + 1;
+        let partly = common * 2 >= mine && mine <= theirs + 1 && theirs <= 2 * ECHO_GAP_WORDS;
+        if misheard || partly {
+            for word in &mic[i1 + 1..i2] {
+                echo[word.0] = true;
+            }
+        }
+    }
+
+    let mut kept = Vec::with_capacity(mic_words.len());
+    let mut dropped = false;
+    for (word, is_echo) in mic_words.iter().zip(echo) {
+        // Punctuation goes with the word before it.
+        if !normalized(&word.text).is_empty() {
+            dropped = is_echo;
+        }
+        if !dropped {
+            kept.push(word.clone());
+        }
+    }
+    kept
+}
+
 /// Whether most words of a microphone segment were said on the computer's sound at the
 /// same time.
 fn is_echo(segment: &Segment, mic_words: &[Word], system_words: &[Word]) -> bool {
@@ -210,13 +333,14 @@ fn is_echo(segment: &Segment, mic_words: &[Word], system_words: &[Word]) -> bool
 /// The transcript of a recording: the microphone's words (me), the computer sound's words
 /// and its speaker turns. `system_words` is empty when only the microphone was recorded.
 pub fn merge(mic_words: &[Word], system_words: &[Word], turns: &[Turn]) -> Vec<Segment> {
-    let mic: Vec<(Word, String)> = mic_words
+    let my_words = without_echo(mic_words, system_words);
+    let mic: Vec<(Word, String)> = my_words
         .iter()
         .map(|w| (w.clone(), "me".to_owned()))
         .collect();
     let mut mine = group(&mic);
     if !system_words.is_empty() {
-        mine.retain(|s| !is_echo(s, mic_words, system_words));
+        mine.retain(|s| !is_echo(s, &my_words, system_words));
     }
 
     // Diarization ids in order of first appearance become s1, s2, …
@@ -370,6 +494,63 @@ mod tests {
         // Microphone only: nothing to compare against, nothing dropped.
         let out = merge(&mic, &[], &[]);
         assert_eq!(out.len(), 2);
+    }
+
+    fn mine(segments: &[Segment]) -> Vec<String> {
+        segments
+            .iter()
+            .filter(|s| s.speaker == "me")
+            .map(|s| s.text.clone())
+            .collect()
+    }
+
+    #[test]
+    fn echo_around_my_own_words_is_dropped_and_they_stay() {
+        // Timed a second late on the microphone, with no pause around my reply: one long
+        // microphone segment, as on a laptop's speakers.
+        let mut system = words(1_000, "They are in order of importance.");
+        system.extend(words(5_000, "And then comes the alphabetical order."));
+        let mut mic = words(2_000, "They are in order of importance.");
+        mic.extend(words(4_000, "Yeah. For sure."));
+        mic.extend(words(6_000, "and then comes the alphabetical order"));
+        let out = merge(&mic, &system, &[turn(900, 7_000, 0)]);
+        assert_eq!(
+            lines(&out),
+            vec![
+                ("s1".into(), "They are in order of importance.".into()),
+                ("me".into(), "Yeah. For sure.".into()),
+                ("s1".into(), "And then comes the alphabetical order.".into()),
+            ]
+        );
+    }
+
+    #[test]
+    fn echo_heard_differently_on_the_microphone_is_dropped() {
+        let system = words(1_000, "People look for generation return even when unknown.");
+        let mic = words(1_900, "People look for Gervais Chambertin even when unknown.");
+        let out = merge(&mic, &system, &[turn(900, 3_500, 0)]);
+        assert!(mine(&out).is_empty(), "{out:?}");
+    }
+
+    #[test]
+    fn repeating_what_someone_said_is_kept() {
+        // On speakers: the echo is dropped, my repetition right after it is not.
+        let system = words(1_000, "The code is two B E Y C.");
+        let mut mic = words(1_200, "The code is two B E Y C.");
+        mic.extend(words(3_900, "Two B E Y C, right?"));
+        let out = merge(&mic, &system, &[turn(900, 3_400, 0)]);
+        assert_eq!(mine(&out), vec!["Two B E Y C, right?".to_owned()]);
+
+        // On headphones: no echo in the recording, so nothing of mine is taken for it.
+        let mut system = system;
+        system.extend(words(
+            10_000,
+            "This long answer never reaches my microphone because I wear headphones during \
+             every call we have on Monday mornings at work",
+        ));
+        let mic = words(3_700, "Two B E Y C, right?");
+        let out = merge(&mic, &system, &[turn(900, 17_000, 0)]);
+        assert_eq!(mine(&out), vec!["Two B E Y C, right?".to_owned()]);
     }
 
     #[test]

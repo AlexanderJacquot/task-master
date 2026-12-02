@@ -40,6 +40,12 @@ click (`hitsTitle`; connectors and the eraser are unaffected), and the selection
 Vitest, tsc, biome, clippy, cargo test (the session could not run commands); not tried in the
 Tauri app.
 
+**Scribe: the others' voices under "Me" on a Mac's speakers** (2026-12-01, branch
+`worktree-fix-scribe-echo`). Echo is now removed word by word (`scribe/merge.rs`
+`without_echo`, ADR 026 "Echo, word by word"), with tests. **Not compiled, linted or tested**:
+the session could not run cargo. Not tried on a real recording: transcribe the meeting of
+2026-11-27 again and compare. What else it showed is under Later.
+
 **Release 0.34.0** (2026-11-30, on `main`, tag `v0.34.0`; notes
 `docs/releases/0.34.0.md`): the entries below for the feedback items (PR 3) and boards, W1 to
 W9 (PR 4), now on `main`. **Schema 26**: the sync server must be updated with the app. Left
@@ -3384,6 +3390,11 @@ Verified locally: all checks pass; the app creates and migrates its DB on first 
   together does not use a plan's 5-hour window in minutes.
 - Agents: Claude Code 2.1.329's `--help` lists `manual` and `dontAsk`, no longer `default`,
   as permission modes; "Ask first" still passes `default`, which works.
+
+- Scribe, from the meeting of 2026-11-27: (1) propose echo cancellation on the microphone's
+  audio before transcription; (2) the same words are up to 3 s later on the microphone:
+  whisper's timing or the recorder's alignment, not known which; (3) one remote person came
+  out as 15 voices.
 - Startup JavaScript: load Calendar, Roadmap, Metrics, Scribe and Settings on demand in
   `router.tsx` (about 590 KB gzipped loads at launch without boards). Measure before and after.
 - Scribe: recognise a voice across meetings (name Ada once, find her next week). Needs the

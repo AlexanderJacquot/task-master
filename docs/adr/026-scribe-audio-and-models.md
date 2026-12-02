@@ -93,10 +93,24 @@ crates for this are in the tree yet.
   within two words of a sentence end to that end (whisper's times are least sure at pauses,
   people rarely hand over mid-sentence). Echo of the others in the microphone (no
   headphones) is dropped when most of a microphone segment's words were said on the
-  computer's sound at the same time.
+  computer's sound at the same time (extended 2026-12-01, below).
 - **Tried on real speech** (WSL, Linux build of the engines, `tiny` model): two synthesized
   voices on the computer's sound and one on the microphone, 33 s + 40 s, transcribed in 5 s
   of CPU; every line had the right speaker and started within 0.2 s of the truth
   (`pipeline.rs` ignored test `real_models_transcribe_a_recording`). Not run on Windows or
   macOS hardware, nor with Metal.
+
+## Echo, word by word (2026-12-01)
+
+On a Mac's own speakers the rule above let most of the echo through as "Me": the echo fills
+the pauses, so a microphone segment mixes it with the user's words, and whisper times and
+spells the same speech differently on the two tracks. `merge.rs` (`without_echo`) now
+compares words before grouping them: runs of three or more words said on both tracks (from
+1 s before to 5 s after; a lag of 3 s was seen) are echo, and so are the few words between two runs where the
+computer's sound has a similar number of words (misheard). Each of the computer's words is
+matched once, so repeating what someone said is kept, and nothing is dropped unless a
+quarter of the computer's words came back through the microphone (so not on headphones).
+The segment rule still runs on what is left. Limits: a one- or two-word reply said over
+the others can be lost with the echo; echo the microphone hears very differently stays. The
+audio itself is unchanged: no echo cancellation, which would be a decision of its own.
 
