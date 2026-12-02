@@ -709,7 +709,9 @@ function ViewBody({
           </div>
         </header>
         {details}
-        {showingNotes && <div className="min-h-0 flex-1 px-10 pt-2 pb-8">{notes}</div>}
+        {showingNotes && (
+          <div className="min-h-0 flex-1 overflow-y-auto px-10 pt-2 pb-8">{notes}</div>
+        )}
         {!showingNotes && filtersShown && (
           <FilterBar
             filter={display.filter}

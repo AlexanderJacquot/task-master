@@ -332,12 +332,15 @@ function ZoomRegion({
   );
 }
 
-/** The window's content under the optional title bar. */
+/**
+ * The window's content under the optional title bar. Clipped, not `overflow-hidden`: a hidden
+ * box still scrolls when focus or scrollIntoView lands past its edge, moving the whole UI.
+ */
 function Framed({ titleBar, children }: { titleBar: React.ReactNode; children: React.ReactNode }) {
   return (
-    <div className="tex-canvas flex h-full flex-col overflow-hidden bg-canvas">
+    <div className="tex-canvas flex h-full flex-col overflow-clip bg-canvas">
       {titleBar}
-      <div className="flex min-h-0 flex-1 overflow-hidden">{children}</div>
+      <div className="flex min-h-0 flex-1 overflow-clip">{children}</div>
     </div>
   );
 }

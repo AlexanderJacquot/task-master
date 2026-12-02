@@ -281,6 +281,17 @@ body,
   height: 100%;
 }
 
+/* The window never scrolls, only panes inside it: `overscroll-behavior` stops the macOS
+   webview rubber-banding the whole page, and `clip` (unlike `hidden`) also refuses scrolls
+   from focus and scrollIntoView. The root is `hidden`: on the viewport `clip` acts the same. */
+html {
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+body {
+  overflow: clip;
+}
+
 body {
   @apply bg-canvas font-sans text-ink antialiased;
   font-size: 14.5px;

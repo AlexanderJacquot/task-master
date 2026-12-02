@@ -782,7 +782,7 @@ export function SettingsPage() {
       <div className="flex min-h-0 flex-1 flex-col md:flex-row">
         <nav
           aria-label="Settings categories"
-          className="flex shrink-0 gap-1 overflow-x-auto border-b border-line px-10 pb-2 md:w-52 md:flex-col md:overflow-visible md:border-b-0 md:pt-6 md:pr-2 md:pb-0"
+          className="flex shrink-0 gap-1 overflow-x-auto border-b border-line px-10 pb-2 md:w-52 md:flex-col md:overflow-y-auto md:border-b-0 md:pt-6 md:pr-2 md:pb-0"
         >
           {SETTINGS_CATEGORIES.map((c) => (
             <button

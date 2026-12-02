@@ -4,6 +4,17 @@ Running log for task-master. Read at the start of every session; update at the e
 
 ## Current milestone
 
+**The window no longer scrolls as a whole** (2026-12-01, branch `worktree-fix-ui-scroll`).
+`Framed` (`Layout.tsx`) was `overflow-hidden`, which focus and scrollIntoView still scroll, and
+`html`/`body` had no overflow or overscroll rule (the macOS webview can rubber-band the page).
+Now `html` is hidden without overscroll, `body` and `Framed` are clipped. Panes that overflowed
+the window, so would be cut: the calendar's week grid (`TimeGrid`, `min-w-0`; Sunday was cut at
+1280px), Settings' category list in a short window and the epic page's Notes layout (both
+scroll now). Checked: biome, tsc, Vitest, clippy, cargo test; the showcase in Chromium, where a
+forced focus below the fold scrolled the frame with the old rules and nothing with the new,
+and no page overflows at 800×500. **Not tried in the Tauri app nor any WebKit**: the
+rubber-band cause is unconfirmed.
+
 **Release 0.34.0** (2026-11-30, on `main`, tag `v0.34.0`; notes
 `docs/releases/0.34.0.md`): the entries below for the feedback items (PR 3) and boards, W1 to
 W9 (PR 4), now on `main`. **Schema 26**: the sync server must be updated with the app. Left

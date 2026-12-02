@@ -108,7 +108,7 @@ export function TimeGrid({
   }, [firstProposalId]);
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       {/* Day headers and all-day lanes share the grid's scrollbar gutter, so columns line up. */}
       <div className="flex border-b border-line [scrollbar-gutter:stable] overflow-y-hidden">
         <div className={GUTTER} />
