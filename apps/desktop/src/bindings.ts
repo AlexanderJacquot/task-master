@@ -169,6 +169,15 @@ export const commands = {
 	 *  first), then syncs so the server and the other devices drop it too.
 	 */
 	purgeFiles: (hashes: string[]) => typedError<PurgeReport, CommandError>(__TAURI_INVOKE("purge_files", { hashes })),
+	/**  The links of `board_id`, or of every board this device's token reaches; newest first. */
+	shareLinks: (boardId: string | null) => typedError<ShareLink_Serialize[], CommandError>(__TAURI_INVOKE("share_links", { boardId })),
+	/**
+	 *  Makes a link. A board made a moment ago may not be on the server yet: then this device
+	 *  syncs first and asks again.
+	 */
+	createShareLink: (link: NewShareLink_Deserialize) => typedError<IssuedShareLink_Serialize, CommandError>(__TAURI_INVOKE("create_share_link", { link })),
+	/**  Revokes a link: it stops opening at once, and pages showing it stop following. */
+	revokeShareLink: (id: string) => typedError<null, CommandError>(__TAURI_INVOKE("revoke_share_link", { id })),
 	/**
 	 *  Stops syncing and forgets the server and its token. Local data stays; joining again
 	 *  later sends everything again (the server ignores what it has).
@@ -2040,6 +2049,31 @@ export type ImportSummary_Serialize = {
 	missing_files: number,
 };
 
+/**  A link just made, with its token: shown once. */
+export type IssuedShareLink = IssuedShareLink_Serialize | IssuedShareLink_Deserialize;
+
+/**  A link just made, with its token: shown once. */
+export type IssuedShareLink_Deserialize = {
+	link: ShareLink_Deserialize,
+	token: string,
+	/**
+	 *  The page that opens it, when the server knows its public address
+	 *  (`TM_PUBLIC_URL`); otherwise the device builds it from the server's address.
+	 */
+	url?: string | null,
+};
+
+/**  A link just made, with its token: shown once. */
+export type IssuedShareLink_Serialize = {
+	link: ShareLink_Serialize,
+	token: string,
+	/**
+	 *  The page that opens it, when the server knows its public address
+	 *  (`TM_PUBLIC_URL`); otherwise the device builds it from the server's address.
+	 */
+	url: string | null,
+};
+
 export type JobState = 
 /**  Waiting for another transcription, a recording or the compression to finish. */
 "queued" | "running" | "failed";
@@ -2905,6 +2939,23 @@ export type NewSegment_Serialize = {
 	text: string,
 };
 
+/**  A link to make (`POST /share/links`). */
+export type NewShareLink = NewShareLink_Serialize | NewShareLink_Deserialize;
+
+/**  A link to make (`POST /share/links`). */
+export type NewShareLink_Deserialize = {
+	board_id: string,
+	mode: ShareMode,
+	expires_at?: number | null,
+};
+
+/**  A link to make (`POST /share/links`). */
+export type NewShareLink_Serialize = {
+	board_id: string,
+	mode: ShareMode,
+	expires_at: number | null,
+};
+
 export type NewStatus = NewStatus_Serialize | NewStatus_Deserialize;
 
 export type NewStatus_Deserialize = {
@@ -3623,6 +3674,42 @@ export type SessionState = "running" |
  *  server).
  */
 "desktop";
+
+/**  A share link as its owner sees it (never its token, which only its hash is kept of). */
+export type ShareLink = ShareLink_Serialize | ShareLink_Deserialize;
+
+/**  A share link as its owner sees it (never its token, which only its hash is kept of). */
+export type ShareLink_Deserialize = {
+	id: string,
+	board_id: string,
+	mode: ShareMode,
+	/**  The device token that made it, by name. */
+	created_by: string,
+	created_at: number,
+	/**  No longer opens after this; `None`: until revoked. */
+	expires_at?: number | null,
+	last_used_at?: number | null,
+};
+
+/**  A share link as its owner sees it (never its token, which only its hash is kept of). */
+export type ShareLink_Serialize = {
+	id: string,
+	board_id: string,
+	mode: ShareMode,
+	/**  The device token that made it, by name. */
+	created_by: string,
+	created_at: number,
+	/**  No longer opens after this; `None`: until revoked. */
+	expires_at: number | null,
+	last_used_at: number | null,
+};
+
+/**  What a share link lets its holder do. */
+export type ShareMode = 
+/**  See the board and follow its changes. */
+"view" | 
+/**  Also draw, add, move, restyle and remove elements (no cards, no images). */
+"edit";
 
 /**
  *  How an event shows to people who look at the calendar, as Outlook's "Show as" (ADR

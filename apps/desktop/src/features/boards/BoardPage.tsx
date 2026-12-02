@@ -115,6 +115,7 @@ function loadPens(board: BoardController) {
 }
 
 const ExportDialog = lazy(() => import("./ExportDialog"));
+const ShareLinkDialog = lazy(() => import("./ShareLinkDialog"));
 
 /** Pins of one's own boards. */
 const PERSONAL_PIN = "#2563eb";
@@ -190,6 +191,8 @@ export default function BoardPage({
   const team = useStoreState((s) => s.teamIds[boardId] === true);
   const [canvas, setCanvas] = useState<LiveCanvas | null>(null);
   const [exporting, setExporting] = useState(false);
+  const [linking, setLinking] = useState(false);
+  const syncs = useApi().sync !== undefined;
   const shareable = useStoreState((s) => s.team !== null && !s.teamIds[boardId]);
   const status = useStoreState((s) => (s.board?.id === boardId ? s.board.status : "loading"));
   useEffect(() => {
@@ -251,8 +254,18 @@ export default function BoardPage({
           onCopyLink={() => void copyLink(store, boardId)}
           onExport={() => setExporting(true)}
           {...(shareable && { onShare: () => shareToTeam("board", boardId) })}
+          {...(syncs && { onShareLink: () => setLinking(true) })}
         />
       </header>
+      {linking && (
+        <Suspense fallback={null}>
+          <ShareLinkDialog
+            boardId={boardId}
+            title={boardTitle(board)}
+            onClose={() => setLinking(false)}
+          />
+        </Suspense>
+      )}
       {status === "ready" ? (
         <BoardCanvas
           boardId={boardId}
@@ -313,6 +326,7 @@ function BoardMenu({
   onCopyLink,
   onExport,
   onShare,
+  onShareLink,
 }: {
   background: BoardBackground;
   onBackground(background: BoardBackground): void;
@@ -325,6 +339,8 @@ function BoardMenu({
   onCopyLink(): void;
   onExport(): void;
   onShare?(): void;
+  /** Share links on the sync server (ADR 046); absent without one. */
+  onShareLink?(): void;
 }) {
   return (
     <DropdownMenu.Root modal={false}>
@@ -370,6 +386,11 @@ function BoardMenu({
           {onShare && (
             <DropdownMenu.Item className={MENU_ITEM} onSelect={onShare}>
               Share to team
+            </DropdownMenu.Item>
+          )}
+          {onShareLink && (
+            <DropdownMenu.Item className={MENU_ITEM} onSelect={onShareLink}>
+              Share by link…
             </DropdownMenu.Item>
           )}
         </DropdownMenu.Content>

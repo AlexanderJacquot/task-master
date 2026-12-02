@@ -23,7 +23,9 @@ The full plan is in docs/plan.md. Architecture decisions are in docs/adr/.
   transcript reads `meeting_transcript` and `search_transcripts`, roadmap images
   (`roadmap_svg` draws one in the core, `save_image` writes a PNG or SVG; ADR 034), and the
   board reads `board_elements`, `board_changes`, `boards_showing` and `search_boards` (ADR 043),
-  the moves to the team `share_project` and `share_board` (ADR 033, ADR 043), and the live
+  the moves to the team `share_project` and `share_board` (ADR 033, ADR 043), board share
+  links on the sync server (`share_links`, `create_share_link`, `revoke_share_link`;
+  ADR 046), and the live
   layer of the open team board (`live_join`, `live_send`, `live_leave`, event `live-update`;
   nothing of it is stored; ADR 043).
 - apps/desktop/src/bindings.ts is generated. Never edit it by hand.

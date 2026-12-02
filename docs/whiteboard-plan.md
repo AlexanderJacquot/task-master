@@ -477,6 +477,8 @@ voting dots), instantiated by `CreateBoardFromTemplate` with fresh ids and snaps
 
 ## 11. Designed for later: browser render and share links
 
+Built as ADR 046 (2026-12-02), with the departures it lists.
+
 Not built now, but nothing in W1–W9 may block it:
 
 1. **Engine without the app** (5.1): a separate Vite entry can bundle the engine and a

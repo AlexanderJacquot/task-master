@@ -2,7 +2,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import type { Api, SyncApi } from "../../lib/api";
-import type { AuthMode, SyncStatus } from "../../lib/types";
+import type { AuthMode, ShareLink, SyncStatus } from "../../lib/types";
 import { StoreProvider } from "../../store/context";
 import { createTaskStore } from "../../store/store";
 import { fakeParse, snapshot } from "../../test/fixtures";
@@ -29,10 +29,12 @@ const EMPTY: SyncStatus = {
 /** A fake server behind the sync API: `auth` decides what connecting needs. */
 function fakeSync(
   auth: AuthMode,
-  opts: { serverEmpty?: boolean; start?: Partial<SyncStatus> } = {},
+  opts: { serverEmpty?: boolean; start?: Partial<SyncStatus>; links?: ShareLink[] } = {},
 ) {
   let status: SyncStatus = { ...EMPTY, ...opts.start };
   const calls: string[] = [];
+  /** The server's share links (ADR 046), as Settings lists and revokes them. */
+  let links: ShareLink[] = opts.links ?? [];
   let listener: ((s: SyncStatus) => void) | null = null;
   const update = (patch: Partial<SyncStatus>) => {
     status = { ...status, ...patch };
@@ -77,6 +79,18 @@ function fakeSync(
       return () => {
         listener = null;
       };
+    },
+    shareLinks: async () => {
+      calls.push("links");
+      return links;
+    },
+    createShareLink: async () => {
+      throw new Error("not used");
+    },
+    revokeShareLink: async (id) => {
+      calls.push(`revoke ${id}`);
+      links = links.filter((l) => l.id !== id);
+      return null;
     },
   };
   return { api, calls, push: (patch: Partial<SyncStatus>) => listener?.(update(patch)) };
@@ -224,5 +238,45 @@ describe("sync settings", () => {
     await waitFor(() => expect(sync.calls).toContain("sync"));
     fireEvent.click(screen.getByRole("button", { name: "Disconnect" }));
     expect(await screen.findByLabelText("Server address")).toBeTruthy();
+  });
+
+  it("lists the server's share links and revokes one after asking", async () => {
+    const links: ShareLink[] = [
+      {
+        id: "l1",
+        board_id: "gone",
+        mode: "edit",
+        created_by: "laptop",
+        created_at: Date.now() - 3_600_000,
+        expires_at: null,
+        last_used_at: null,
+      },
+    ];
+    const sync = fakeSync("none", {
+      start: { configured: true, url: "https://tasks.example.org", auth: "none", joined: true },
+      links,
+    });
+    renderWith(sync.api);
+    // The list is loaded lazily: the first import is slow in a test run.
+    expect(
+      await screen.findByText("A board not on this device · edit link", {}, { timeout: 5000 }),
+    ).toBeTruthy();
+    expect(
+      screen.getByText(/made by laptop 1 h ago · until revoked · not opened yet/),
+    ).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Revoke…" }));
+    expect(sync.calls).not.toContain("revoke l1");
+    fireEvent.click(screen.getByRole("button", { name: "Revoke" }));
+    expect(await screen.findByText("No board is shared by link.")).toBeTruthy();
+    expect(sync.calls).toContain("revoke l1");
+  });
+
+  it("shows no share links before this device joins", async () => {
+    const sync = fakeSync("none");
+    renderWith(sync.api);
+    await screen.findByLabelText("Server address");
+    expect(screen.queryByText("Shared links")).toBeNull();
+    expect(sync.calls).not.toContain("links");
   });
 });

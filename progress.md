@@ -4,6 +4,31 @@ Running log for task-master. Read at the start of every session; update at the e
 
 ## Current milestone
 
+**Boards: share links** (2026-12-02, branch `feat/board-share-links`, off `main` at 0.35.0,
+ADR 046; no schema change in `tasks.sqlite`, a `share_links` table in `server.sqlite`). A view
+or edit link opens one board in a browser, a phone's too, with no account: `/b/#tms_…`.
+Server: `share.rs` (owner routes `/share/links` with a device token; guest routes
+`/share/board…` with the link's token; the page from `TM_WEB_DIR`); core: `boards/guest.rs`
+(guests write plain elements only). Guest page: `guest.html`, `src/guest/`, `pnpm build:guest`;
+the server image builds it into `/web` (`TM_WEB_DIR=/web`). Desktop: "Share by link…" in a
+board's menu (`ShareLinkDialog`, lazy), Settings → Sync → Shared links (`SharedLinks`, lazy),
+IPC `share_links`, `create_share_link` (syncs and retries when the board is not on the server
+yet), `revoke_share_link`, on the injected `SyncApi` (importing `settingsApi` from a lazy chunk
+made Rolldown split the startup bundle, +3 KB). The server and guest page were written on the
+homelab box, whose `/tmp` was lost in a restart; both commits were rebuilt here from its
+transcript (all 37 steps matched). Checked: fmt, clippy, Rust tests (7 server end to end, core
+guest rules, the desktop's link address and old-server error), Vitest (dialog, Settings, link
+text), biome, tsc, the guest build, `docker build` of the server image and its `/b/` answering
+the page. On the box only: the guest page in a phone-sized and a desktop Chromium (edit,
+view, follow, pinch, revoke). **Not tried**: the desktop dialog in the Tauri app against a
+real server, and a phone on `tasks.solarnexus.space` (needs a release; the homelab runs
+v0.34.0 and needs no config change: `TM_PUBLIC_URL` is set, no forward-auth, FR-only geo
+filter). Startup JavaScript: +9.0 KB gzipped since before boards (budget 10).
+**For the release notes**: update the sync server with the app to share boards by link (an
+older one makes the desktop say so); the image now serves the page at `/b/`; a reverse proxy
+must let `/b/` and `/share/` through without its own sign-in. The homelab needs only the
+version bump.
+
 **Release 0.35.0** (2026-12-02, on `main`, tag `v0.35.0`; notes
 `docs/releases/0.35.0.md`): the entries below for the window scroll fix (PR 5), agent
 permission scopes (ADR 045), list and board sorts, naming frames and Scribe echo, plus Scribe

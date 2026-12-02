@@ -251,6 +251,7 @@ token, are a proposal (ADR 035), not built.
 | `TM_MCP_OAUTH_CLIENTS` | `task-master-claude` | Comma-separated OAuth clients whose access tokens `/mcp` accepts |
 | `TM_TEAM` | `off` | `on` runs a team space (section 7a; ADR 033). Needs `TM_AUTH=token`. |
 | `TM_TEAM_NAME` | `Team` | The team's name, shown in the app |
+| `TM_WEB_DIR` | `/web` in the image (unset otherwise) | The built page of board share links, served at `/b/` (section 7b; `pnpm --filter desktop build:guest` writes it to `apps/desktop/dist-guest`). Unset: links are made but do not open. |
 
 ## 7a. Team mode
 
@@ -298,6 +299,28 @@ Both apps sync from their first start, and the sidebar shows the "Sim Team" sect
 holds), `reset` deletes everything it made (server data, tokens, both apps' config and
 data; `open` writes the configs again), and `cli …` runs the server's CLI on the sim's
 data: `cli user remove Bob` takes Bob out, and his app drops the team at its next sync.
+
+## 7b. Board share links
+
+A board's menu in the desktop app, **Share by link…**, makes a link that opens that board in
+a browser, a phone's too, for someone with no account: a **view** link shows it and follows
+changes; an **edit** link also lets them draw and add stickies, shapes and text. Their edits
+sync to every device like anyone's. Links last a day, a week, 30 days or until revoked;
+Settings → Sync → Shared links lists and revokes them all. Design: `docs/adr/046-board-share-links.md`.
+
+- A link looks like `https://tasks.example.org/b/#tms_…`. The token is in the fragment, which
+  browsers never send, so it is not in access logs. The address comes from `TM_PUBLIC_URL`,
+  else from the address the desktop syncs with.
+- Links are kept hashed in `server.sqlite` and shown only once, when made.
+- **Anyone with the link can open the board from wherever the server is reachable**: on a
+  public server, the internet. It reaches that board only (its elements, read-only faces of
+  its task and note cards, its images), never the rest of the server.
+- A reverse proxy must pass `/b/` and `/share/` through without its own sign-in (forward-auth
+  would stop guests; the server checks the link itself).
+
+Routes: `GET`/`POST /share/links`, `DELETE /share/links/{id}` with a device's sync token;
+`GET /share/board`, `POST /share/board/execute`, `GET /share/board/events` (server-sent
+events) and `GET /share/board/files/{id}` with the link's token; `/b/` the page.
 
 ## 8. Connect the desktop
 

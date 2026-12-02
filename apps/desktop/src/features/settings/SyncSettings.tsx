@@ -2,13 +2,16 @@
 // token when it asks for one, choose how this device starts, then see the sync status.
 // Setup of the server itself: docs/server.md.
 
-import { useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { Button, cx, INPUT, Select } from "../../components/ui";
 import { formatAgo } from "../../lib/dates";
 import { settingsApi } from "../../lib/settingsApi";
 import type { ConfigView, JoinMode, SyncStatus } from "../../lib/types";
 import { useApi } from "../../store/context";
 import { frequencyOptions, Section } from "./SettingsPage";
+
+/** Loaded once this device syncs: most never share a board by link. */
+const SharedLinks = lazy(() => import("./SharedLinks"));
 
 function message(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
@@ -339,6 +342,16 @@ export function SyncSettings() {
         )}
       </Section>
       <SyncFrequency />
+      {status?.joined && (
+        <Section
+          title="Shared links"
+          hint="Links that open a board in a browser, with no account. Make one from a board's menu, Share by link; its address is shown only then. Revoking a link stops it at once."
+        >
+          <Suspense fallback={null}>
+            <SharedLinks />
+          </Suspense>
+        </Section>
+      )}
     </>
   );
 }
