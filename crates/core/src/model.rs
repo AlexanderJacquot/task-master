@@ -1022,7 +1022,13 @@ pub enum SortBy {
     Manual,
     Due,
     Priority,
+    /// Newest first.
     Created,
+    /// Oldest first.
+    CreatedAsc,
+    /// Latest due date first, undated last.
+    DueDesc,
+    Title,
     Updated,
 }
 

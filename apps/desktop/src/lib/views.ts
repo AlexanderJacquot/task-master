@@ -227,12 +227,28 @@ export function comparator(sort: SortBy, ctx: ViewContext): (a: Task, b: Task) =
       return (a, b) => b.created_at - a.created_at || compareStrings(a.id, b.id);
     case "updated":
       return (a, b) => b.updated_at - a.updated_at || compareStrings(a.id, b.id);
+    case "created_asc":
+      return (a, b) => a.created_at - b.created_at || compareStrings(a.id, b.id);
+    case "due_desc":
+      return (a, b) => compareNullableDesc(a.due_date, b.due_date) || compareRank(a, b);
+    case "title":
+      return (a, b) =>
+        a.title.localeCompare(b.title, undefined, { sensitivity: "base", numeric: true }) ||
+        compareStrings(a.id, b.id);
   }
 }
 
 /** Code-unit order: ranks and ids sort byte by byte, as in the core. */
 export function compareStrings(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;
+}
+
+/** Latest first, undated last. */
+function compareNullableDesc(a: string | null, b: string | null): number {
+  if (a === b) return 0;
+  if (a === null) return 1;
+  if (b === null) return -1;
+  return compareStrings(b, a);
 }
 
 function compareNullable(a: string | null, b: string | null): number {

@@ -14,7 +14,14 @@ import type {
   TaskChange,
   ViewSpec,
 } from "./types";
-import { childrenByParent, compareRank, isOpen, matchesQuery, type ViewContext } from "./views";
+import {
+  childrenByParent,
+  comparator,
+  compareRank,
+  isOpen,
+  matchesQuery,
+  type ViewContext,
+} from "./views";
 
 export type { Swimlane };
 
@@ -28,6 +35,7 @@ export type BoardQuery = Pick<
   | "scope"
   | "filter"
   | "swimlane"
+  | "sort"
   | "show_subtasks"
   | "show_cancelled"
   | "show_agent_tasks"
@@ -226,8 +234,11 @@ export function buildBoard(
     }
   }
 
+  // Manual (and the smart order, which a board has no use for) is the drag order.
+  const byCard =
+    query.sort === "default" || query.sort === "manual" ? compareRank : comparator(query.sort, ctx);
   for (const lane of lanes.values()) {
-    for (const cell of Object.values(lane.cells)) cell.sort((a, b) => compareRank(a.task, b.task));
+    for (const cell of Object.values(lane.cells)) cell.sort((a, b) => byCard(a.task, b.task));
   }
   const ordered = Array.from(lanes.values()).sort((a, b) =>
     a.order < b.order ? -1 : a.order > b.order ? 1 : a.label.localeCompare(b.label),

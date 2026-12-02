@@ -88,9 +88,12 @@ const GROUPS: Array<{ value: GroupBy; label: string }> = [
 const SORTS: Array<{ value: SortBy; label: string }> = [
   { value: "default", label: "Smart order" },
   { value: "manual", label: "Manual order" },
-  { value: "due", label: "Due date" },
+  { value: "due", label: "Due date (soonest)" },
+  { value: "due_desc", label: "Due date (latest)" },
   { value: "priority", label: "Priority" },
-  { value: "created", label: "Newest first" },
+  { value: "created", label: "Date added (newest)" },
+  { value: "created_asc", label: "Date added (oldest)" },
+  { value: "title", label: "Title (A–Z)" },
   { value: "updated", label: "Recently updated" },
 ];
 
@@ -580,27 +583,25 @@ function ViewBody({
                       />
                     </DisplayRow>
                   ) : (
-                    <>
-                      <DisplayRow label="Group">
-                        <Select
-                          aria-label="Group by"
-                          value={display.group_by}
-                          onValueChange={(group_by) => setDisplay({ group_by })}
-                          className="w-36 border-line-strong"
-                          options={GROUPS}
-                        />
-                      </DisplayRow>
-                      <DisplayRow label="Sort">
-                        <Select
-                          aria-label="Sort"
-                          value={display.sort}
-                          onValueChange={(sort) => setDisplay({ sort })}
-                          className="w-36 border-line-strong"
-                          options={SORTS}
-                        />
-                      </DisplayRow>
-                    </>
+                    <DisplayRow label="Group">
+                      <Select
+                        aria-label="Group by"
+                        value={display.group_by}
+                        onValueChange={(group_by) => setDisplay({ group_by })}
+                        className="w-36 border-line-strong"
+                        options={GROUPS}
+                      />
+                    </DisplayRow>
                   )}
+                  <DisplayRow label="Sort">
+                    <Select
+                      aria-label="Sort"
+                      value={display.sort}
+                      onValueChange={(sort) => setDisplay({ sort })}
+                      className="w-36 border-line-strong"
+                      options={SORTS}
+                    />
+                  </DisplayRow>
                   <label
                     className="flex items-center justify-between gap-2 text-ink-2"
                     title={

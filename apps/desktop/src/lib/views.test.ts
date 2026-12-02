@@ -340,6 +340,21 @@ describe("filters, grouping and sorting", () => {
     expect(rows("created")).toEqual(["Recent", "Old"]);
     expect(rows("manual")).toEqual(["Recent", "Old"]);
     expect(rows("default")).toEqual(["Old", "Recent"]);
+    expect(rows("created_asc")).toEqual(["Old", "Recent"]);
+  });
+
+  it("sorts by latest due date with undated last, and by title", () => {
+    const tasks = [
+      task({ title: "b undated", rank: "a1" }),
+      task({ title: "A soon", rank: "a2", due_date: "2026-11-05" }),
+      task({ title: "c later", rank: "a3", due_date: "2026-12-01" }),
+    ];
+    const rows = (sort: ViewQuery["sort"]) =>
+      buildRows(tasks, q({ kind: "all" }, { sort }), ctx(), statuses, noCollapse)
+        .filter((r) => r.type === "task")
+        .map(label);
+    expect(rows("due_desc")).toEqual(["c later", "A soon", "b undated"]);
+    expect(rows("title")).toEqual(["A soon", "b undated", "c later"]);
   });
 });
 
