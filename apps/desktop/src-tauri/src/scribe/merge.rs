@@ -224,9 +224,8 @@ fn without_echo(mic_words: &[Word], system_words: &[Word]) -> Vec<Word> {
         positions.entry(text.as_str()).or_default().push(j);
     }
     // How long after the computer's word `j` the microphone's word `i` starts.
-    let late = |i: usize, j: usize| {
-        mic_words[mic[i].0].start_ms - system_words[system[j].0].start_ms
-    };
+    let late =
+        |i: usize, j: usize| mic_words[mic[i].0].start_ms - system_words[system[j].0].start_ms;
 
     let mut used = vec![false; system.len()];
     // Matched words, as (microphone, computer) positions, in the microphone's order.
@@ -526,8 +525,14 @@ mod tests {
 
     #[test]
     fn echo_heard_differently_on_the_microphone_is_dropped() {
-        let system = words(1_000, "People look for generation return even when unknown.");
-        let mic = words(1_900, "People look for Gervais Chambertin even when unknown.");
+        let system = words(
+            1_000,
+            "People look for generation return even when unknown.",
+        );
+        let mic = words(
+            1_900,
+            "People look for Gervais Chambertin even when unknown.",
+        );
         let out = merge(&mic, &system, &[turn(900, 3_500, 0)]);
         assert!(mine(&out).is_empty(), "{out:?}");
     }

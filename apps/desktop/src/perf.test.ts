@@ -48,6 +48,7 @@ describe.skipIf(!env?.PERF)("10k-task budget", () => {
     show_cancelled: false,
     show_agent_tasks: false,
     show_closed_lanes: false,
+    sort: "manual" as const,
   };
 
   it("rebuilds a filtered board with swimlanes within budget", () => {

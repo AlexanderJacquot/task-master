@@ -882,7 +882,10 @@ function BoardCell(p: CellProps) {
         {/* Grow the scrollport into the cell's padding (cards stay put) so a selected or
             focused card's ring, drawn outside the card, is not clipped at the top and left;
             the right inset also keeps native scrollbars clear of the rounded border. */}
-        <div ref={scrollRef} className="-mx-1 -mt-1 min-h-0 flex-1 overflow-y-auto px-1 pt-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+        <div
+          ref={scrollRef}
+          className="-mx-1 -mt-1 min-h-0 flex-1 overflow-y-auto px-1 pt-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+        >
           <ul
             aria-label={p.label}
             data-lanes={lanes}

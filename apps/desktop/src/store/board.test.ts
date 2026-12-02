@@ -62,6 +62,7 @@ function boardColumns(store: TaskStore): string[][] {
       filter: EMPTY_FILTER,
       swimlane: "none",
       show_subtasks: true,
+      sort: "manual",
       show_cancelled: false,
       show_agent_tasks: false,
       show_closed_lanes: false,
