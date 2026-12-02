@@ -12,6 +12,7 @@ pub mod live;
 pub mod mcp;
 pub mod raster;
 pub mod roadmap;
+pub mod share;
 
 use std::collections::HashMap;
 use std::convert::Infallible;
@@ -83,6 +84,8 @@ pub struct AppState {
     /// and the calendar runner, which write through the same connection.
     pub store: Arc<Mutex<Store>>,
     pub tokens: Tokens,
+    /// Share links of boards (ADR 046), in the same file as the tokens.
+    pub links: share::Links,
     pub calendar: calendar::Runtime,
     oidc: Option<Oidc>,
     /// The newest op `seq` of `store`, announced to `/events` listeners after every push.
@@ -107,6 +110,8 @@ impl AppState {
             .map_err(|e| format!("cannot create {}: {e}", config.data_dir.display()))?;
         let store = Store::open(config.data_dir.join(DATA_FILE)).map_err(|e| e.to_string())?;
         let tokens = Tokens::open(&config.data_dir.join(TOKENS_FILE)).map_err(|e| e.to_string())?;
+        let links =
+            share::Links::open(&config.data_dir.join(TOKENS_FILE)).map_err(|e| e.to_string())?;
         let team = if config.team {
             let path = config
                 .data_dir
@@ -117,7 +122,7 @@ impl AppState {
         } else {
             None
         };
-        let state = Self::with_team(config, store, tokens, team);
+        let state = Self::with_team(config, store, tokens, links, team);
         state.calendar.load(&state)?;
         state.reconcile_members()?;
         Ok(state)
@@ -136,12 +141,19 @@ impl AppState {
                 .expect("an in-memory database opens")
                 .with_files(files)
         });
-        let state = Self::with_team(config, store, tokens, team);
+        let links = share::Links::open_in_memory().expect("an in-memory database opens");
+        let state = Self::with_team(config, store, tokens, links, team);
         let _ = state.reconcile_members();
         state
     }
 
-    fn with_team(config: Config, store: Store, tokens: Tokens, team: Option<Store>) -> Arc<Self> {
+    fn with_team(
+        config: Config,
+        store: Store,
+        tokens: Tokens,
+        links: share::Links,
+        team: Option<Store>,
+    ) -> Arc<Self> {
         let oidc = match (config.auth, &config.oidc_issuer) {
             (AuthMode::Oidc, Some(issuer)) => Some(Oidc::new(
                 issuer,
@@ -155,6 +167,7 @@ impl AppState {
             config,
             store: main.store.clone(),
             tokens,
+            links,
             calendar: calendar::Runtime::default(),
             oidc,
             heads: main.heads.clone(),
@@ -336,7 +349,7 @@ pub(crate) fn authorize_any(
     }
 }
 
-fn bearer(headers: &HeaderMap) -> Option<&str> {
+pub(crate) fn bearer(headers: &HeaderMap) -> Option<&str> {
     headers
         .get(header::AUTHORIZATION)
         .and_then(|v| v.to_str().ok())
@@ -461,7 +474,9 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/roadmap.svg", get(roadmap::svg))
         .route("/roadmap.png", get(roadmap::png))
         .merge(space_routes(&state, "", Space::Personal))
-        .merge(calendar);
+        .merge(calendar)
+        // Share links (ADR 046): each route checks its own token, a device's or a link's.
+        .merge(share::routes(&state));
     if state.team.is_some() {
         app = app.merge(space_routes(&state, "/team", Space::Team));
         app = app.merge(

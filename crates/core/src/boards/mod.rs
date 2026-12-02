@@ -5,6 +5,7 @@
 mod commands;
 mod comments;
 mod connector;
+mod guest;
 mod model;
 mod points;
 mod query;
@@ -23,6 +24,11 @@ pub(crate) use commands::{
     live_board, release_owned, update_board, update_elements, update_folder,
 };
 pub(crate) use comments::{create as create_comment, delete_comment, update_comment};
+pub use guest::{
+    GuestBoard, GuestCard, GuestCommand, GuestWrite, IssuedShareLink, MAX_GUEST_COMMANDS,
+    NewShareLink, ShareLink, ShareMode, guest_commands,
+};
+pub(crate) use guest::{cards as guest_cards, shows_image};
 pub(crate) use query::{
     board, boards, changes, comment, content, element, folder, folders, search, showing,
 };

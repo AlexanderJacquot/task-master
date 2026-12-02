@@ -590,6 +590,37 @@ impl Store {
         crate::boards::changes(&self.conn, board_id, after_seq)
     }
 
+    /// A board as the guest of a share link sees it (ADR 046): everything on it, or with
+    /// `after` (the `head` of an earlier read) what changed since, deleted elements included.
+    /// Comments are left out; task and note cards come as their faces.
+    pub fn guest_board(
+        &self,
+        board_id: &str,
+        mode: crate::boards::ShareMode,
+        after: Option<i64>,
+    ) -> Result<crate::boards::GuestBoard> {
+        let board = crate::boards::board(&self.conn, board_id)?;
+        let content = match after {
+            Some(after) => crate::boards::changes(&self.conn, board_id, after)?,
+            None => crate::boards::content(&self.conn, board_id)?,
+        };
+        let today = crate::clock::utc_date(crate::clock::now_ms());
+        Ok(crate::boards::GuestBoard {
+            board_id: board.id,
+            title: board.title,
+            background: board.background,
+            mode,
+            elements: content.elements,
+            cards: crate::boards::guest_cards(&self.conn, board_id, &today)?,
+            head: content.head,
+        })
+    }
+
+    /// Whether a live image element of the board shows this attachment.
+    pub fn board_shows_image(&self, board_id: &str, attachment_id: &str) -> Result<bool> {
+        crate::boards::shows_image(&self.conn, board_id, attachment_id)
+    }
+
     /// Live boards matching every word of `text`, by title, then by an element's text.
     pub fn search_boards(&self, text: &str, limit: u32) -> Result<Vec<BoardHit>> {
         crate::boards::search(&self.conn, text, limit)
