@@ -44,11 +44,8 @@ import {
 } from "lucide-react";
 import { DropdownMenu } from "radix-ui";
 import { type ReactNode, useState } from "react";
-import { cx, Dot, FOCUS, MENU, MENU_ITEM, MENU_LABEL, MENU_SEPARATOR } from "../../components/ui";
-import { isTeamTask, memberName } from "../../lib/team";
-import type { BoardElement, Task, TextAlign } from "../../lib/types";
-import { updateTasks } from "../../store/actions";
-import { useStoreState, useTaskStore } from "../../store/context";
+import { cx, FOCUS, MENU, MENU_ITEM, MENU_LABEL, MENU_SEPARATOR } from "../../components/ui";
+import type { BoardElement, TextAlign } from "../../lib/types";
 import {
   type BoardController,
   canBecomeTask,
@@ -144,7 +141,8 @@ export function ToolBar({
   tool,
   onTool,
   laser,
-  cards,
+  comments = true,
+  cards = false,
   onCards,
   onImage,
   onDone,
@@ -153,9 +151,12 @@ export function ToolBar({
   onTool(tool: Tool): void;
   /** Others may be there to see it. */
   laser: boolean;
+  /** Comments can be made (not on a shared board in a browser). */
+  comments?: boolean;
   /** The task and note search is open. */
-  cards: boolean;
-  onCards(): void;
+  cards?: boolean;
+  /** Opens the task and note search; absent where there are no cards to add. */
+  onCards?: (() => void) | undefined;
   /** Asks for image files; absent where there are none (a plain browser). */
   onImage?: (() => void) | undefined;
   onDone(): void;
@@ -206,10 +207,12 @@ export function ToolBar({
       </BarMenu>
       {LAST_TOOLS.map(button)}
       {laser && button(LASER_TOOL)}
-      {button(COMMENT_TOOL)}
-      <ToolButton label="Task or note" pressed={cards} onClick={onCards}>
-        <SquareCheck size={17} />
-      </ToolButton>
+      {comments && button(COMMENT_TOOL)}
+      {onCards && (
+        <ToolButton label="Task or note" pressed={cards} onClick={onCards}>
+          <SquareCheck size={17} />
+        </ToolButton>
+      )}
       {onImage && (
         <ToolButton label="Image" onClick={onImage}>
           <ImagePlus size={17} />
@@ -332,7 +335,7 @@ export function PenBar({
 }
 
 /** A button of the bar that opens a menu; closing it gives the keyboard back to the board. */
-function BarMenu({
+export function BarMenu({
   label,
   trigger,
   onDone,
@@ -454,87 +457,6 @@ const STACKINGS: Array<{ to: Stacking; label: string; keys: string }> = [
   { to: "back", label: "Send to back", keys: "Ctrl+Shift+[" },
 ];
 
-/** Status and assignee of the selected cards' tasks: they change the tasks themselves. */
-function TaskMenus({ selected, onDone }: { selected: BoardElement[]; onDone(): void }) {
-  const store = useTaskStore();
-  const tasks = useStoreState((s) => s.tasks);
-  const teamIds = useStoreState((s) => s.teamIds);
-  const members = useStoreState((s) => s.members);
-  const own = useStoreState((s) => s.statuses);
-  const teams = useStoreState((s) => s.team?.statuses);
-  const chosen = selected.flatMap((e) =>
-    e.kind === "task" && e.ref_id ? (tasks[e.ref_id] ?? []) : [],
-  );
-  if (!chosen.length) return null;
-  const ids = [...new Set(chosen.map((t) => t.id))];
-  const teamTasks = chosen.filter((t) => isTeamTask(t, teamIds));
-  // The team has its own workflow (ADR 033): a mixed selection has no common one.
-  const mixed = teamTasks.length > 0 && teamTasks.length < chosen.length;
-  const statuses = (teamTasks.length > 0 && teams) || own;
-  const first = chosen[0] as Task;
-  const same = chosen.every((t) => t.status_id === first.status_id);
-  const status = same ? statuses.find((x) => x.id === first.status_id) : undefined;
-  const assigned = chosen.every((t) => t.assignee_id === first.assignee_id)
-    ? (first.assignee_id ?? null)
-    : undefined;
-  return (
-    <>
-      {!mixed && (
-        <BarMenu
-          label="Status"
-          onDone={onDone}
-          trigger={
-            <>
-              <Dot color={status?.color ?? null} />
-              <span className="max-w-28 truncate text-[12.5px]">{status?.name ?? "Status"}</span>
-            </>
-          }
-        >
-          {statuses.map((x) => (
-            <DropdownMenu.Item
-              key={x.id}
-              className={cx(MENU_ITEM, x.id === status?.id && "bg-accent/8")}
-              onSelect={() => void updateTasks(store, ids, [{ status_id: x.id }])}
-            >
-              <Dot color={x.color} /> {x.name}
-            </DropdownMenu.Item>
-          ))}
-        </BarMenu>
-      )}
-      {teamTasks.length === chosen.length && (
-        <BarMenu
-          label="Assignee"
-          onDone={onDone}
-          trigger={
-            <span className="max-w-28 truncate text-[12.5px]">
-              {assigned ? memberName(members, assigned) : "Assignee"}
-            </span>
-          }
-        >
-          <DropdownMenu.Item
-            className={MENU_ITEM}
-            onSelect={() => void updateTasks(store, ids, [{ assignee_id: null }])}
-          >
-            No one
-          </DropdownMenu.Item>
-          {Object.values(members)
-            .sort((a, b) => a.name.localeCompare(b.name))
-            .map((m) => (
-              <DropdownMenu.Item
-                key={m.id}
-                className={cx(MENU_ITEM, m.id === assigned && "bg-accent/8")}
-                onSelect={() => void updateTasks(store, ids, [{ assignee_id: m.id }])}
-              >
-                {m.name}
-              </DropdownMenu.Item>
-            ))}
-        </BarMenu>
-      )}
-    </>
-  );
-}
-
-/** What the selection looks like and where it is, above it. */
 export function ContextBar({
   board,
   selected,
@@ -542,6 +464,7 @@ export function ContextBar({
   top,
   left,
   onDone,
+  taskMenus,
   onMakeTasks,
   onCopyLink,
   onComment,
@@ -553,11 +476,14 @@ export function ContextBar({
   left: number;
   /** A menu of the bar has closed. */
   onDone(): void;
-  onMakeTasks(ids: string[]): void;
-  onCopyLink(e: BoardElement): void;
-  onComment(e: BoardElement): void;
+  /** Status and assignee of the selected cards' tasks, where there are tasks to change. */
+  taskMenus?: ReactNode;
+  /** Absent where stickies cannot become tasks (a shared board in a browser). */
+  onMakeTasks?: ((ids: string[]) => void) | undefined;
+  onCopyLink?: ((e: BoardElement) => void) | undefined;
+  onComment?: ((e: BoardElement) => void) | undefined;
 }) {
-  const becoming = selected.filter(canBecomeTask);
+  const becoming = onMakeTasks ? selected.filter(canBecomeTask) : [];
   const [lone] = selected.length === 1 ? selected : [];
   const open = selected.filter((e) => !e.locked);
   const fills = open.filter(filled);
@@ -605,12 +531,12 @@ export function ContextBar({
           <Pencil size={15} />
         </ToolButton>
       )}
-      <TaskMenus selected={selected} onDone={onDone} />
+      {taskMenus}
       {becoming.length > 0 && (
         <button
           type="button"
           onMouseDown={(e) => e.preventDefault()}
-          onClick={() => onMakeTasks(becoming.map((e) => e.id))}
+          onClick={() => onMakeTasks?.(becoming.map((e) => e.id))}
           className={cx(
             "inline-flex h-8 items-center gap-1.5 rounded-lg px-2 text-[12.5px] whitespace-nowrap text-ink-2 hover:bg-hover hover:text-ink",
             FOCUS,
@@ -786,15 +712,19 @@ export function ContextBar({
                 <span className="pl-4 text-[11.5px] text-ink-3">{keys}</span>
               </DropdownMenu.Item>
             ))}
-            {lone && (
+            {lone && (onComment || onCopyLink) && (
               <>
                 <DropdownMenu.Separator className={MENU_SEPARATOR} />
-                <DropdownMenu.Item className={MENU_ITEM} onSelect={() => onComment(lone)}>
-                  <MessageCircle size={14} /> Comment on it
-                </DropdownMenu.Item>
-                <DropdownMenu.Item className={MENU_ITEM} onSelect={() => onCopyLink(lone)}>
-                  <LinkIcon size={14} /> Copy link to it
-                </DropdownMenu.Item>
+                {onComment && (
+                  <DropdownMenu.Item className={MENU_ITEM} onSelect={() => onComment(lone)}>
+                    <MessageCircle size={14} /> Comment on it
+                  </DropdownMenu.Item>
+                )}
+                {onCopyLink && (
+                  <DropdownMenu.Item className={MENU_ITEM} onSelect={() => onCopyLink(lone)}>
+                    <LinkIcon size={14} /> Copy link to it
+                  </DropdownMenu.Item>
+                )}
               </>
             )}
             {movable > 1 && (

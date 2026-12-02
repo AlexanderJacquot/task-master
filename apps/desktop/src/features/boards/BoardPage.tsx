@@ -59,6 +59,7 @@ import { type LiveCanvas, People } from "./People";
 import { Pictures } from "./pictures";
 import { memberShade } from "./shades";
 import { addImages, storeWriter, syncScene } from "./source";
+import { TaskMenus } from "./TaskMenus";
 import { TextEditor } from "./TextEditor";
 import { type Thread, threadsOf } from "./threads";
 
@@ -1016,6 +1017,7 @@ function BoardCanvas({
           top={Math.max(8, barAt.y - 84)}
           left={Math.min(Math.max(barAt.x, 220), Math.max(220, board.size.w - 220))}
           onDone={focusBoard}
+          taskMenus={<TaskMenus selected={selected} onDone={focusBoard} />}
           onMakeTasks={setMaking}
           onComment={(e) => setOpened({ pin: { element_id: e.id, x: null, y: null } })}
           onCopyLink={(e) =>
