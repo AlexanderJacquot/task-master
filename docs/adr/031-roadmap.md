@@ -47,6 +47,15 @@ dashed outline where its tasks are planned, as a guide.
 ("Remove from the roadmap"), Delete on the focused bar, or the × beside its name: the epic's
 target date or the task's due date is cleared (undoable) and the roadmap forgets its start.
 
+**Zoom** (added 2026-12-03). The timeline zooms continuously, from 1 to 80 px a day:
+Ctrl/⌘+scroll or a pinch around the date under the pointer, and −/+, the four timescales and
+"Fit view" on a control at the chart's corner. The timescale (days, weeks, months,
+quarters) follows the width of a day and picks the scale's labels, grid and range; picking
+one sets its standard width. A zoom never jumps back to today. The saved view's spec and the
+exported image keep only the timescale; the exact width is remembered on this machine, per
+page or saved view, so the core and the spec did not change. Over the chart, Ctrl+scroll no
+longer zooms the interface (it still does over the header and the sidebar).
+
 **Dependencies.** Arrows go from a prerequisite's end to its dependent's start. Between
 epics they are derived: epic B waits on epic A when a task of B waits on a task of A, so
 there is nothing new to keep. A bar that starts on or before the last day of what it waits
@@ -70,7 +79,7 @@ the epics' and tasks' own. In `ViewSpec` the spec is boxed, which keeps `Command
 
 **Keyboard.** A bar: ←/→ move it a day (Shift: a week), Alt+←/→ move its start, Ctrl/⌘+←/→
 its end, Enter opens it (the task, or the epic's timeline). The target date handle: ←/→
-(Shift: a week).
+(Shift: a week). On the chart: +/− zoom, 0 fits everything in view.
 
 ## Consequences
 

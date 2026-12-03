@@ -1,5 +1,5 @@
 import { Link, useNavigate } from "@tanstack/react-router";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { BookmarkIcon as Bookmark, RoadmapIcon } from "../../components/TaskIcons";
 import { Button, cx, FOCUS, InlineInput, Select } from "../../components/ui";
 import { isoDate } from "../../lib/dates";
@@ -20,16 +20,18 @@ import {
   filterOf,
   type Level,
   layoutOf,
+  loadDayWidth,
   loadFilter,
   loadLayout,
   type RoadmapFilter,
   type RoadmapLayout,
   roadmapSpec,
   sameFilter,
+  saveDayWidth,
   saveFilter,
   saveLayout,
 } from "./saved";
-import { type Bar, type Group, type Item, linksOf, rangeOf, rowsOf, type Zoom } from "./timeline";
+import { type Bar, type Group, type Item, linksOf, rangeOf, rowsOf, zoomFor } from "./timeline";
 
 const control = "rounded-lg border border-line-strong bg-raised px-3 py-2 text-sm text-ink";
 
@@ -71,6 +73,10 @@ export function RoadmapPage({
   const epic = epicId ? epics[epicId] : undefined;
   const savedFilter = useMemo(() => (view ? filterOf(view.spec) : null), [view]);
   const [filter, setFilter] = useState<RoadmapFilter>(() => savedFilter ?? loadFilter(level));
+  // The newest filter, for zoom events that arrive faster than the page renders.
+  const filterRef = useRef(filter);
+  filterRef.current = filter;
+  const [dayWidth, setDayWidth] = useState(() => loadDayWidth(view?.id ?? level, filter.zoom));
   const [layout, setLayout] = useState<RoadmapLayout>(() =>
     view ? layoutOf(view.spec) : loadLayout(),
   );
@@ -135,9 +141,17 @@ export function RoadmapPage({
     level === "epics" ? (n === 1 ? "epic" : "epics") : n === 1 ? "task" : "tasks";
 
   function changeFilter(next: Partial<RoadmapFilter>) {
-    const value = { ...filter, ...next };
+    const value = { ...filterRef.current, ...next };
+    filterRef.current = value;
     setFilter(value);
     if (!view) saveFilter(level, value);
+  }
+  /** A zoom: the timescale follows the width of a day. */
+  function changeDayWidth(width: number) {
+    setDayWidth(width);
+    saveDayWidth(view?.id ?? level, width);
+    const zoom = zoomFor(width);
+    if (zoom !== filterRef.current.zoom) changeFilter({ zoom });
   }
   function changeLayout(next: RoadmapLayout) {
     setLayout(next);
@@ -212,8 +226,10 @@ export function RoadmapPage({
     setSavingAs(false);
     if (!name.trim()) return;
     const id = await createView(store, name, currentSpec());
-    if (id) void navigate({ to: "/view/$viewId", params: { viewId: id } });
-    else setError(store.getState().lastError ?? "Could not save the view.");
+    if (id) {
+      saveDayWidth(id, dayWidth);
+      void navigate({ to: "/view/$viewId", params: { viewId: id } });
+    } else setError(store.getState().lastError ?? "Could not save the view.");
   }
   async function saveView() {
     if (!view) return;
@@ -357,6 +373,7 @@ export function RoadmapPage({
           {level === "epics"
             ? `Epics across projects. A bar ends on the epic's target date: drag it to move, drag an end to resize, or drag across an empty row to schedule an epic. Open an epic (its name${openOnDoubleClick ? ", or double-click its bar" : ""}) to line up its tasks.`
             : `${view && epic ? `The tasks of ${epic.name}. ` : ""}A bar ends on the task's due date${openOnDoubleClick ? " (double-click it to open the task)" : ""}; the dashed line is the epic's target date.`}
+          {" Ctrl+scroll or pinch over the timeline to zoom."}
           {view && " Dates change at once; the rest stays a draft until you save the view."}
         </p>
         <div className="mt-2 flex flex-wrap items-center gap-3">
@@ -423,18 +440,6 @@ export function RoadmapPage({
               />
             </>
           )}
-          <Select<Zoom>
-            aria-label="Timescale"
-            className={cx(control, FOCUS)}
-            value={filter.zoom}
-            onValueChange={(value) => changeFilter({ zoom: value })}
-            options={[
-              { value: "day", label: "Days" },
-              { value: "week", label: "Weeks" },
-              { value: "month", label: "Months" },
-              { value: "quarter", label: "Quarters" },
-            ]}
-          />
           <label className="flex items-center gap-2 text-sm text-ink-2">
             <input
               type="checkbox"
@@ -487,14 +492,14 @@ export function RoadmapPage({
           rows={rows}
           links={links}
           range={range}
-          zoom={filter.zoom}
+          dayWidth={dayWidth}
+          onDayWidth={changeDayWidth}
           today={today}
           nameHeader={level === "epics" ? "Epic" : "Task"}
           dateName={level === "epics" ? "target date" : "due date"}
           deadline={deadline}
           selected={selected}
           busy={pending > 0}
-          scrollKey={filter.zoom}
           todaySeq={todaySeq}
           onSelect={setSelected}
           openLabel={(item) =>

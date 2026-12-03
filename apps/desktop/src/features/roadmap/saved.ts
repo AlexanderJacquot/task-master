@@ -5,7 +5,7 @@ import type { RoadmapSpec, ViewSpec } from "../../lib/types";
 import { EMPTY_FILTER } from "../../lib/views";
 import type { Completion } from "../lineage/graph";
 import { DEFAULT_DISPLAY, SPEC_VERSION } from "../shell/useViewPrefs";
-import type { Group, Zoom } from "./timeline";
+import { clampDayWidth, DAY_WIDTH, type Group, type Zoom, zoomFor } from "./timeline";
 
 /** The two levels: the epics across projects, or one epic's tasks. */
 export type Level = "epics" | "tasks";
@@ -57,6 +57,12 @@ export const FILTER_KEY: Record<Level, string> = {
 };
 /** One layout for both levels: epic and task ids never collide. */
 export const LAYOUT_KEY = "task-master.roadmap-layout";
+
+/**
+ * The exact zoom within a timescale, in px per day, by page ("epics", "tasks") or saved
+ * view id. It stays on this machine: views keep the timescale.
+ */
+export const DAY_WIDTH_KEY = "task-master.roadmap-day-width";
 
 const ISO = /^\d{4}-\d{2}-\d{2}$/;
 const ids = (value: unknown): string[] =>
@@ -114,6 +120,17 @@ export function loadLayout(): RoadmapLayout {
 
 export function saveLayout(layout: RoadmapLayout) {
   writeJson(LAYOUT_KEY, layout);
+}
+
+/** The width kept for `key` if it still belongs to the timescale, else its standard one. */
+export function loadDayWidth(key: string, zoom: Zoom): number {
+  const saved = readJson(DAY_WIDTH_KEY)[key];
+  if (typeof saved === "number" && zoomFor(saved) === zoom) return clampDayWidth(saved);
+  return DAY_WIDTH[zoom];
+}
+
+export function saveDayWidth(key: string, width: number) {
+  writeJson(DAY_WIDTH_KEY, { ...readJson(DAY_WIDTH_KEY), [key]: width });
 }
 
 /**
