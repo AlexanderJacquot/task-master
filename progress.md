@@ -4,6 +4,18 @@ Running log for task-master. Read at the start of every session; update at the e
 
 ## Current milestone
 
+**Dragging an epic onto its home project** (2026-12-03, branch `feat/epic-drag-home`, off `main`
+at 0.36.1; UI only, no schema, IPC or dependency change). In the sidebar, any epic can be
+dragged onto a project row (Projects or the team's) or onto a project's folder under Epics:
+the drop sets its home project (`update_epic`, undoable); its tasks stay where they are.
+No drop onto the home it has, an archived project or the other space (personal/team).
+`features/sidebar/EpicDnd.tsx`, `epicDrag.ts` (hit-tested like `taskDrop.ts`), `canBeHome` in
+`lib/epics.ts`; the click guard after a drag is now `components/dropClickGuard.ts`, shared
+with `ProjectTree` and `SortableList`. Checked: biome, tsc, Vitest, clippy, `cargo test` (601 passed, 11 ignored); the showcase in
+the browser pane (drop on a row and on a folder, highlight, Escape, the sidebar scrolling up
+when the drag nears its top edge). **Not tried in the Tauri app** (WKWebView), nor with a
+team or a zoomed sidebar.
+
 **Release 0.36.1** (2026-12-02): replaces v0.36.0, whose tag pointed at 0.35.0
 source, so the updater refused the signature's version. All app/workspace/lockfile
 versions now match 0.36.1; notes in `docs/releases/0.36.1.md` cover board share links
@@ -3454,6 +3466,10 @@ Verified locally: all checks pass; the app creates and migrates its DB on first 
 3. Then Phase 2 (folder workspaces and the `tk` CLI on the same core and parser).
 
 ## Later
+
+- The epic page's "Home project" picker also offers projects of the other space
+  (personal/team), which the core should refuse (read from `spaces.rs` `route` and
+  `live_project`, not reproduced). `canBeHome` in `lib/epics.ts` has the rule.
 
 - Agents: a cap on background sessions running at once (the rest wait), so a batch sent
   together does not use a plan's 5-hour window in minutes.
