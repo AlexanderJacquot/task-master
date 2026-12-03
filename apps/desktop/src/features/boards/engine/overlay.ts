@@ -52,11 +52,12 @@ export function drawOverlay(
     g.fill();
     g.stroke();
   }
+  for (const { at } of board.dots()) dot(g, at, DOT);
 
   const target = board.target;
   if (target) {
     outlinePath(g, corners(target), board.camera);
-    for (const p of anchorsOf(target)) dot(g, toScreen(p, board.camera), 4);
+    for (const { at } of anchorsOf(target)) dot(g, toScreen(at, board.camera), DOT);
   }
   if (board.eraserAt) {
     g.beginPath();
@@ -109,6 +110,8 @@ export function drawOverlay(
 }
 
 const LASER = "#ef4444";
+/** The radius of an anchor dot, in screen px. */
+const DOT = 4;
 
 /** A laser's line, fading from its end. */
 export function drawTrail(

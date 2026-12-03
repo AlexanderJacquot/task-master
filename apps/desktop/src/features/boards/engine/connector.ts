@@ -323,9 +323,9 @@ export function endOn(e: BoardElement, p: Point, zoom: number): End {
   return { at: centerOf(bounds(e)), id: e.id, anchor: "center" };
 }
 
-/** Where an element's anchors are, for the dots shown while connecting. */
-export function anchorsOf(e: BoardElement): Point[] {
-  return SIDES.map((side) => anchorPoint(e, side));
+/** The ends a connector can have on an element's sides: where its anchor dots are. */
+export function anchorsOf(e: BoardElement): End[] {
+  return SIDES.map((anchor) => ({ at: anchorPoint(e, anchor), id: e.id, anchor }));
 }
 
 /** Room around the line for its heads and its width. */

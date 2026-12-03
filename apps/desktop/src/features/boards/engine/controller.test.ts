@@ -904,3 +904,94 @@ describe("comments", () => {
     expect(t.c.selection.has(e.id)).toBe(true);
   });
 });
+
+describe("an image's anchor dots", () => {
+  const picture = (over: Partial<BoardElement> = {}) =>
+    el({ kind: "image", id: "img", x: 100, y: 100, w: 200, h: 120, ...over });
+  const connector = (log: ReturnType<typeof board>["log"]) => log.at(-1)?.add?.[0] as BoardElement;
+
+  it("shows one on each side of a lone selected image", () => {
+    const { c, click } = board([picture()]);
+    expect(c.dots()).toEqual([]);
+    click(150, 130);
+    expect(c.dots().map((d) => [d.end.anchor, d.at])).toEqual([
+      ["top", { x: 200, y: 100 }],
+      ["right", { x: 300, y: 160 }],
+      ["bottom", { x: 200, y: 220 }],
+      ["left", { x: 100, y: 160 }],
+    ]);
+    expect(c.cursor({ x: 300, y: 160 })).toBe("crosshair");
+    expect(c.cursor({ x: 150, y: 130 })).toBe("move");
+  });
+
+  it("drags an arrow out of a dot to another element, and selects it", () => {
+    const other = el({ id: "st", x: 500, y: 130, w: 100, h: 60 });
+    const { c, click, drag, log, get } = board([picture(), other]);
+    click(150, 130);
+    drag([303, 158], [550, 160]);
+    const made = connector(log);
+    expect(made).toMatchObject({
+      kind: "connector",
+      from_id: "img",
+      from_anchor: "right",
+      to_id: "st",
+      to_anchor: "center",
+    });
+    expect([...c.selection]).toEqual([made.id]);
+    expect(c.tool).toBe("select");
+    expect(c.dots()).toEqual([]);
+    expect(get("img")).toMatchObject({ x: 100, y: 100 });
+  });
+
+  it("leaves a free end where it is dropped on nothing", () => {
+    const { click, drag, log } = board([picture()]);
+    click(150, 130);
+    drag([200, 220], [200, 400]);
+    expect(connector(log)).toMatchObject({ from_id: "img", from_anchor: "bottom", to_id: null });
+  });
+
+  it("writes nothing for a click on a dot", () => {
+    const { c, click, log } = board([picture()]);
+    click(150, 130);
+    click(300, 160);
+    expect(log).toEqual([]);
+    expect([...c.selection]).toEqual(["img"]);
+  });
+
+  it("hides them while the image is moved, which a drag beside them still does", () => {
+    const { c, at, click, log } = board([picture()]);
+    click(150, 130);
+    c.pointerDown(at(150, 130));
+    c.pointerMove(at(190, 150));
+    expect(c.dots()).toEqual([]);
+    c.pointerUp(at(190, 150));
+    expect(log.at(-1)?.update?.[0]?.id).toBe("img");
+    expect(c.dots()).toHaveLength(4);
+  });
+
+  it("turns them with the image, and offers them on a locked one", () => {
+    const { c, click, drag, log } = board([picture({ rotation: Math.PI / 2, locked: true })]);
+    click(200, 160);
+    const right = c.dots().find((d) => d.end.anchor === "right")?.at as { x: number; y: number };
+    expect(right.x).toBeCloseTo(200);
+    expect(right.y).toBeCloseTo(260);
+    drag([right.x, right.y], [200, 500]);
+    expect(connector(log)).toMatchObject({ from_id: "img", from_anchor: "right" });
+  });
+
+  it("offers none on other elements, several, a small picture or with another tool", () => {
+    const sticky = el({ id: "st", x: 500, y: 130, w: 100, h: 60 });
+    const { c, click, key } = board([picture(), sticky]);
+    click(550, 160);
+    expect(c.dots()).toEqual([]);
+    click(150, 130, { shift: true });
+    expect(c.dots()).toEqual([]);
+    click(700, 700);
+    click(150, 130);
+    c.camera = { x: 0, y: 0, zoom: 0.25 };
+    expect(c.dots()).toEqual([]);
+    c.camera = { x: 0, y: 0, zoom: 1 };
+    key("h");
+    expect(c.dots()).toEqual([]);
+  });
+});
