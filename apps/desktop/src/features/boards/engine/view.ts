@@ -22,6 +22,7 @@ interface Shown {
   scale: number;
   version: number;
   key: string;
+  background: BoardBackground;
 }
 
 /**
@@ -66,6 +67,7 @@ export class BoardView {
       scale,
       version: this.scene.version,
       key: `${state.theme} ${state.editing ?? ""}`,
+      background: state.background,
     };
     const was = this.shown;
     const same =
@@ -76,7 +78,7 @@ export class BoardView {
       this.hiddenIds === state.hidden;
     this.shown = now;
     this.hiddenIds = state.hidden;
-    if (!same || was.left !== left || was.top !== top) {
+    if (!same || was.left !== left || was.top !== top || was.background !== now.background) {
       drawGrid(this.background, state, left, top, camera.zoom, this.dpr);
     }
     const { width, height } = this.elements.canvas;

@@ -4,6 +4,16 @@ Running log for task-master. Read at the start of every session; update at the e
 
 ## Current milestone
 
+**Boards: a new background shows at once** (2026-12-03, branch `fix/board-grid-type`, off
+`main` at 0.36.1; not merged or released). Picking Dots, Grid or Plain only showed after a pan
+or an edit: `BoardView.render` redrew the background layer for a moved camera or a changed
+scene, theme or editor, never for a changed background. It now compares the background too and
+redraws that layer only; the guest page uses the same view. Checked: a Vitest that fails
+without the fix, biome, tsc, clippy, Rust tests, and Dots → Grid → Plain → Dots in a browser
+against a fake API. Full `pnpm test` runs had timeouts while the machine was busy with other
+builds (1, then 33 of 1,013 failing); the files from the second run all passed when rerun with
+one worker. **Not tried** in the Tauri app.
+
 **Release 0.36.1** (2026-12-02): replaces v0.36.0, whose tag pointed at 0.35.0
 source, so the updater refused the signature's version. All app/workspace/lockfile
 versions now match 0.36.1; notes in `docs/releases/0.36.1.md` cover board share links
