@@ -4,6 +4,17 @@ Running log for task-master. Read at the start of every session; update at the e
 
 ## Current milestone
 
+**The epic page's Home project picker keeps to the epic's space** (2026-12-03, branch
+`fix/epic-home-picker-space`, off `main` at 0.36.1; UI only). It offered team projects to a
+personal epic and personal ones to a team epic; the core refuses those ("project not found",
+now covered in `tests/spaces.rs`). It offers open projects of the epic's own space, and the
+home it has. The other places that give an epic a home create it from a project (sidebar,
+project page, quick entry), so it follows that project. Checked: fmt, clippy, `cargo test` (602 passed, 11 ignored), biome, tsc, Vitest
+(1012 passed, 2 skipped; a first run timed out in 32 tests with other builds loading the
+machine). Not tried in the
+app with a team. Branch `feat/epic-drag-home` lists this under "Later": drop that item when
+both are merged (its `canBeHome` applies the same rule to drops).
+
 **Release 0.36.1** (2026-12-02): replaces v0.36.0, whose tag pointed at 0.35.0
 source, so the updater refused the signature's version. All app/workspace/lockfile
 versions now match 0.36.1; notes in `docs/releases/0.36.1.md` cover board share links
