@@ -4,6 +4,13 @@ Running log for task-master. Read at the start of every session; update at the e
 
 ## Current milestone
 
+**Board cells really hide their scrollbar now** (2026-12-03, uncommitted on `main`). The fix in
+0.35.0 (`b402257`) never took effect: the global `* { scrollbar-width: thin }` in `index.css` was
+unlayered, which beats every Tailwind 4 utility, so the cells' `[scrollbar-width:none]` lost.
+The global rule is now in `@layer base`. Checked: biome, tsc, Vitest; in the showcase in
+Chromium the cells compute `none` (the old rule put back gives `thin`) and other panes keep
+`thin`. **Not tried in the Tauri app** (WKWebView's overlay scrollbar while scrolling).
+
 **Boards: share links** (2026-12-02, branch `feat/board-share-links`, off `main` at 0.35.0,
 ADR 046; no schema change in `tasks.sqlite`, a `share_links` table in `server.sqlite`). A view
 or edit link opens one board in a browser, a phone's too, with no account: `/b/#tms_…`.
