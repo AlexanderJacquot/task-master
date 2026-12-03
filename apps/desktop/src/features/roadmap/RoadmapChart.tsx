@@ -151,6 +151,8 @@ export function RoadmapChart({
   onToggleGroup,
 }: RoadmapChartProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
+  /** The scrolling timeline and the zoom controls over it: zoom gestures work on both. */
+  const chartRef = useRef<HTMLDivElement>(null);
   const [drag, setDrag] = useState<Drag | null>(null);
   /**
    * The last click on a bar that did not move it. Pressing a bar captures the pointer on
@@ -276,7 +278,7 @@ export function RoadmapChart({
   const gestures = useRef({ zoomTo, nextWidth, regionZoom });
   gestures.current = { zoomTo, nextWidth, regionZoom };
   useEffect(() => {
-    const el = scrollRef.current;
+    const el = chartRef.current;
     if (!el) return;
     /** How far into the visible timeline a pointer is, in layout px. */
     const offset = (clientX: number | undefined) => {
@@ -481,7 +483,7 @@ export function RoadmapChart({
   });
 
   return (
-    <div className="relative flex min-h-0 flex-1 flex-col">
+    <div ref={chartRef} className="relative flex min-h-0 flex-1 flex-col">
       <div
         ref={scrollRef}
         role="application"

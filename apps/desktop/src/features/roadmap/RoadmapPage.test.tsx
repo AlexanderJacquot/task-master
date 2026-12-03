@@ -400,6 +400,10 @@ it("zooms the timeline with Ctrl+wheel, keeping the day under the pointer in pla
   expect(underPointer()).toBeCloseTo(before, 6);
   expect(loadFilter("epics").zoom).toBe("week");
 
+  // Over the zoom controls too.
+  const controls = screen.getByRole("group", { name: "Timescale" });
+  expect(fireEvent.wheel(controls, { ctrlKey: true, deltaY: 1, clientX: pointer })).toBe(false);
+
   for (let i = 0; i < 12; i++) pinchAt(pointer, 100);
   expect(pressed("Quarters")).toBe(true);
   expect(underPointer()).toBeCloseTo(before, 6);
