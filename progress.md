@@ -4,6 +4,22 @@ Running log for task-master. Read at the start of every session; update at the e
 
 ## Current milestone
 
+**Right-click menus across the sidebar** (2026-12-03, branch `feat/sidebar-context-menu`, off
+`main` at 0.36.1; frontend only). New menus: epics (open, new task, rename in place, color and
+shape, timeline, done / drop / reactivate, delete), epic folders, saved views (open, rename,
+duplicate, delete), page links and section headers (new item, fold, move up / down, hide,
+Customize sidebar), the collapsed rail's projects and pages, running timers, and empty space.
+Tags gain New task and Rename (`renameTag`), notes Rename, projects New task; project, tag,
+note and board rows now open their menu anywhere on the row. Name fields keep the webview's
+own menu. `features/sidebar/SidebarMenu.tsx` holds the shared pieces; rows with a ⋯ button
+keep that menu, the rest use a Radix context menu at the pointer (right-click or the menu key
+only, no ⋯ button). Checked: biome, tsc, Vitest (1021 passed, 2 skipped, with the timeout raised to 60 s: at a load
+average around 60 the default 5 s failed unrelated tests), clippy, cargo test. In the showcase in the app's Chromium pane: the epic,
+tag, project, page, epic-folder and empty-space menus, focus after Rename and New task, and
+dragging a page link. **Not tried in the Tauri app** (WKWebView).
+Startup JavaScript: +2.3 KB gzipped against 0.36.1, mostly Radix's context menu, now loaded at
+launch (not part of the boards budget).
+
 **Release 0.36.1** (2026-12-02): replaces v0.36.0, whose tag pointed at 0.35.0
 source, so the updater refused the signature's version. All app/workspace/lockfile
 versions now match 0.36.1; notes in `docs/releases/0.36.1.md` cover board share links
@@ -3550,7 +3566,6 @@ Verified locally: all checks pass; the app creates and migrates its DB on first 
   week start and working hours in Settings; Today view counting tasks with a block today;
   block list and logged time on the task page; multi-day blocks shown across days in the
   month view.
-- Rename epics and tags from the sidebar (projects done in M7).
 - Drop cap on the full task page's description (needs care with CodeMirror measuring).
 - Optional sans body font (one variable, `--font-sans`).
 - Board: Shift+Enter on a card to open the full page.

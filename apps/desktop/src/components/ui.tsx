@@ -422,6 +422,8 @@ export function InlineInput({
       defaultValue={initial}
       placeholder={placeholder}
       className={cx(INPUT, "py-1", className)}
+      // The webview's own menu (cut, paste), not that of the row or list around the field.
+      onContextMenu={(e) => e.stopPropagation()}
       onKeyDown={(e) => {
         const input = e.currentTarget;
         if (e.key === "Enter") {

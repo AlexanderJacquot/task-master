@@ -187,10 +187,15 @@ function BoardRow({ board, folders }: { board: Board; folders: FolderChoice[] })
     );
   }
   return (
+    // biome-ignore lint/a11y/noStaticElementInteractions: right-click anywhere on the row; the ⋯ button is the keyboard way in.
     <div
       ref={drag.setNodeRef}
       data-board-row={board.id}
       {...taskDrop.props}
+      onContextMenu={(e) => {
+        e.preventDefault();
+        setMenu(true);
+      }}
       // Pointer drag only: the link keeps Enter and keyboard focus to itself.
       onPointerDown={drag.listeners?.onPointerDown as PointerEventHandler | undefined}
       className={cx(
@@ -207,10 +212,6 @@ function BoardRow({ board, folders }: { board: Board; folders: FolderChoice[] })
         search={{}}
         title={boardTitle(board)}
         className={cx("flex min-w-0 flex-1 items-center gap-2.5 py-[5px]", FOCUS)}
-        onContextMenu={(e) => {
-          e.preventDefault();
-          setMenu(true);
-        }}
       >
         <Presentation size={14} className="shrink-0" />
         <span className={cx("min-w-0 flex-1 truncate", !board.title.trim() && "text-ink-3 italic")}>
@@ -295,9 +296,14 @@ function FolderRow({
           onCancel={() => setRenaming(false)}
         />
       ) : (
+        // biome-ignore lint/a11y/noStaticElementInteractions: right-click anywhere on the row; the ⋯ button is the keyboard way in.
         <div
           ref={drop.setNodeRef}
           data-board-folder={folder.id}
+          onContextMenu={(e) => {
+            e.preventDefault();
+            setMenu(true);
+          }}
           className={cx(rowBaseClass, "relative pr-1", drop.isOver && DROP_OVER_CLASS)}
         >
           <button
@@ -305,10 +311,6 @@ function FolderRow({
             aria-expanded={open}
             onClick={() => onToggle(!open)}
             onDoubleClick={() => setRenaming(true)}
-            onContextMenu={(e) => {
-              e.preventDefault();
-              setMenu(true);
-            }}
             className={cx("flex min-w-0 flex-1 items-center gap-2.5 py-[5px] text-left", FOCUS)}
           >
             <FoldChevron open={open} size={12} />

@@ -535,6 +535,17 @@ export function deleteTasks(store: TaskStore, ids: Iterable<string>) {
   return s.mutate(commands, { remove: { tasks: removed } });
 }
 
+/** Renames a tag; the core refuses a name with spaces or one another tag has. */
+export function renameTag(store: TaskStore, id: string, rawName: string) {
+  const name = rawName.trim().replace(/^#+/, "");
+  const s = store.getState();
+  const tag = s.tags[id];
+  if (!tag || !name || name === tag.name) return Promise.resolve(null);
+  return s.mutate([{ type: "update_tag", id, changes: [{ name }] }], {
+    upsert: { tags: [{ ...tag, name, updated_at: Date.now() }] },
+  });
+}
+
 /** Deletes a tag; the core takes it off every task in the same undoable batch. */
 export function deleteTag(store: TaskStore, id: string) {
   const s = store.getState();
