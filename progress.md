@@ -4,6 +4,14 @@ Running log for task-master. Read at the start of every session; update at the e
 
 ## Current milestone
 
+**Roadmap: middle-button drag pans** (2026-12-03, branch `feat/roadmap-middle-pan`, off
+`origin/main` at 0.36.1). The roadmap chart takes the board's `useMiddleDragPan` as its scroll
+ref, so both axes drag; a middle press on a row's track no longer selects the row. Checked:
+Vitest (a new roadmap test), biome, tsc, clippy, cargo test (no Rust changed; three server
+tests failed once in full runs and passed on rerun); in the showcase in Chromium with synthetic pointer
+events (scroll followed the drag, grabbing cursor). **Not tried** with a real mouse, in the
+Tauri app or any WebKit.
+
 **Release 0.36.1** (2026-12-02): replaces v0.36.0, whose tag pointed at 0.35.0
 source, so the updater refused the signature's version. All app/workspace/lockfile
 versions now match 0.36.1; notes in `docs/releases/0.36.1.md` cover board share links
