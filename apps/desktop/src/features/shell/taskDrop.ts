@@ -147,11 +147,11 @@ function set(next: DragState) {
 }
 
 /** The target key under a point: the topmost marked element (the drag overlay is skipped). */
-export function hitTest(x: number, y: number): string | null {
+export function hitTest(x: number, y: number, attr: string = DROP_ATTR): string | null {
   if (typeof document.elementsFromPoint !== "function") return null;
   for (const el of document.elementsFromPoint(x, y)) {
-    const target = el.closest(`[${DROP_ATTR}]`);
-    if (target) return target.getAttribute(DROP_ATTR);
+    const target = el.closest(`[${attr}]`);
+    if (target) return target.getAttribute(attr);
   }
   return null;
 }

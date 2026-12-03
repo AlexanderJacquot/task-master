@@ -28,6 +28,27 @@ export function epicsForProject<E extends Pick<Epic, "id" | "project_id">>(
   return epics.filter((e) => e.id === keep || epicFitsProject(e, projectId, projects));
 }
 
+/**
+ * Whether `projectId` can become the home of `epicId` (a drop in the sidebar): a project
+ * that is not archived, is not its home already, and is in the epic's space: a personal
+ * epic and a team project live in different databases (ADR 033).
+ */
+export function canBeHome(
+  epicId: string,
+  projectId: string,
+  state: {
+    epics: Record<string, Pick<Epic, "project_id">>;
+    projects: Record<string, Pick<Project, "archived_at">>;
+    teamIds: Record<string, true>;
+  },
+): boolean {
+  const epic = state.epics[epicId];
+  const project = state.projects[projectId];
+  if (!epic || !project || project.archived_at !== null) return false;
+  if (epic.project_id === projectId) return false;
+  return Boolean(state.teamIds[epicId]) === Boolean(state.teamIds[projectId]);
+}
+
 export interface EpicFolder<E> {
   project: Project;
   epics: E[];

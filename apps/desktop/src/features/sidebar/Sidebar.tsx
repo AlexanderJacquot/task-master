@@ -84,6 +84,8 @@ import { useShell } from "../shell/shellContext";
 import { DROP_OVER_CLASS, type TaskDropTarget, useTaskDropTarget } from "../shell/taskDrop";
 import { shareToTeam } from "../team/ShareHost";
 import { TimerPill } from "../timer/Timer";
+import { DraggableEpic, EpicDnd } from "./EpicDnd";
+import { useEpicDropTarget } from "./epicDrag";
 import { FOLD_CHILDREN_CLASS, FoldChevron } from "./FoldChevron";
 import { ProjectTree } from "./ProjectTree";
 import { activeClass, rowBaseClass, rowClass } from "./rows";
@@ -473,8 +475,9 @@ function EpicFolder({
   children: ReactNode;
 }) {
   const [open, setOpen] = useOpenSection(`epics:${project.id}`, true);
+  const drop = useEpicDropTarget("folder", project.id);
   return (
-    <div>
+    <div {...drop.props} className={cx("rounded-lg", drop.isOver && DROP_OVER_CLASS)}>
       <div className="group/folder flex items-center">
         <button
           type="button"
@@ -631,6 +634,7 @@ function ProjectRow({
     select: (r) => r.location.pathname === `/project/${project.id}`,
   });
   const drop = useTaskDropTarget({ kind: "project", id: project.id });
+  const epicDrop = useEpicDropTarget("row", project.id);
 
   if (renaming) {
     return (
@@ -653,12 +657,13 @@ function ProjectRow({
   const row = (
     <div
       {...drop.props}
+      {...epicDrop.props}
       className={cx(
         rowClass,
         "py-0 pr-1",
         active && activeClass,
         muted && "text-ink-3",
-        drop.isOver && DROP_OVER_CLASS,
+        (drop.isOver || epicDrop.isOver) && DROP_OVER_CLASS,
       )}
     >
       <Link
@@ -838,15 +843,15 @@ export function Sidebar({
     return i >= 0 && i < 9 ? i + 1 : undefined;
   };
 
-  const epicRow = (epic: Epic) => {
+  const epicRow = (epic: Epic) => (
+    <DraggableEpic key={epic.id} id={epic.id}>
+      {epicLink(epic)}
+    </DraggableEpic>
+  );
+  const epicLink = (epic: Epic) => {
     if (epic.state !== "active")
       return (
-        <NavItem
-          key={epic.id}
-          to="/epic/$epicId"
-          params={{ epicId: epic.id }}
-          icon={<EpicMark epic={epic} />}
-        >
+        <NavItem to="/epic/$epicId" params={{ epicId: epic.id }} icon={<EpicMark epic={epic} />}>
           <span className="text-ink-3">
             {epic.name} · {epic.state}
           </span>
@@ -855,7 +860,6 @@ export function Sidebar({
     const progress = counts.perEpic.get(epic.id) ?? { done: 0, total: 0 };
     return (
       <DropNavItem
-        key={epic.id}
         drop={{ kind: "epic", id: epic.id }}
         to="/epic/$epicId"
         params={{ epicId: epic.id }}
@@ -1202,30 +1206,32 @@ export function Sidebar({
           onAdd={() => setAdding("epic")}
           defaultOpen={false}
         >
-          {epicGroups.loose.map(epicRow)}
-          {epicGroups.folders.map(({ project, epics: inFolder }) => (
-            <EpicFolder
-              key={project.id}
-              project={project}
-              count={inFolder.filter((e) => e.state === "active").length}
-              onAdd={() => setAddingEpicIn(project.id)}
-            >
-              {inFolder.map(epicRow)}
-              {addingEpicIn === project.id && (
-                <InlineInput
-                  initial=""
-                  placeholder="Epic name"
-                  autoFocus
-                  onCommit={(name) => {
-                    setAddingEpicIn(null);
-                    void createEpic(store, name, project.id);
-                  }}
-                  onCancel={() => setAddingEpicIn(null)}
-                  className="mt-1"
-                />
-              )}
-            </EpicFolder>
-          ))}
+          <EpicDnd>
+            {epicGroups.loose.map(epicRow)}
+            {epicGroups.folders.map(({ project, epics: inFolder }) => (
+              <EpicFolder
+                key={project.id}
+                project={project}
+                count={inFolder.filter((e) => e.state === "active").length}
+                onAdd={() => setAddingEpicIn(project.id)}
+              >
+                {inFolder.map(epicRow)}
+                {addingEpicIn === project.id && (
+                  <InlineInput
+                    initial=""
+                    placeholder="Epic name"
+                    autoFocus
+                    onCommit={(name) => {
+                      setAddingEpicIn(null);
+                      void createEpic(store, name, project.id);
+                    }}
+                    onCancel={() => setAddingEpicIn(null)}
+                    className="mt-1"
+                  />
+                )}
+              </EpicFolder>
+            ))}
+          </EpicDnd>
           {!epicList.length && !finishedEpics.length && (
             <p className="px-2.5 py-1 text-[12.5px] text-ink-3">No epics yet</p>
           )}

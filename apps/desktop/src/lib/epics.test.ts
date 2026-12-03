@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { epicFitsProject, epicFolders, epicsForProject } from "./epics";
+import { canBeHome, epicFitsProject, epicFolders, epicsForProject } from "./epics";
 import type { Project } from "./types";
 
 const project = (id: string, parent_id: string | null = null, extra: Partial<Project> = {}) =>
@@ -72,5 +72,32 @@ describe("epicFolders", () => {
       ["home", ["a", "e"]],
       ["old", ["d"]],
     ]);
+  });
+});
+
+describe("canBeHome", () => {
+  const state = {
+    epics: {
+      loose: epic("loose", null),
+      atWeb: epic("atWeb", "web"),
+      shared: epic("shared", null),
+    },
+    projects: { ...projects, crew: project("crew") },
+    teamIds: { shared: true, crew: true } as Record<string, true>,
+  };
+
+  it("takes any other open project of the epic's space", () => {
+    expect(canBeHome("loose", "web", state)).toBe(true);
+    expect(canBeHome("atWeb", "work", state)).toBe(true);
+    expect(canBeHome("shared", "crew", state)).toBe(true);
+  });
+
+  it("refuses the home it has, archived and unknown projects, and the other space", () => {
+    expect(canBeHome("atWeb", "web", state)).toBe(false);
+    expect(canBeHome("loose", "old", state)).toBe(false);
+    expect(canBeHome("loose", "gone", state)).toBe(false);
+    expect(canBeHome("gone", "web", state)).toBe(false);
+    expect(canBeHome("loose", "crew", state)).toBe(false);
+    expect(canBeHome("shared", "web", state)).toBe(false);
   });
 });
