@@ -11,6 +11,7 @@ import {
 } from "../../components/ui";
 import { noteTitle } from "../../lib/notes";
 import { isTeamTask } from "../../lib/team";
+import { isInProject } from "../../lib/views";
 import { useStoreState } from "../../store/context";
 import { rankCandidates } from "../task-detail/hierarchy";
 
@@ -26,12 +27,15 @@ export interface CardPick {
 /** Searches tasks and notes to put on the board: click one, or drag it to its place. */
 export function CardPanel({
   team,
+  projectId,
   onAdd,
   onNewTask,
   onClose,
 }: {
   /** A team board shows only the team's tasks and notes (ADR 033). */
   team: boolean;
+  /** The project the board is attached to: only its tasks are offered. */
+  projectId: string | null;
   /** `at` is where it was dropped, in window px. */
   onAdd(pick: CardPick, at?: [number, number]): void;
   onNewTask(title: string): void;
@@ -43,11 +47,16 @@ export function CardPanel({
   const statuses = useStoreState((s) => s.statuses);
   const teamIds = useStoreState((s) => s.teamIds);
   const [query, setQuery] = useState("");
+  // A project that is gone limits nothing: the board no longer shows it as its own.
+  const project = projectId ? projects[projectId] : undefined;
   const found = useMemo(() => {
     const words = query.toLowerCase().split(/\s+/).filter(Boolean);
     return {
       tasks: rankCandidates(
-        Object.values(tasks).filter((t) => !team || isTeamTask(t, teamIds)),
+        Object.values(tasks).filter(
+          (t) =>
+            (!team || isTeamTask(t, teamIds)) && (!project || isInProject(t, project.id, projects)),
+        ),
         query,
         statuses,
       ),
@@ -57,7 +66,7 @@ export function CardPanel({
         .sort((a, b) => b.updated_at - a.updated_at)
         .slice(0, NOTES),
     };
-  }, [tasks, notes, statuses, teamIds, team, query]);
+  }, [tasks, notes, projects, project, statuses, teamIds, team, query]);
 
   const [ghost, setGhost] = useState<{ label: string; x: number; y: number } | null>(null);
   const press = useRef<{ x: number; y: number; dragging: boolean } | null>(null);
@@ -121,7 +130,9 @@ export function CardPanel({
               else if (title) onNewTask(title);
             }
           }}
-          placeholder="Search tasks and notes…"
+          placeholder={
+            project ? `Search ${project.name} tasks and notes…` : "Search tasks and notes…"
+          }
           aria-label="Search tasks and notes"
           className={cx(INPUT, "min-w-0 flex-1 text-[13px]")}
         />

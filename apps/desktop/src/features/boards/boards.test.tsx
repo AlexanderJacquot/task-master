@@ -265,6 +265,30 @@ describe("the board page", () => {
     await screen.findByRole("button", { name: "Task: Water the garden" });
   });
 
+  it("offers only the tasks of the project the board is attached to", async () => {
+    const p = project({ name: "Garden" });
+    const inside = project({ name: "Beds", parent_id: p.id });
+    const other = project({ name: "House" });
+    const b = board({ project_id: p.id });
+    await renderApp(`/board/${b.id}`, {
+      boards: [b],
+      projects: [p, inside, other],
+      tasks: [
+        task({ title: "Water the garden", project_id: p.id }),
+        task({ title: "Weed the beds", project_id: inside.id }),
+        task({ title: "Paint the house", project_id: other.id }),
+        task({ title: "Call the bank" }),
+      ],
+    });
+    fireEvent.click(await screen.findByRole("button", { name: "Task or note" }));
+    const panel = screen.getByRole("region", { name: "Add a task or note" });
+    const listed = (name: RegExp) => within(panel).queryByRole("button", { name });
+    expect(listed(/Water the garden/)).toBeTruthy();
+    expect(listed(/Weed the beds/)).toBeTruthy();
+    expect(listed(/Paint the house/)).toBeNull();
+    expect(listed(/Call the bank/)).toBeNull();
+  });
+
   it("opens a card's task beside the board, which then leaves its keys alone", async () => {
     const b = board();
     const t = task({ title: "Water the garden" });

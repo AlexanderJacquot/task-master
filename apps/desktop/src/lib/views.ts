@@ -92,6 +92,16 @@ export function isAgentTask(task: Task): boolean {
   return task.owner === "agent";
 }
 
+/** Whether `task` is one of a project's: an area has the tasks of the projects inside it. */
+export function isInProject(
+  task: Task,
+  projectId: string,
+  projects: ViewContext["projects"],
+): boolean {
+  if (task.project_id === null) return false;
+  return task.project_id === projectId || projects[task.project_id]?.parent_id === projectId;
+}
+
 /** Whether `task` belongs in a view's scope, ignoring filters and the tree. */
 export function inView(
   view: ViewKey,
@@ -112,12 +122,8 @@ export function inView(
       );
     case "all":
       return true;
-    case "project": {
-      if (task.project_id === null) return false;
-      if (task.project_id === view.id) return true;
-      // An area shows the tasks of the projects inside it.
-      return ctx.projects[task.project_id]?.parent_id === view.id;
-    }
+    case "project":
+      return isInProject(task, view.id, ctx.projects);
     case "epic":
       return task.epic_id === view.id;
     case "tag":

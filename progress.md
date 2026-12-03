@@ -4,6 +4,16 @@ Running log for task-master. Read at the start of every session; update at the e
 
 ## Current milestone
 
+**A project's board offers only that project's tasks** (2026-12-03, branch
+`fix/board-add-task-project`, off `main` at 0.36.1). The board's "Task or note" panel
+(`CardPanel`) listed every task. On a board attached to a project it now lists that project's
+tasks and, for an area, those of the projects inside it (`isInProject` in `lib/views.ts`, the
+project page's rule), and its search field names the project. Notes, "New task", and boards
+attached to an epic, a task or nothing are as before. Checked: biome, tsc, Vitest, clippy,
+cargo test (no Rust change; `crates/server/tests/server.rs` is flaky when run in parallel: 3
+runs of 5 each failed one test, a different one each time; all 30 passed on one thread).
+**Not tried in the Tauri app.**
+
 **Release 0.36.1** (2026-12-02): replaces v0.36.0, whose tag pointed at 0.35.0
 source, so the updater refused the signature's version. All app/workspace/lockfile
 versions now match 0.36.1; notes in `docs/releases/0.36.1.md` cover board share links
