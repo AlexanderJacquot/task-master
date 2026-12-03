@@ -18,7 +18,7 @@
         "label": "capture",
         "title": "Quick capture",
         "width": 660,
-        "height": 330,
+        "height": 270,
         "resizable": false,
         "decorations": false,
         "transparent": true,
