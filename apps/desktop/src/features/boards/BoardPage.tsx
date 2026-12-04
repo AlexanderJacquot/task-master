@@ -979,6 +979,7 @@ function BoardCanvas({
       {panel && (
         <CardPanel
           team={store.getState().teamIds[boardId] === true}
+          projectId={boardRow?.project_id ?? null}
           onAdd={addCard}
           onNewTask={newTaskCard}
           onClose={() => {
