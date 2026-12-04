@@ -481,3 +481,32 @@ it("exports an epic's timeline with its target date, and is off with nothing sch
   const button = screen.getByRole("button", { name: /Export image/ }) as HTMLButtonElement;
   expect(button.disabled).toBe(true);
 });
+
+it("drags the chart with the middle button, without selecting, moving or drawing a bar", async () => {
+  const launch = epic({ id: "e1", name: "Launch", target_date: day(14) });
+  const later = epic({ id: "e2", name: "Later", rank: "b" });
+  const { commands } = await setup({ epics: [launch, later] });
+  const chart = timeline();
+  // jsdom has no layout: give the chart writable scroll offsets.
+  for (const prop of ["scrollLeft", "scrollTop"])
+    Object.defineProperty(chart, prop, { configurable: true, writable: true, value: 100 });
+  const track = (id: string) => document.querySelector(`[data-track="${id}"]`) as HTMLElement;
+  const before = left("Launch");
+
+  // From a bar, its row's empty track and an unscheduled row's track.
+  for (const from of [bar("Launch"), track("e1"), track("e2")]) {
+    chart.scrollLeft = 100;
+    chart.scrollTop = 100;
+    fireEvent.pointerDown(from, { button: 1, pointerId: 1, clientX: 300, clientY: 80 });
+    fireEvent.pointerMove(chart, { pointerId: 1, clientX: 260, clientY: 110 });
+    expect(chart.dataset.panning).toBe("");
+    expect(chart.scrollLeft).toBe(140);
+    expect(chart.scrollTop).toBe(70);
+    fireEvent.pointerUp(chart, { pointerId: 1, clientX: 260, clientY: 110 });
+    expect(chart.dataset.panning).toBeUndefined();
+  }
+  expect(left("Launch")).toBe(before);
+  expect(bar("Launch").getAttribute("aria-pressed")).toBe("false");
+  expect(screen.queryByRole("button", { name: /^Later, / })).toBeNull();
+  expect(commands).toHaveLength(0);
+});

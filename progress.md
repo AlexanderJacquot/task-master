@@ -4,6 +4,14 @@ Running log for task-master. Read at the start of every session; update at the e
 
 ## Current milestone
 
+**Roadmap: middle-button drag pans** (2026-12-03, branch `feat/roadmap-middle-pan`, off
+`origin/main` at 0.36.1). The roadmap chart takes the board's `useMiddleDragPan` as its scroll
+ref, so both axes drag; a middle press on a row's track no longer selects the row. Checked:
+Vitest (a new roadmap test), biome, tsc, clippy, cargo test (no Rust changed; three server
+tests failed once in full runs and passed on rerun); in the showcase in Chromium with synthetic pointer
+events (scroll followed the drag, grabbing cursor). **Not tried** with a real mouse, in the
+Tauri app or any WebKit.
+
 **Dragging an epic onto its home project** (2026-12-03, branch `feat/epic-drag-home`, off `main`
 at 0.36.1; UI only, no schema, IPC or dependency change). In the sidebar, any epic can be
 dragged onto a project row (Projects or the team's) or onto a project's folder under Epics:

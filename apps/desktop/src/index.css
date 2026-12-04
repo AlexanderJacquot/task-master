@@ -688,8 +688,9 @@ html.capture-window body {
   font-weight: 600;
 }
 
-/* Middle-button pan on the board (useMiddleDragPan): one grabbing hand over everything
-   (unlayered, so it beats the cards' cursor-grab utility) and no selection while dragging. */
+/* Middle-button pan on the board and roadmap (useMiddleDragPan): one grabbing hand over
+   everything (unlayered, so it beats the cards' and bars' cursor utilities) and no selection
+   while dragging. */
 [data-panning],
 [data-panning] * {
   cursor: grabbing;

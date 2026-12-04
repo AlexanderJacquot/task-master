@@ -15,6 +15,7 @@ import {
 import { CalendarPlusIcon, CloseIcon, ExternalIcon } from "../../components/TaskIcons";
 import { cx, FOCUS, MENU, MENU_ITEM } from "../../components/ui";
 import { useRegionZoom } from "../../lib/zoom";
+import { useMiddleDragPan } from "../board/useMiddleDragPan";
 import {
   addWorkingDays,
   type Bar,
@@ -129,7 +130,8 @@ export function RoadmapChart({
   onDeadline,
   onToggleGroup,
 }: RoadmapChartProps) {
-  const scrollRef = useRef<HTMLDivElement>(null);
+  // Middle-button drag pans the chart, as on the board.
+  const scrollRef = useMiddleDragPan<HTMLDivElement>();
   const [drag, setDrag] = useState<Drag | null>(null);
   /**
    * The last click on a bar that did not move it. Pressing a bar captures the pointer on
@@ -161,7 +163,7 @@ export function RoadmapChart({
     const el = scrollRef.current;
     if (!el) return;
     el.scrollLeft = Math.max(0, todayRef.current - Math.max(0, el.clientWidth - NAME_WIDTH) / 3);
-  }, []);
+  }, [scrollRef]);
 
   // Opens (and re-zooms) on today.
   // biome-ignore lint/correctness/useExhaustiveDependencies: scroll only when the key or "Today" changes
@@ -178,7 +180,7 @@ export function RoadmapChart({
     });
     observer.observe(el);
     return () => observer.disconnect();
-  }, [scrollToToday]);
+  }, [scrollRef, scrollToToday]);
 
   // A range that grows to the left (a bar moved before it) keeps what is in view in place;
   // a new zoom recenters on today instead.
@@ -189,7 +191,7 @@ export function RoadmapChart({
       previous.current.dayWidth === dayWidth ? (previous.current.from - from) * dayWidth : 0;
     previous.current = { from, dayWidth };
     if (el && shift) el.scrollLeft += shift;
-  }, [from, dayWidth]);
+  }, [scrollRef, from, dayWidth]);
 
   /** Where each item's row is, for the dependency arrows. */
   const rowIndex = useMemo(() => {
@@ -643,7 +645,12 @@ export function RoadmapChart({
                         !bar && "cursor-crosshair",
                       )}
                       style={{ width }}
-                      onPointerDown={(event) => (bar ? onSelect(item.id) : startDraw(event, item))}
+                      onPointerDown={(event) => {
+                        // The middle button pans: it selects nothing.
+                        if (event.button === 1) return;
+                        if (bar) onSelect(item.id);
+                        else startDraw(event, item);
+                      }}
                     >
                       {!bar && item.span && (
                         <div
