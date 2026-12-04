@@ -12,7 +12,7 @@ import {
   visibleRect,
   zoomAt,
 } from "./camera";
-import { type End, endOn, endPatch, placeEnds, type Route, routeOf } from "./connector";
+import { anchorsOf, type End, endOn, endPatch, placeEnds, type Route, routeOf } from "./connector";
 import { PADDING, textLayout } from "./draw";
 import {
   bounds,
@@ -111,6 +111,9 @@ const HIT = 5;
 const SNAP = 6;
 export const HANDLE_SIZE = 9;
 const ROTATE_GAP = 24;
+/** How large an image is on the screen, both ways, before it offers its anchor dots: on a
+ * smaller one they would crowd the resize handles and leave nowhere to drag it by. */
+const DOT_ROOM = 48;
 export const ERASER = 8;
 /** A pen's eraser end, as pointer events number it. */
 const ERASER_BUTTON = 5;
@@ -323,6 +326,18 @@ export class BoardController {
     return out;
   }
 
+  /**
+   * The side dots of an image that is selected alone, in screen px: an arrow is dragged out of
+   * one without taking the connector tool. Gone while a gesture changes something.
+   */
+  dots(): Array<{ end: End; at: Point }> {
+    const e = this.lone();
+    if (this.tool !== "select" || this.editing || e?.kind !== "image") return [];
+    if (this.gesture && this.gesture.kind !== "press") return [];
+    if (Math.min(e.w, e.h) * this.camera.zoom < DOT_ROOM) return [];
+    return anchorsOf(e).map((end) => ({ end, at: toScreen(end.at, this.camera) }));
+  }
+
   /** The selected element, when it is the only one. */
   private lone(): BoardElement | null {
     const list = this.selected();
@@ -331,6 +346,7 @@ export class BoardController {
 
   cursor(p: Point): string {
     if (this.gesture?.kind === "pan") return "grabbing";
+    if (this.gesture?.kind === "connect") return "crosshair";
     if (this.space || this.tool === "hand") return "grab";
     if (this.tool === "eraser") return "none";
     if (this.pinAt(p)) return "pointer";
@@ -338,6 +354,7 @@ export class BoardController {
     const handle = this.handleAt(p);
     if (handle === "rotate") return "grab";
     if (handle) return RESIZE_CURSOR[handle];
+    if (this.dotAt(p)) return "crosshair";
     return this.scene.hit(toWorld(p, this.camera), HIT / this.camera.zoom) ? "move" : "default";
   }
 
@@ -525,16 +542,7 @@ export class BoardController {
       return;
     }
     if (this.tool === "connector") {
-      const from = this.endAt(at, p.mod, null);
-      const element = makeElement(
-        this.boardId,
-        "connector",
-        { ...from.at, w: 0, h: 0 },
-        topRank(this.scene),
-      );
-      this.gesture = { kind: "connect", from, to: from, element, start: { x: p.x, y: p.y } };
-      this.connectTo(from);
-      this.onChange();
+      this.startConnect(this.endAt(at, p.mod, null), p);
       return;
     }
     if (this.tool !== "select") {
@@ -562,6 +570,11 @@ export class BoardController {
         this.gesture = { kind: "rotate", from, elements, around, box };
       } else this.gesture = { kind: "resize", handle, elements, box };
       this.onChange();
+      return;
+    }
+    const dot = this.dotAt(p);
+    if (dot) {
+      this.startConnect(dot, p);
       return;
     }
     const hit = this.scene.hit(at, HIT / this.camera.zoom);
@@ -1103,6 +1116,19 @@ export class BoardController {
     return { at: this.onGrid(at, free), id: null, anchor: null };
   }
 
+  /** Starts drawing a connector from an end, at the pointer. */
+  private startConnect(from: End, p: Point): void {
+    const element = makeElement(
+      this.boardId,
+      "connector",
+      { ...from.at, w: 0, h: 0 },
+      topRank(this.scene),
+    );
+    this.gesture = { kind: "connect", from, to: from, element, start: { x: p.x, y: p.y } };
+    this.connectTo(from);
+    this.onChange();
+  }
+
   private connectTo(to: End): void {
     const g = this.gesture;
     if (g?.kind !== "connect") return;
@@ -1199,6 +1225,15 @@ export class BoardController {
       if (Math.abs(p.x - at.x) <= reach && Math.abs(p.y - at.y) <= reach) return handle;
     }
     return null;
+  }
+
+  /** The anchor dot under a screen point. */
+  private dotAt(p: Point): End | null {
+    const reach = HANDLE_SIZE;
+    const found = this.dots().find(
+      ({ at }) => Math.abs(p.x - at.x) <= reach && Math.abs(p.y - at.y) <= reach,
+    );
+    return found?.end ?? null;
   }
 
   private startMove(from: Point, copy: boolean): void {

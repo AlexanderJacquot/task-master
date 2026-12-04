@@ -4,6 +4,17 @@ Running log for task-master. Read at the start of every session; update at the e
 
 ## Current milestone
 
+**Boards: arrows dragged out of an image's dots** (2026-12-03, branch `feat/board-image-anchors`,
+off `main` at 0.36.1; no schema, core or IPC change). A picture selected alone shows its four
+side anchor dots with the select tool; dragging one draws a connector from that side, without
+taking the connector tool (`BoardController.dots`, drawn in `overlay.ts`). Not on pictures under
+48 screen px either way, nor while a gesture changes them; locked pictures offer them too. The
+guest page gets them with the engine. Checked: biome, tsc, Vitest, clippy, cargo test; in the
+showcase in Chromium a drag from a placeholder picture's dot to a shape. **Not tried**: the
+Tauri app, a real picture, touch on the guest page. Asked, the user chose this over pinning an
+arrow's end to a spot inside a picture (an end dropped there still attaches to the whole
+picture and stops at its edge).
+
 **The epic page's Home project picker keeps to the epic's space** (2026-12-03, branch
 `fix/epic-home-picker-space`, off `main` at 0.36.1; UI only). It offered team projects to a
 personal epic and personal ones to a team epic; the core refuses those ("project not found",
