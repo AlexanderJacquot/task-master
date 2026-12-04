@@ -105,6 +105,7 @@ function EpicDetails({ epic }: { epic: Epic }) {
   const owner = useMemo(() => ({ epic: epic.id }), [epic.id]);
   const store = useTaskStore();
   const projects = useStoreState((s) => s.projects);
+  const teamIds = useStoreState((s) => s.teamIds);
   const { done, total } = useEpicProgress(epic.id);
   const late = epic.state === "active" && epic.target_date !== null && epic.target_date < isoDate();
 
@@ -132,8 +133,14 @@ function EpicDetails({ epic }: { epic: Epic }) {
           onValueChange={(id) => void updateEpic(store, epic.id, [{ project_id: id || null }])}
           options={[
             { value: "", label: "No home project" },
+            // Open projects of the epic's own space (ADR 033: the other one is another
+            // database, which cannot take it), and the home it has.
             ...Object.values(projects)
-              .filter((p) => p.archived_at === null || p.id === epic.project_id)
+              .filter(
+                (p) =>
+                  p.id === epic.project_id ||
+                  (p.archived_at === null && Boolean(teamIds[p.id]) === Boolean(teamIds[epic.id])),
+              )
               .sort((a, b) => (a.rank < b.rank ? -1 : 1))
               .map((p) => ({ value: p.id, label: p.name, icon: <ProjectMark project={p} /> })),
           ]}

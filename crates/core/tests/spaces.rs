@@ -306,6 +306,51 @@ fn statuses_follow_the_named_space() {
 }
 
 #[test]
+fn an_epics_home_is_a_project_of_its_own_space() {
+    let mut s = spaces();
+    let team_project = add_project(&mut s, "Platform", Space::Team);
+    let mine = add_project(&mut s, "Garden", Space::Personal);
+    let mut add_epic = |name: &str, home: &str| {
+        let epic = NewEpic {
+            name: name.into(),
+            project_id: Some(home.into()),
+            ..NewEpic::default()
+        };
+        s.execute(vec![Command::CreateEpic { epic }], None)
+            .unwrap()
+            .epics
+            .remove(0)
+    };
+    let my_epic = add_epic("Beds", &mine.id);
+    let team_epic = add_epic("API", &team_project.id);
+
+    // The command goes where the epic is, which does not hold the other space's projects:
+    // front ends must not offer them.
+    for (epic, other) in [(&my_epic, &team_project), (&team_epic, &mine)] {
+        let result = s.execute(
+            vec![Command::UpdateEpic {
+                id: epic.id.clone(),
+                changes: vec![EpicChange::ProjectId(Some(other.id.clone()))],
+            }],
+            None,
+        );
+        assert!(
+            matches!(
+                result,
+                Err(Error::NotFound {
+                    entity: "project",
+                    ..
+                })
+            ),
+            "{}: {result:?}",
+            epic.name
+        );
+    }
+    assert_eq!(s.snapshot().unwrap().epics, [my_epic]);
+    assert_eq!(s.team_snapshot().unwrap().unwrap().epics, [team_epic]);
+}
+
+#[test]
 fn sharing_a_project_moves_it_to_the_team() {
     let mut s = spaces();
     let p = add_project(&mut s, "Website", Space::Personal);
