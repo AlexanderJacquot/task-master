@@ -470,10 +470,14 @@ html.capture-window body {
   }
 }
 
-/* Thin, quiet scrollbars. */
-* {
-  scrollbar-width: thin;
-  scrollbar-color: var(--tm-line-strong) transparent;
+/* Thin, quiet scrollbars. In the base layer so a utility can override them: an unlayered
+   rule beats every Tailwind utility, which kept `[scrollbar-width:none]` on the board's
+   cells from hiding theirs. */
+@layer base {
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--tm-line-strong) transparent;
+  }
 }
 
 /* Rendered task descriptions (MarkdownView). Colors come from the theme variables, so
