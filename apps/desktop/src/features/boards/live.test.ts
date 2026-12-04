@@ -70,6 +70,31 @@ describe("telling the others", () => {
     t.live.stop();
   });
 
+  it("tells what is typed, what is deleted, and what is added only to someone there", async () => {
+    const t = open();
+    t.live.added([makeElement("b", "sticky", { x: 0, y: 0, w: 10, h: 10 }, "a1")]);
+    t.live.removed([t.sticky.id]);
+    t.roster("pb");
+    await vi.advanceTimersByTimeAsync(10);
+    const kinds = t.sent.flat().map((f) => f.t);
+    expect(kinds, "nobody was there to tell").not.toContain("put");
+    expect(kinds).not.toContain("drop");
+
+    t.board.edit(t.sticky.id);
+    t.live.typing(t.sticky.id, "Hel");
+    await vi.advanceTimersByTimeAsync(100);
+    expect(t.sent.flat()).toContainEqual({ t: "editing", id: t.sticky.id, text: "Hel" });
+    t.live.removed([t.sticky.id]);
+    t.live.typing(t.sticky.id, null);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(t.sent.flat()).toContainEqual({ t: "drop", ids: [t.sticky.id] });
+    expect(t.sent.flat().at(-1), "no text once the editor closed").toEqual({
+      t: "editing",
+      id: t.sticky.id,
+    });
+    t.live.stop();
+  });
+
   it("at most 14 batches a second, the last position for certain", async () => {
     const t = open();
     t.roster("pb");

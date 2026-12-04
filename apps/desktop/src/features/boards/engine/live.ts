@@ -200,8 +200,12 @@ const PATCHED: ReadonlySet<string> = new Set([
   "to_anchor",
   "locked",
 ]);
+// As the core takes them (`boards/commands.rs`): what it stores is drawn as it is.
 /** A palette key or `#rrggbb`. */
-const COLOR = /^(#[0-9a-fA-F]{6}|[a-z][a-z0-9-]{0,23})$/;
+const COLOR = /^(#[0-9a-fA-F]{6}|[a-z0-9_-]{1,32})$/;
+/** Of a border and of text. */
+const MAX_SIZE = 10_000;
+const MAX_STYLE_BYTES = 4096;
 
 const maybe = <T>(v: unknown, ok: (v: unknown) => v is T): v is T | null => v === null || ok(v);
 const oneOf =
@@ -211,7 +215,7 @@ const oneOf =
 const shortText =
   (most: number) =>
   (v: unknown): v is string =>
-    typeof v === "string" && v.length <= most;
+    typeof v === "string" && (v.length <= most || [...v].length <= most);
 /** Unix ms. */
 const time = (v: unknown): v is number => Number.isSafeInteger(v) && (v as number) >= 0;
 const within =
@@ -236,8 +240,8 @@ function fieldsMakeSense(f: Record<string, unknown>): boolean {
     maybe(f.shape, oneOf(SHAPES)) &&
     maybe(f.stroke_color, (v): v is string => typeof v === "string" && COLOR.test(v)) &&
     maybe(f.fill_color, (v): v is string => typeof v === "string" && COLOR.test(v)) &&
-    maybe(f.stroke_width, within(0, 500)) &&
-    maybe(f.font_size, within(1, 2000)) &&
+    maybe(f.stroke_width, within(0, MAX_SIZE)) &&
+    maybe(f.font_size, within(0, MAX_SIZE)) &&
     maybe(f.text_align, oneOf(ALIGNS)) &&
     maybe(f.text, shortText(10_000)) &&
     maybe(f.points, (v): v is string => typeof v === "string" && decodePoints(v) !== null) &&
@@ -303,7 +307,7 @@ function readPatch(value: unknown): BoardElementPatch | null {
 /** A `style` with the extras the canvas knows, each of its type; undefined when unreadable. */
 function readStyle(value: unknown): string | null | undefined {
   if (value === null || value === undefined) return null;
-  if (typeof value !== "string" || value.length > 2000) return undefined;
+  if (typeof value !== "string" || value.length > MAX_STYLE_BYTES) return undefined;
   let parsed: unknown;
   try {
     parsed = JSON.parse(value);
@@ -516,7 +520,10 @@ export class Others {
     if (!next) return;
     // The change came first.
     const fields = Object.keys(patch) as Array<keyof BoardElementPatch>;
-    if (from === base && fields.every((field) => next[field] === base[field])) return;
+    // A style read back has its extras in an order of its own.
+    const had = (field: keyof BoardElementPatch) =>
+      field === "style" ? readStyle(base?.style) : base?.[field];
+    if (from === base && fields.every((field) => next[field] === had(field))) return;
     this.held.set(key, { shown: { ...next, board_id: from.board_id }, base, at: now });
   }
 

@@ -1,5 +1,8 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import type { BoardElement } from "../../../lib/types";
+import { BUILT_IN, templateElements } from "../templates";
+import { placeEnds } from "./connector";
+import { storeStroke } from "./ink";
 import { Trail } from "./laser";
 import {
   type Doing,
@@ -15,7 +18,8 @@ import {
   readFrame,
   SETTLE_MS,
 } from "./live";
-import { makeElement } from "./make";
+import { lineBetween, makeElement } from "./make";
+import { COLORS } from "./palette";
 import { encodePoints } from "./points";
 import { Scene } from "./scene";
 
@@ -591,6 +595,50 @@ describe("elements from others", () => {
     expect(readElement({ ...e, deleted_at: 5 })?.deleted_at, "never deleted").toBeNull();
   });
 
+  it("are taken as the app makes them: templates, colours, strokes, lines and free ends", () => {
+    const made: BoardElement[] = BUILT_IN.flatMap(templateElements);
+    for (const key of COLORS) made.push(el({ fill_color: key, stroke_color: key }));
+    made.push(el({ fill_color: "#A1b2C3", stroke_color: "my_key-2" }));
+    const drawn = Array.from({ length: 30 }, (_, i) => ({ x: i * 7, y: Math.sin(i) * 40 }));
+    const pressed = drawn.map((p, i) => ({ ...p, pressure: (i % 10) / 10 }));
+    for (const [points, style] of [
+      [drawn, null],
+      [pressed, null],
+      [drawn, JSON.stringify({ highlight: true })],
+    ] as const) {
+      for (const { box, points: stored } of storeStroke([...points], 0.5, 4)) {
+        made.push(makeElement("b", "stroke", box, "a0", { points: stored, style }));
+      }
+    }
+    // A line drawn right to left and upwards.
+    made.push(
+      makeElement("b", "shape", lineBetween({ x: 100, y: 100 }, { x: -50, y: -80 }), "a1", {
+        shape: "line",
+      }),
+    );
+    made.push(
+      makeElement("b", "connector", { x: 0, y: 0, w: 0, h: 0 }, "a2", {
+        ...placeEnds({ x: 300, y: 10 }, { x: -20, y: 200 }),
+        style: JSON.stringify({ path: "elbow", start: "arrow" }),
+      }),
+    );
+    made.push(el({ kind: "text", font_size: 48, text_align: "right", text: "🎉".repeat(6000) }));
+    const refused = made.filter((e) => !readElement(JSON.parse(JSON.stringify(e))));
+    expect(refused).toEqual([]);
+    expect(made.length).toBeGreaterThan(100);
+  });
+
+  it("a style that came first in another order leaves nothing behind", () => {
+    const sticky = el();
+    const t = two([sticky]);
+    const style = JSON.stringify({ end: "arrow", bold: true });
+    t.theirs.apply([{ ...sticky, style }]);
+    t.outbox.updated([], [{ id: sticky.id, patch: { style } }]);
+    t.tell({});
+    t.wait(16);
+    expect(t.others.moved.size).toBe(0);
+  });
+
   it("are refused when the canvas could not draw them", () => {
     const e = good();
     const bad: Array<Record<string, unknown>> = [
@@ -607,6 +655,7 @@ describe("elements from others", () => {
       { points: "AAAA" },
       { text: 7 },
       { text: "x".repeat(10_001) },
+      { style: JSON.stringify({ x: "y".repeat(5000) }) },
       { locked: "no" },
       { id: "" },
       { rank: "" },

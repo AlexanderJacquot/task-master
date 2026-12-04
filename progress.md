@@ -15,8 +15,8 @@ writes, byte-sized batches), `live.ts` (`removed`, `typing`), `BoardPage.tsx` (t
 `remove` is told), `TextEditor.tsx` (`onDraft`). Not told: cards, pictures and frames when
 added, undo/redo (they come with the change). Fixed on the way: batches were counted in
 UTF-16 units against the server's 8 KB of bytes, and one frame too large for any batch was
-sent alone, refused and retried every second. Checked: tsc, Vitest (16 new tests: writes
-both ways, validation of what others send, byte limits), biome, clippy, cargo test. **Not
+sent alone, refused and retried every second. Checked: tsc, Vitest (19 new tests: writes
+both ways, validation of what others send and of every element the app makes, byte limits), biome, clippy, cargo test. **Not
 tried** in the Tauri app between two desktops and a server: the protocol choice (element
 contents now travel on the relay) is the user's to review.
 
