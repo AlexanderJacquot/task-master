@@ -844,7 +844,9 @@ fn default_data_dir(app: &AppHandle) -> tauri::Result<PathBuf> {
 
 /// Logical size of the capture window when it opens (as in `tauri.conf.json`). Shift+Enter
 /// there grows it into a task editor (`CaptureWindow.tsx`), so each opening starts small.
-const CAPTURE_SIZE: (f64, f64) = (660.0, 330.0);
+/// The height just holds the box with a preview and a "Create …?" question; the pickers'
+/// lists open beside their pills so as not to need more.
+const CAPTURE_SIZE: (f64, f64) = (660.0, 270.0);
 
 fn show_capture(app: &AppHandle) {
     if let Some(window) = app.get_webview_window(CAPTURE_WINDOW) {

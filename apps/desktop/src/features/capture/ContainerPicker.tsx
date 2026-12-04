@@ -29,6 +29,7 @@ export function ContainerPicker({
   onCreate,
   onClosed,
   disabledReason,
+  beside,
 }: {
   /** "Project" or "Epic": the accessible name. */
   label: string;
@@ -47,6 +48,11 @@ export function ContainerPicker({
   onClosed?(): void;
   /** Set: the pill cannot be changed, and why. */
   disabledReason?: string;
+  /**
+   * For the short quick-capture window: the list opens beside the pill, where it can slide
+   * up and use the window's whole height. Below the pill, only two rows would fit.
+   */
+  beside?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
@@ -112,7 +118,8 @@ export function ContainerPicker({
         title={disabledReason ?? `Choose the ${label.toLowerCase()}`}
         disabled={disabledReason !== undefined}
         className={cx(
-          "inline-flex h-7 max-w-[16rem] min-w-0 items-center gap-1.5 rounded-full border border-line-strong px-2.5 text-[13px] transition-colors data-[state=open]:border-accent",
+          beside ? "max-w-[11rem]" : "max-w-[16rem]",
+          "inline-flex h-7 min-w-0 items-center gap-1.5 rounded-full border border-line-strong px-2.5 text-[13px] transition-colors data-[state=open]:border-accent",
           set ? "bg-hover text-ink" : "text-ink-2",
           disabledReason === undefined && (set ? "hover:bg-selected" : "hover:bg-hover"),
           FOCUS,
@@ -126,6 +133,7 @@ export function ContainerPicker({
       </Popover.Trigger>
       <Popover.Portal>
         <Popover.Content
+          side={beside ? "right" : "bottom"}
           align="start"
           aria-label={`Choose the ${label.toLowerCase()}`}
           sideOffset={4}
@@ -137,7 +145,8 @@ export function ContainerPicker({
           }}
           className={cx(
             MENU,
-            "z-[60] flex max-h-[min(18rem,var(--radix-popover-content-available-height))] w-72 max-w-[calc(100vw-1rem)] flex-col p-1.5",
+            "z-[60] flex max-h-[min(18rem,var(--radix-popover-content-available-height))] max-w-[calc(100vw-1rem)] flex-col p-1.5",
+            beside ? "w-64" : "w-72",
           )}
         >
           <div className="relative mb-1 shrink-0">

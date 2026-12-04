@@ -208,12 +208,24 @@ export const CaptureBox = forwardRef<
             pick={pick}
             onPick={setPick}
             onClosed={() => root.current?.querySelector("input")?.focus()}
+            beside={variant === "window"}
           />
         </div>
       )}
-      <div className={cx("flex flex-col gap-1.5", big && "px-5 py-3", !big && "px-1")}>
+      <div
+        className={cx(
+          "flex flex-col gap-1.5",
+          big && "px-5 py-3",
+          !big && "px-1",
+          variant === "window" && "min-h-0",
+        )}
+      >
         {capture && text.trim() && hasMarkers(capture) ? (
-          <Preview capture={capture} today={today} />
+          // The window has a fixed height: a long preview scrolls, the question and the
+          // buttons below it stay in sight.
+          <div className={cx(variant === "window" && "min-h-0 overflow-y-auto")}>
+            <Preview capture={capture} today={today} />
+          </div>
         ) : (
           big && <p className="font-mono text-[12px] text-ink-3">{CAPTURE_HINT}</p>
         )}

@@ -115,6 +115,13 @@ describe("the quick-capture window", () => {
     expect(screen.queryByRole("region", { name: "Description" })).toBeNull();
   });
 
+  it("opens the pickers' lists beside their pills: too little room below in this window", async () => {
+    await renderWindow();
+    fireEvent.click(screen.getByRole("button", { name: /^Project:/ }));
+    const list = screen.getByRole("dialog", { name: "Choose the project" });
+    await waitFor(() => expect(list.getAttribute("data-side")).toBe("right"));
+  });
+
   it("starts no timer on a plain Enter", async () => {
     const { fake, input } = await renderWindow();
     fireEvent.change(input, { target: { value: "Buy bread" } });

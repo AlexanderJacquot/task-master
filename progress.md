@@ -4,6 +4,18 @@ Running log for task-master. Read at the start of every session; update at the e
 
 ## Current milestone
 
+**A shorter quick capture window** (2026-12-03, branch `fix/capture-window-size`, off
+`main` after 0.36.1). It had grown from 230 to 330 with the project and epic pickers
+(0.34.0), leaving a 90px blank band over the buttons: the extra height was only for the
+pickers' lists. Now 660×270 (the four `tauri*.conf.json` and `CAPTURE_SIZE`), which holds
+a preview plus the "Create …?" question; in the window the lists open beside their pills
+(`ContainerPicker` `beside`) and slide up to use its height, the pills are narrower
+(11rem), and a preview of two or more rows scrolls. Checked in a temporary Chromium page
+at 660×270 (idle, confirm, error, many tags, both lists with long names); fmt, clippy, 601
+Rust tests, biome, typecheck, 1,011 JS tests. One server test (`mcp_takes_server_tokens…`,
+a socket "Invalid argument") and one board test (a `findByRole` timeout) each failed once
+and passed on the rerun. **Not tried in the Tauri app** nor any native webview.
+
 **A project's board offers only that project's tasks** (2026-12-03, branch
 `fix/board-add-task-project`, off `main` at 0.36.1). The board's "Task or note" panel
 (`CardPanel`) listed every task. On a board attached to a project it now lists that project's
