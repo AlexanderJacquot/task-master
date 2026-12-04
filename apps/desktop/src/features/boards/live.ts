@@ -6,7 +6,7 @@ import type { BoardElement, LiveUpdateEvent } from "../../lib/types";
 import { fitCamera, MAX_ZOOM, toWorld, visibleRect } from "./engine/camera";
 import type { BoardController } from "./engine/controller";
 import type { Point } from "./engine/geometry";
-import { Others, Outbox } from "./engine/live";
+import { type ElementPatch, Others, Outbox } from "./engine/live";
 import { drawOthers, type Face } from "./engine/liveOverlay";
 import type { ViewState } from "./engine/view";
 
@@ -25,8 +25,12 @@ export interface LiveHooks {
   touch(): void;
   /** Where the pointer is on the canvas, in screen px. */
   pointAt(at: Point | null): void;
-  updated(changed: Iterable<BoardElement>, ids: readonly string[]): void;
-  added(ids: readonly string[]): void;
+  /** Written; `changed` has a gesture's elements as it left them. */
+  updated(changed: Iterable<BoardElement>, patches: readonly ElementPatch[]): void;
+  added(elements: readonly BoardElement[]): void;
+  removed(ids: readonly string[]): void;
+  /** The text typed so far in the element edited; null when the editor closes. */
+  typing(id: string, text: string | null): void;
   /** An element as someone else is moving it. */
   moved(id: string): BoardElement | undefined;
   /** Before a frame is drawn. */
@@ -43,6 +47,7 @@ export class LiveBoard implements LiveHooks {
   following: string | null = null;
   private readonly outbox: Outbox;
   private at: Point | null = null;
+  private draft: { id: string; text: string } | null = null;
   private me: string | null = null;
   private timer: ReturnType<typeof setTimeout> | undefined;
   private readonly repeat: ReturnType<typeof setInterval>;
@@ -71,7 +76,7 @@ export class LiveBoard implements LiveHooks {
     /** Who is here, or who is followed, changed. */
     private readonly onPeople: () => void,
   ) {
-    this.others = new Others(board.scene);
+    this.others = new Others(board.scene, boardId);
     this.outbox = new Outbox(board.scene);
     this.repeat = setInterval(() => {
       this.outbox.again();
@@ -140,6 +145,7 @@ export class LiveBoard implements LiveHooks {
         changing: board.changing(),
         ink: board.inkSoFar(),
         editing: board.editing?.id ?? null,
+        draft: this.draft,
         laser: board.laser,
       },
       now,
@@ -165,13 +171,26 @@ export class LiveBoard implements LiveHooks {
     this.touch();
   }
 
-  updated(changed: Iterable<BoardElement>, ids: readonly string[]): void {
-    if (this.others.peers.size) this.outbox.updated(changed, ids);
+  updated(changed: Iterable<BoardElement>, patches: readonly ElementPatch[]): void {
+    if (this.others.peers.size) this.outbox.updated(changed, patches);
     this.touch();
   }
 
-  added(ids: readonly string[]): void {
-    this.outbox.added(ids);
+  added(elements: readonly BoardElement[]): void {
+    // A stroke told while drawn is settled even with nobody left to tell.
+    this.outbox.added(this.others.peers.size ? elements : []);
+    this.touch();
+  }
+
+  removed(ids: readonly string[]): void {
+    if (this.others.peers.size) this.outbox.removed(ids);
+    this.touch();
+  }
+
+  typing(id: string, text: string | null): void {
+    if (text === null) {
+      if (this.draft?.id === id) this.draft = null;
+    } else this.draft = { id, text };
     this.touch();
   }
 

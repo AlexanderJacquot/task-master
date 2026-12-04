@@ -449,13 +449,16 @@ function BoardCanvas({
         ...writer,
         // The others go on seeing it where it was left until the change reaches them.
         add(elements) {
-          live.current?.added(elements.map((e) => e.id));
+          live.current?.added(elements);
           writer.add(elements);
         },
         update(patches) {
-          const ids = patches.map((p) => p.id);
-          live.current?.updated(controller.preview.values(), ids);
+          live.current?.updated(controller.preview.values(), patches);
           writer.update(patches);
+        },
+        remove(ids) {
+          live.current?.removed(ids);
+          writer.remove(ids);
         },
       },
       measure,
@@ -1062,6 +1065,7 @@ function BoardCanvas({
             }
           }}
           onTab={() => board.nextSticky(editing.id)}
+          onDraft={(text) => live.current?.typing(editing.id, text)}
         />
       )}
       <ElementList

@@ -4,6 +4,22 @@ Running log for task-master. Read at the start of every session; update at the e
 
 ## Current milestone
 
+**Boards: team writes are instant** (2026-12-04, branch `feat/board-realtime`, off `main` at
+0.36.1; ADR 043 "As built, writes told live"; no schema, server or IPC change). On a team
+board a new sticky, shape, text, connector, a colour or style change, a deletion and the text
+being typed now reach the others on the live relay at once and are shown until the sync
+round brings the change (before: only drags, strokes, cursors and selections were live; the
+rest waited 300 ms plus a round of about five round trips each side). Engine:
+`engine/live.ts` (`put`, `patch`, `drop` frames, `text` on `editing`, `readElement`, held
+writes, byte-sized batches), `live.ts` (`removed`, `typing`), `BoardPage.tsx` (the writer's
+`remove` is told), `TextEditor.tsx` (`onDraft`). Not told: cards, pictures and frames when
+added, undo/redo (they come with the change). Fixed on the way: batches were counted in
+UTF-16 units against the server's 8 KB of bytes, and one frame too large for any batch was
+sent alone, refused and retried every second. Checked: tsc, Vitest (16 new tests: writes
+both ways, validation of what others send, byte limits), biome, clippy, cargo test. **Not
+tried** in the Tauri app between two desktops and a server: the protocol choice (element
+contents now travel on the relay) is the user's to review.
+
 **Release 0.36.1** (2026-12-02): replaces v0.36.0, whose tag pointed at 0.35.0
 source, so the updater refused the signature's version. All app/workspace/lockfile
 versions now match 0.36.1; notes in `docs/releases/0.36.1.md` cover board share links
