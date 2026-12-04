@@ -5,12 +5,18 @@ import { project, task } from "../../test/fixtures";
 import {
   addWorkingDays,
   barOf,
+  clampDayWidth,
+  DAY_WIDTH,
   dayNumber,
   epicBar,
   epicItems,
+  extentOf,
+  fitSpan,
   type Item,
   isoOf,
   linksOf,
+  MAX_DAY_WIDTH,
+  MIN_DAY_WIDTH,
   newBar,
   rangeOf,
   rowsOf,
@@ -19,6 +25,9 @@ import {
   taskItem,
   ticksOf,
   weekday,
+  wheelZoomFactor,
+  widenRange,
+  zoomFor,
 } from "./timeline";
 
 function epic(overrides: Partial<Epic>): Epic {
@@ -274,5 +283,64 @@ describe("links", () => {
       { from: a.id, to: b.id, late: false },
       { from: a.id, to: c.id, late: true },
     ]);
+  });
+});
+
+describe("zoom", () => {
+  it("keeps each timescale's standard width inside that timescale", () => {
+    for (const zoom of ["day", "week", "month", "quarter"] as const)
+      expect(zoomFor(DAY_WIDTH[zoom])).toBe(zoom);
+    expect(zoomFor(MIN_DAY_WIDTH)).toBe("quarter");
+    expect(zoomFor(MAX_DAY_WIDTH)).toBe("day");
+    expect(clampDayWidth(1000)).toBe(MAX_DAY_WIDTH);
+    expect(clampDayWidth(0)).toBe(MIN_DAY_WIDTH);
+  });
+
+  it("zooms smoothly with a pinch and by one capped step with a mouse notch", () => {
+    expect(wheelZoomFactor(-2, 0)).toBeCloseTo(Math.exp(0.012));
+    expect(wheelZoomFactor(2, 0) * wheelZoomFactor(-2, 0)).toBeCloseTo(1);
+    expect(wheelZoomFactor(-100, 0)).toBe(wheelZoomFactor(-300, 0));
+    expect(wheelZoomFactor(-3, 1)).toBe(wheelZoomFactor(-100, 0));
+    expect(wheelZoomFactor(-100, 0)).toBeGreaterThan(1.2);
+  });
+
+  it("stretches the range to hold what a zoom has in view, on whole weeks or months", () => {
+    // 2026-12-07 is a Monday.
+    const range = { from: "2026-12-07", days: 28 };
+    const from = dayNumber(range.from);
+    expect(widenRange(range, "week", from + 2, from + 20.5)).toBe(range);
+    expect(widenRange(range, "week", from - 2.5, from + 30.2)).toEqual({
+      from: "2026-11-30",
+      days: 39,
+    });
+    expect(widenRange(range, "month", from - 2, from).from).toBe("2026-12-01");
+    expect(widenRange(range, "month", from - 10, from).from).toBe("2026-11-01");
+  });
+
+  it("fits a span centred, or from its start when it cannot fit", () => {
+    const span = { start: "2026-12-01", end: "2026-12-20" };
+    expect(fitSpan(span, 448)).toEqual({ width: 20, day: dayNumber(span.start) + 10, px: 224 });
+    const years = { start: "2020-01-01", end: "2030-01-01" };
+    expect(fitSpan(years, 448)).toEqual({
+      width: MIN_DAY_WIDTH,
+      day: dayNumber(years.start),
+      px: 24,
+    });
+  });
+
+  it("measures what the rows show, folded groups and the target date included", () => {
+    const bar = { start: "2026-12-03", end: "2026-12-09" };
+    const group = {
+      kind: "group" as const,
+      key: "p",
+      label: "P",
+      color: null,
+      count: 1,
+      collapsed: true,
+      span: bar,
+    };
+    expect(extentOf([], null)).toBeNull();
+    expect(extentOf([group], null)).toEqual(bar);
+    expect(extentOf([group], "2026-12-31")).toEqual({ start: bar.start, end: "2026-12-31" });
   });
 });

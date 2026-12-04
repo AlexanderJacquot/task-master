@@ -6,13 +6,16 @@ import {
   filterOf,
   LAYOUT_KEY,
   layoutOf,
+  loadDayWidth,
   loadFilter,
   loadLayout,
   type RoadmapFilter,
   roadmapSpec,
   sameFilter,
+  saveDayWidth,
   saveFilter,
 } from "./saved";
+import { DAY_WIDTH } from "./timeline";
 
 afterEach(() => localStorage.clear());
 
@@ -75,5 +78,17 @@ describe("saved roadmaps", () => {
     expect(loadLayout()).toEqual({ starts: { a: "2026-12-01" }, collapsed: ["x"] });
     localStorage.setItem(LAYOUT_KEY, "{not json");
     expect(loadLayout()).toEqual({ starts: {}, collapsed: [] });
+  });
+});
+
+describe("the exact zoom", () => {
+  it("is kept per page or view while it belongs to the timescale", () => {
+    expect(loadDayWidth("epics", "month")).toBe(DAY_WIDTH.month);
+    saveDayWidth("epics", 7.5);
+    saveDayWidth("view-1", 30);
+    expect(loadDayWidth("epics", "month")).toBe(7.5);
+    expect(loadDayWidth("view-1", "day")).toBe(30);
+    // The timescale was changed elsewhere (a synced view): its standard width.
+    expect(loadDayWidth("epics", "week")).toBe(DAY_WIDTH.week);
   });
 });

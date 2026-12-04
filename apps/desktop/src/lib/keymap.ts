@@ -70,6 +70,10 @@ export const FIXED_SHORTCUTS: Array<{ keys: string; what: string }> = [
     keys: "Shift+1 / Shift+2",
     what: "On a board: show everything / the selection (Ctrl+wheel zooms, Space drags the view)",
   },
+  {
+    keys: "+ / − / 0",
+    what: "On the roadmap: zoom the timeline / fit everything (Ctrl+wheel zooms it too)",
+  },
   { keys: "1–9", what: "Plan my day: add the numbered suggestion to Today" },
 ];
 

@@ -4,6 +4,18 @@ Running log for task-master. Read at the start of every session; update at the e
 
 ## Current milestone
 
+**Roadmap: the timeline zooms itself** (2026-12-03, branch `feat/roadmap-zoom`, off
+`origin/main` at 0.36.1; ADR 031 "Zoom"; no core or schema change). Ctrl+scroll over the
+roadmap used to zoom the whole interface, and the timescale was a header dropdown that jumped
+back to today. Now Ctrl/⌘+scroll or a pinch zooms the timeline around the date under the
+pointer (1 to 80 px a day), the timescale following; −/+, Days/Weeks/Months/Quarters and
+"Fit view" sit at the chart's bottom right (+, −, 0 on the keyboard). The exact width is per
+machine (`task-master.roadmap-day-width`); saved views and exported images keep the
+timescale. Checked: biome, tsc, Vitest, clippy, cargo test; the showcase in the built-in
+Chromium (anchor kept at 100% and 125% interface zoom, Fit, Today, with synthetic wheel and
+pinch events). **Not tried**: the Tauri app, a real trackpad or mouse wheel, WKWebView's pinch
+(handled through `gesture*` events), WebKitGTK, WebView2.
+
 **A shorter quick capture window** (2026-12-03, branch `fix/capture-window-size`, off
 `main` after 0.36.1). It had grown from 230 to 330 with the project and epic pickers
 (0.34.0), leaving a 90px blank band over the buttons: the extra height was only for the

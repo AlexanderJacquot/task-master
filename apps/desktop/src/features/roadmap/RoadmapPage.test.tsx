@@ -11,8 +11,9 @@ import { StoreProvider } from "../../store/context";
 import { createTaskStore } from "../../store/store";
 import { fakeParse, project, STATUS, snapshot, task } from "../../test/fixtures";
 import { pickOption } from "../../test/select";
-import { LAYOUT_KEY, loadLayout } from "./saved";
-import { addDays, addWorkingDays, DAY_WIDTH, dayNumber } from "./timeline";
+import { NAME_WIDTH } from "./RoadmapChart";
+import { LAYOUT_KEY, loadDayWidth, loadFilter, loadLayout } from "./saved";
+import { addDays, addWorkingDays, DAY_WIDTH, dayNumber, ZOOM_FACTOR } from "./timeline";
 
 // Exporting draws in the core and asks where to save: the test keeps what would be saved.
 const exported = vi.hoisted(() => [] as { image: RoadmapImage; format: string }[]);
@@ -101,6 +102,11 @@ async function setup(
 const timeline = () => screen.getByRole("application", { name: "Roadmap timeline" });
 const bar = (title: string) => screen.getByRole("button", { name: new RegExp(`^${title}, `) });
 const left = (title: string) => Number.parseFloat(bar(title).style.left);
+
+const timescale = (name: string) =>
+  within(screen.getByRole("group", { name: "Timescale" })).getByRole("button", { name });
+const pressed = (name: string) => timescale(name).getAttribute("aria-pressed") === "true";
+const barWidth = (title: string) => Number.parseFloat(bar(title).style.width);
 
 function drag(from: HTMLElement, startX: number, endX: number, finish = true) {
   fireEvent.pointerDown(from, { button: 0, pointerId: 1, clientX: startX, clientY: 10 });
@@ -364,12 +370,78 @@ it("opens an epic's timeline from the epic's page", async () => {
 });
 
 // ---------------------------------------------------------------------------------------
+// Zoom
+
+/** Ctrl+wheel at `clientX`; false when the chart took the event. */
+const pinchAt = (clientX: number, deltaY: number) =>
+  fireEvent.wheel(timeline(), { ctrlKey: true, deltaY, clientX });
+
+it("zooms the timeline with Ctrl+wheel, keeping the day under the pointer in place", async () => {
+  const launch = epic({ id: "e1", name: "Launch", target_date: day(20) });
+  await setup({ epics: [launch] });
+  const days = 10;
+  const dayWidth = () => barWidth("Launch") / addedDays();
+  function addedDays() {
+    return dayNumber(day(20)) - dayNumber(addWorkingDays(day(20), -(days - 1))) + 1;
+  }
+  expect(dayWidth()).toBeCloseTo(DAY_WIDTH.month);
+
+  // Plain scrolling stays the browser's.
+  expect(fireEvent.wheel(timeline(), { deltaY: -100 })).toBe(true);
+  expect(dayWidth()).toBeCloseTo(DAY_WIDTH.month);
+
+  const pointer = NAME_WIDTH + 200;
+  const underPointer = () => (timeline().scrollLeft + 200 - left("Launch")) / dayWidth();
+  const before = underPointer();
+  // Taken by the chart, so the interface does not zoom as well.
+  for (let i = 0; i < 4; i++) expect(pinchAt(pointer, -100)).toBe(false);
+  expect(dayWidth()).toBeGreaterThan(DAY_WIDTH.month * 2);
+  expect(pressed("Weeks")).toBe(true);
+  expect(underPointer()).toBeCloseTo(before, 6);
+  expect(loadFilter("epics").zoom).toBe("week");
+
+  // Over the zoom controls too.
+  const controls = screen.getByRole("group", { name: "Timescale" });
+  expect(fireEvent.wheel(controls, { ctrlKey: true, deltaY: 1, clientX: pointer })).toBe(false);
+
+  for (let i = 0; i < 12; i++) pinchAt(pointer, 100);
+  expect(pressed("Quarters")).toBe(true);
+  expect(underPointer()).toBeCloseTo(before, 6);
+});
+
+it("zooms with the controls and keys, fits everything, and remembers the exact width", async () => {
+  const launch = epic({ id: "e1", name: "Launch", target_date: day(20) });
+  await setup({ epics: [launch] });
+  const start = barWidth("Launch");
+  fireEvent.click(screen.getByRole("button", { name: "Zoom in" }));
+  expect(barWidth("Launch")).toBeCloseTo(start * ZOOM_FACTOR);
+  fireEvent.keyDown(timeline(), { key: "-" });
+  expect(barWidth("Launch")).toBeCloseTo(start);
+  fireEvent.keyDown(bar("Launch"), { key: "+" });
+  expect(barWidth("Launch")).toBeCloseTo(start * ZOOM_FACTOR);
+  // Ctrl+0 is the interface zoom's.
+  expect(fireEvent.keyDown(timeline(), { key: "0", ctrlKey: true })).toBe(true);
+  expect(barWidth("Launch")).toBeCloseTo(start * ZOOM_FACTOR);
+  expect(loadDayWidth("epics", "month")).toBeCloseTo(DAY_WIDTH.month * ZOOM_FACTOR);
+
+  // The standard width of a timescale, even from within it.
+  fireEvent.click(timescale("Months"));
+  expect(barWidth("Launch")).toBeCloseTo(start);
+
+  // Fit: the one bar fills the pane (1000px in tests), inside its margins.
+  fireEvent.click(screen.getByRole("button", { name: "Fit view" }));
+  expect(barWidth("Launch")).toBeCloseTo(1000 - NAME_WIDTH - 48);
+  expect(left("Launch") - timeline().scrollLeft).toBeCloseTo(24);
+  expect(pressed("Days")).toBe(true);
+});
+
+// ---------------------------------------------------------------------------------------
 // Saved views
 
 it("saves the roadmap as a view, reopens it, and saves, reverts or deletes edits", async () => {
   const launch = epic({ id: "e1", name: "Launch", target_date: day(20) });
   const { commands } = await setup({ epics: [launch] });
-  await pickOption(screen.getByRole("combobox", { name: "Timescale" }), "Days");
+  fireEvent.click(timescale("Days"));
   fireEvent.keyDown(bar("Launch"), { key: "ArrowLeft", altKey: true });
   fireEvent.click(screen.getByRole("button", { name: "Save as view" }));
   const name = screen.getByPlaceholderText("Name of the new view");

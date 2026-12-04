@@ -1,5 +1,5 @@
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { ChevronDown, ChevronRight } from "lucide-react";
+import { ChevronDown, ChevronRight, Expand, Minus, Plus } from "lucide-react";
 import { ContextMenu } from "radix-ui";
 import {
   type KeyboardEvent,
@@ -13,14 +13,18 @@ import {
   useState,
 } from "react";
 import { CalendarPlusIcon, CloseIcon, ExternalIcon } from "../../components/TaskIcons";
-import { cx, FOCUS, MENU, MENU_ITEM } from "../../components/ui";
+import { cx, FOCUS, IconButton, MENU, MENU_ITEM } from "../../components/ui";
 import { useRegionZoom } from "../../lib/zoom";
 import { useMiddleDragPan } from "../board/useMiddleDragPan";
 import {
   addWorkingDays,
   type Bar,
+  clampDayWidth,
   DAY_WIDTH,
   dayNumber,
+  extentOf,
+  type Focus,
+  fitSpan,
   type Item,
   isoOf,
   isWeekend,
@@ -30,7 +34,11 @@ import {
   shiftBar,
   spanBetween,
   ticksOf,
+  wheelZoomFactor,
+  widenRange,
+  ZOOM_FACTOR,
   type Zoom,
+  zoomFor,
 } from "./timeline";
 
 export const ROW_HEIGHT = 36;
@@ -38,6 +46,18 @@ export const HEADER_HEIGHT = 52;
 export const NAME_WIDTH = 288;
 /** Two clicks on the same bar within this many milliseconds are a double-click. */
 export const DOUBLE_CLICK_MS = 500;
+/** Room under the last row, so the zoom controls never hide it. */
+const CONTROLS_SPACE = 56;
+
+const TIMESCALES: ReadonlyArray<{ zoom: Zoom; label: string }> = [
+  { zoom: "day", label: "Days" },
+  { zoom: "week", label: "Weeks" },
+  { zoom: "month", label: "Months" },
+  { zoom: "quarter", label: "Quarters" },
+];
+
+/** WebKit's pinch on a Mac trackpad or a touch screen; `scale` is since it began. */
+type PinchEvent = Event & { scale: number; clientX?: number };
 
 /** A bar or milestone being dragged: where it started and what it shows now. */
 type Drag =
@@ -58,8 +78,11 @@ export type Deadline = { date: string; label: string };
 export type RoadmapChartProps = {
   rows: Row[];
   links: Link[];
+  /** The days to show; the chart stretches it as zooming needs. */
   range: Range;
-  zoom: Zoom;
+  /** Pixels per day: the zoom. */
+  dayWidth: number;
+  onDayWidth(width: number): void;
   today: string;
   /** The name column's heading: "Epic" or "Task". */
   nameHeader: string;
@@ -68,8 +91,6 @@ export type RoadmapChartProps = {
   deadline: Deadline | null;
   selected: string | null;
   busy: boolean;
-  /** Changes to `scrollKey` scroll today back into view (a new zoom or range). */
-  scrollKey: string;
   /** Bumped by "Today" to scroll back to today. */
   todaySeq: number;
   onSelect(id: string | null): void;
@@ -111,15 +132,15 @@ function newBar(item: Item, start: string): Bar {
 export function RoadmapChart({
   rows,
   links,
-  range,
-  zoom,
+  range: baseRange,
+  dayWidth,
+  onDayWidth,
   today,
   nameHeader,
   dateName,
   deadline,
   selected,
   busy,
-  scrollKey,
   todaySeq,
   onSelect,
   openLabel,
@@ -132,6 +153,8 @@ export function RoadmapChart({
 }: RoadmapChartProps) {
   // Middle-button drag pans the chart, as on the board.
   const scrollRef = useMiddleDragPan<HTMLDivElement>();
+  /** The scrolling timeline and the zoom controls over it: zoom gestures work on both. */
+  const chartRef = useRef<HTMLDivElement>(null);
   const [drag, setDrag] = useState<Drag | null>(null);
   /**
    * The last click on a bar that did not move it. Pressing a bar captures the pointer on
@@ -139,9 +162,24 @@ export function RoadmapChart({
    */
   const lastClick = useRef<{ id: string; at: number } | null>(null);
   const markerId = useId();
-  const dayWidth = DAY_WIDTH[zoom];
+  const zoom = zoomFor(dayWidth);
   // A day in screen px, for pointer distances (the interface zoom, lib/zoom.ts).
-  const screenDay = dayWidth * useRegionZoom();
+  const regionZoom = useRegionZoom();
+  const screenDay = dayWidth * regionZoom;
+  const [viewWidth, setViewWidth] = useState(0);
+  /** The days the last zoom had in view; the range holds them too. */
+  const [reach, setReach] = useState<{ first: number; last: number } | null>(null);
+  const range = useMemo(() => {
+    const start = dayNumber(baseRange.from);
+    // At least as wide as the pane.
+    const filled = start + Math.max(0, viewWidth - NAME_WIDTH) / dayWidth - 1;
+    return widenRange(
+      baseRange,
+      zoom,
+      reach?.first ?? start,
+      Math.max(reach?.last ?? start, filled),
+    );
+  }, [baseRange, zoom, dayWidth, viewWidth, reach]);
   const from = dayNumber(range.from);
   const width = range.days * dayWidth;
   const x = (iso: string) => (dayNumber(iso) - from) * dayWidth;
@@ -165,9 +203,9 @@ export function RoadmapChart({
     el.scrollLeft = Math.max(0, todayRef.current - Math.max(0, el.clientWidth - NAME_WIDTH) / 3);
   }, [scrollRef]);
 
-  // Opens (and re-zooms) on today.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: scroll only when the key or "Today" changes
-  useLayoutEffect(scrollToToday, [scrollKey, todaySeq]);
+  // Opens on today, and returns to it on "Today".
+  // biome-ignore lint/correctness/useExhaustiveDependencies: scroll only on opening or "Today"
+  useLayoutEffect(scrollToToday, [todaySeq]);
 
   // A page opened in a hidden pane has no width yet: center on today once it gets one.
   useEffect(() => {
@@ -177,21 +215,124 @@ export function RoadmapChart({
     const observer = new ResizeObserver(() => {
       if (!wide && el.clientWidth > NAME_WIDTH) scrollToToday();
       wide = el.clientWidth > NAME_WIDTH;
+      setViewWidth(el.clientWidth);
     });
     observer.observe(el);
     return () => observer.disconnect();
   }, [scrollRef, scrollToToday]);
 
-  // A range that grows to the left (a bar moved before it) keeps what is in view in place;
-  // a new zoom recenters on today instead.
+  /** A zoom asked for and not yet on screen. */
+  const pending = useRef<Focus | null>(null);
+  /** The last zoom on screen, and where it left the scroll. */
+  const applied = useRef<(Focus & { scrollLeft: number }) | null>(null);
   const previous = useRef({ from, dayWidth });
+  // A zoom scrolls its day back under the pointer. A range that grows to the left (a bar
+  // moved before it) keeps what is in view in place.
   useLayoutEffect(() => {
     const el = scrollRef.current;
-    const shift =
-      previous.current.dayWidth === dayWidth ? (previous.current.from - from) * dayWidth : 0;
+    const before = previous.current;
     previous.current = { from, dayWidth };
-    if (el && shift) el.scrollLeft += shift;
-  }, [scrollRef, from, dayWidth]);
+    if (!el) return;
+    const next = pending.current;
+    if (next) {
+      if (next.width !== dayWidth) return;
+      pending.current = null;
+      el.scrollLeft = Math.max(0, (next.day - from) * dayWidth - next.px);
+      applied.current = { ...next, scrollLeft: el.scrollLeft };
+    } else if (before.dayWidth === dayWidth && before.from !== from) {
+      el.scrollLeft += (before.from - from) * dayWidth;
+    }
+  });
+
+  /** The width of the timeline beside the name column, in layout px. */
+  const visibleWidth = () => Math.max(0, (scrollRef.current?.clientWidth ?? 0) - NAME_WIDTH);
+  const nextWidth = () => pending.current?.width ?? dayWidth;
+  /** The day (fractional) now `px` into the visible timeline. */
+  function dayAt(px: number): number {
+    const asked = pending.current;
+    if (asked) return asked.day + (px - asked.px) / asked.width;
+    const scrollLeft = scrollRef.current?.scrollLeft ?? 0;
+    // Browsers round scroll positions: repeated zooms at one spot keep the exact day.
+    const last = applied.current;
+    if (last && last.width === dayWidth && last.px === px && last.scrollLeft === scrollLeft)
+      return last.day;
+    return from + (scrollLeft + px) / dayWidth;
+  }
+  function focus(next: Focus) {
+    if (drag) return;
+    pending.current = next;
+    const first = next.day - next.px / next.width;
+    setReach({ first, last: first + visibleWidth() / next.width });
+    onDayWidth(next.width);
+  }
+  /** Zooms to `width` px a day, keeping the day at `px` (else the middle) where it is. */
+  function zoomTo(width: number, px = visibleWidth() / 2) {
+    const clamped = clampDayWidth(width);
+    if (clamped !== nextWidth()) focus({ width: clamped, day: dayAt(px), px });
+  }
+  const extent = useMemo(() => extentOf(rows, deadline?.date ?? null), [rows, deadline]);
+  function fitAll() {
+    if (extent) focus(fitSpan(extent, visibleWidth()));
+  }
+
+  // Ctrl/⌘+wheel and pinches zoom the timeline around the pointer; handling them here
+  // keeps the interface zoom (useUiZoom) out of it. Plain scrolling stays the browser's.
+  const gestures = useRef({ zoomTo, nextWidth, regionZoom });
+  gestures.current = { zoomTo, nextWidth, regionZoom };
+  useEffect(() => {
+    const el = chartRef.current;
+    if (!el) return;
+    /** How far into the visible timeline a pointer is, in layout px. */
+    const offset = (clientX: number | undefined) => {
+      if (clientX === undefined) return undefined;
+      const left = el.getBoundingClientRect().left;
+      return Math.max(0, (clientX - left) / gestures.current.regionZoom - NAME_WIDTH);
+    };
+    /** The width of a day when a pinch began, while one lasts. */
+    let pinch: number | null = null;
+    const wheel = (event: WheelEvent) => {
+      if (!(event.ctrlKey || event.metaKey)) return;
+      event.preventDefault();
+      if (pinch !== null) return;
+      const factor = wheelZoomFactor(event.deltaY, event.deltaMode);
+      gestures.current.zoomTo(gestures.current.nextWidth() * factor, offset(event.clientX));
+    };
+    const start = (event: Event) => {
+      event.preventDefault();
+      pinch = gestures.current.nextWidth();
+    };
+    const change = (event: Event) => {
+      event.preventDefault();
+      const { scale, clientX } = event as PinchEvent;
+      if (pinch !== null) gestures.current.zoomTo(pinch * scale, offset(clientX));
+    };
+    const end = (event: Event) => {
+      event.preventDefault();
+      pinch = null;
+    };
+    el.addEventListener("wheel", wheel, { passive: false });
+    el.addEventListener("gesturestart", start);
+    el.addEventListener("gesturechange", change);
+    el.addEventListener("gestureend", end);
+    return () => {
+      el.removeEventListener("wheel", wheel);
+      el.removeEventListener("gesturestart", start);
+      el.removeEventListener("gesturechange", change);
+      el.removeEventListener("gestureend", end);
+    };
+  }, []);
+
+  /** `+` and `-` zoom, `0` fits everything in view. */
+  function zoomKey(event: KeyboardEvent) {
+    if (event.ctrlKey || event.metaKey || event.altKey) return;
+    // Not keys from a row's menu, which is outside the chart on the page.
+    if (!event.currentTarget.contains(event.target as Node)) return;
+    if (event.key === "+" || event.key === "=") zoomTo(nextWidth() * ZOOM_FACTOR);
+    else if (event.key === "-") zoomTo(nextWidth() / ZOOM_FACTOR);
+    else if (event.key === "0") fitAll();
+    else return;
+    event.preventDefault();
+  }
 
   /** Where each item's row is, for the dependency arrows. */
   const rowIndex = useMemo(() => {
@@ -344,418 +485,468 @@ export function RoadmapChart({
   });
 
   return (
-    <div
-      ref={scrollRef}
-      role="application"
-      aria-label="Roadmap timeline"
-      className="relative min-h-0 flex-1 overflow-auto bg-canvas select-none"
-      onPointerMove={move}
-      onPointerUp={finish}
-      onLostPointerCapture={() => setDrag(null)}
-      onKeyDown={(event) => {
-        if (event.key === "Escape" && drag) {
-          event.preventDefault();
-          setDrag(null);
-        }
-      }}
-    >
+    <div ref={chartRef} className="relative flex min-h-0 flex-1 flex-col">
       <div
-        className="relative"
-        style={{ width: NAME_WIDTH + width, height: HEADER_HEIGHT + total }}
+        ref={scrollRef}
+        role="application"
+        aria-label="Roadmap timeline"
+        // biome-ignore lint/a11y/noNoninteractiveTabindex: the chart takes keys to zoom and fit.
+        tabIndex={0}
+        className="relative min-h-0 flex-1 overflow-auto bg-canvas select-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent"
+        onPointerMove={move}
+        onPointerUp={finish}
+        onLostPointerCapture={() => setDrag(null)}
+        onKeyDown={(event) => {
+          if (event.key === "Escape" && drag) {
+            event.preventDefault();
+            setDrag(null);
+            return;
+          }
+          zoomKey(event);
+        }}
       >
-        {/* The scale: months or years above, days, weeks, months or quarters below. */}
-        <div className="sticky top-0 z-30 flex" style={{ height: HEADER_HEIGHT }}>
-          <div
-            className="sticky left-0 z-10 flex shrink-0 items-end border-r border-b border-line bg-raised px-4 pb-2 text-xs font-medium text-ink-3"
-            style={{ width: NAME_WIDTH }}
-          >
-            {nameHeader}
-          </div>
-          <div
-            className="relative shrink-0 border-b border-line bg-raised text-xs"
-            style={{ width }}
-          >
-            {ticks.top.map((tick) => (
-              <div
-                key={tick.key}
-                className="absolute top-0 h-1/2 border-l border-line pt-1 font-medium whitespace-nowrap text-ink-2"
-                style={{ left: tick.offset * dayWidth, width: tick.length * dayWidth }}
-              >
-                {/* Stays in view while its month or year is, beside the task column. */}
-                <span className="sticky px-1.5" style={{ left: NAME_WIDTH }}>
-                  {tick.label}
-                </span>
-              </div>
-            ))}
-            {ticks.bottom.map((tick) => {
-              const day = dayNumber(range.from) + tick.offset;
-              return (
+        <div
+          className="relative"
+          style={{ width: NAME_WIDTH + width, height: HEADER_HEIGHT + total + CONTROLS_SPACE }}
+        >
+          {/* The scale: months or years above, days, weeks, months or quarters below. */}
+          <div className="sticky top-0 z-30 flex" style={{ height: HEADER_HEIGHT }}>
+            <div
+              className="sticky left-0 z-10 flex shrink-0 items-end border-r border-b border-line bg-raised px-4 pb-2 text-xs font-medium text-ink-3"
+              style={{ width: NAME_WIDTH }}
+            >
+              {nameHeader}
+            </div>
+            <div
+              className="relative shrink-0 border-b border-line bg-raised text-xs"
+              style={{ width }}
+            >
+              {ticks.top.map((tick) => (
                 <div
                   key={tick.key}
-                  className={cx(
-                    "absolute bottom-0 h-1/2 truncate border-l border-line px-1 pt-1 text-ink-3",
-                    zoom === "day" && isWeekend(day) && "text-ink-3/60",
-                    zoom === "day" && isoOf(day) === today && "font-semibold text-accent",
-                  )}
+                  className="absolute top-0 h-1/2 border-l border-line pt-1 font-medium whitespace-nowrap text-ink-2"
                   style={{ left: tick.offset * dayWidth, width: tick.length * dayWidth }}
                 >
-                  {tick.label}
+                  {/* Stays in view while its month or year is, beside the task column. */}
+                  <span className="sticky px-1.5" style={{ left: NAME_WIDTH }}>
+                    {tick.label}
+                  </span>
                 </div>
-              );
-            })}
-            {deadline && deadlineDate && (
-              <button
-                type="button"
-                aria-label={`Target date of ${deadline.label}, ${dateLabel(deadlineDate, today)}`}
-                title={`Target date: ${deadlineDate}. Drag, or use ←/→, to move it.`}
-                onPointerDown={(event) => startDeadline(event, deadline.date)}
-                onKeyDown={(event) => deadlineKey(event, deadline.date)}
-                className={cx(
-                  "absolute bottom-1 z-[4] size-3.5 -translate-x-1/2 rotate-45 cursor-ew-resize border-2 border-raised bg-rubric shadow-sm",
-                  FOCUS,
-                )}
-                style={{ left: x(deadlineDate) + dayWidth }}
-              />
-            )}
-          </div>
-        </div>
-
-        <div className="relative" style={{ height: total }}>
-          {/* Grid: a line per tick, weekends shaded when days are wide enough, and today. */}
-          <div
-            aria-hidden
-            className="pointer-events-none absolute top-0 bottom-0"
-            style={{ left: NAME_WIDTH, width }}
-          >
-            {(zoom === "day" || zoom === "week") &&
-              Array.from({ length: range.days }, (_, i) => from + i)
-                .filter(isWeekend)
-                .map((day) => (
-                  <div
-                    key={day}
-                    className="absolute top-0 bottom-0 bg-ink/[0.035]"
-                    style={{ left: (day - from) * dayWidth, width: dayWidth }}
-                  />
-                ))}
-            {ticks.bottom.map((tick) => (
-              <div
-                key={tick.key}
-                className="absolute top-0 bottom-0 border-l border-line/60"
-                style={{ left: tick.offset * dayWidth }}
-              />
-            ))}
-            <div
-              data-testid="today-line"
-              className="absolute top-0 bottom-0 z-[2] border-l-2 border-accent/70"
-              style={{ left: todayX + dayWidth / 2 }}
-            />
-            {deadlineDate && (
-              <div
-                data-testid="deadline-line"
-                className="absolute top-0 bottom-0 z-[2] border-l-2 border-dashed border-rubric/70"
-                style={{ left: x(deadlineDate) + dayWidth }}
-              />
-            )}
-          </div>
-
-          <svg
-            aria-hidden
-            className="pointer-events-none absolute top-0 z-[3] overflow-visible"
-            style={{ left: NAME_WIDTH }}
-            width={width}
-            height={total}
-          >
-            <defs>
-              {(["ok", "late"] as const).map((kind) => (
-                <marker
-                  key={kind}
-                  id={`${markerId}-${kind}`}
-                  viewBox="0 0 8 8"
-                  refX="7"
-                  refY="4"
-                  markerWidth="7"
-                  markerHeight="7"
-                  orient="auto"
-                >
-                  <path
-                    d="M0 0L8 4L0 8Z"
-                    className={kind === "late" ? "fill-danger" : "fill-ink-3"}
-                  />
-                </marker>
               ))}
-            </defs>
-            {arrows.map((arrow) => (
-              <path
-                key={arrow.key}
-                data-link={arrow.key}
-                data-late={arrow.late || undefined}
-                d={arrow.d}
-                fill="none"
-                strokeWidth={1.5}
-                strokeDasharray={arrow.late ? "4 3" : undefined}
-                className={arrow.late ? "stroke-danger" : "stroke-ink-3/70"}
-                markerEnd={`url(#${markerId}-${arrow.late ? "late" : "ok"})`}
-              />
-            ))}
-          </svg>
-
-          {virtualizer.getVirtualItems().map((virtual) => {
-            const row = rows[virtual.index];
-            if (!row) return null;
-            const top = virtual.index * ROW_HEIGHT;
-            if (row.kind === "group") {
-              return (
-                <div
-                  key={`g:${row.key}`}
-                  className="absolute left-0 flex"
-                  style={{ top, height: ROW_HEIGHT, width: NAME_WIDTH + width }}
-                >
+              {ticks.bottom.map((tick) => {
+                const day = dayNumber(range.from) + tick.offset;
+                return (
                   <div
-                    className="sticky left-0 z-20 flex shrink-0 items-center gap-1.5 border-r border-b border-line bg-raised pr-3 pl-2"
-                    style={{ width: NAME_WIDTH }}
-                  >
-                    <button
-                      type="button"
-                      aria-expanded={!row.collapsed}
-                      aria-label={`${row.collapsed ? "Unfold" : "Fold"} ${row.label}`}
-                      onClick={() => onToggleGroup(row.key)}
-                      className={cx(
-                        "flex min-w-0 flex-1 items-center gap-1.5 rounded-md px-1 py-1 text-left text-sm font-medium text-ink hover:bg-hover",
-                        FOCUS,
-                      )}
-                    >
-                      {row.collapsed ? <ChevronRight size={14} /> : <ChevronDown size={14} />}
-                      <span
-                        aria-hidden
-                        className="inline-block size-2 shrink-0 rounded-full bg-ink-3"
-                        style={row.color ? { backgroundColor: row.color } : undefined}
-                      />
-                      <span className="truncate">{row.label}</span>
-                      <span className="ml-auto shrink-0 text-xs font-normal text-ink-3">
-                        {row.count}
-                      </span>
-                    </button>
-                  </div>
-                  <div
-                    className="relative shrink-0 border-b border-line bg-raised/50"
-                    style={{ width }}
-                  >
-                    {row.span && (
-                      <div
-                        aria-hidden
-                        className="absolute top-1/2 h-1.5 -translate-y-1/2 rounded-full bg-ink-3/40"
-                        style={{
-                          left: x(row.span.start),
-                          width: x(row.span.end) - x(row.span.start) + dayWidth,
-                          ...(row.color && { backgroundColor: row.color, opacity: 0.5 }),
-                        }}
-                      />
+                    key={tick.key}
+                    className={cx(
+                      "absolute bottom-0 h-1/2 truncate border-l border-line px-1 pt-1 text-ink-3",
+                      zoom === "day" && isWeekend(day) && "text-ink-3/60",
+                      zoom === "day" && isoOf(day) === today && "font-semibold text-accent",
                     )}
+                    style={{ left: tick.offset * dayWidth, width: tick.length * dayWidth }}
+                  >
+                    {tick.label}
                   </div>
-                </div>
-              );
-            }
-            const { item, depth } = row;
-            const bar = shown(item);
-            const { done } = item;
-            const late = lateInto.get(item.id);
-            const overdue = !done && !!bar && bar.end < today;
-            const pastDeadline = !done && !!bar && !!deadlineDate && bar.end > deadlineDate;
-            const isSelected = selected === item.id;
-            const warning = [
-              late && `Starts before ${late.map((id) => `“${titleOf(id)}”`).join(", ")} ends`,
-              pastDeadline && "Ends after the epic's target date",
-            ]
-              .filter(Boolean)
-              .join(". ");
-            const progress =
-              item.progress === null ? "" : ` · ${Math.round(item.progress * 100)}% done`;
-            return (
-              <ContextMenu.Root key={item.id} modal={false}>
-                <ContextMenu.Trigger asChild>
+                );
+              })}
+              {deadline && deadlineDate && (
+                <button
+                  type="button"
+                  aria-label={`Target date of ${deadline.label}, ${dateLabel(deadlineDate, today)}`}
+                  title={`Target date: ${deadlineDate}. Drag, or use ←/→, to move it.`}
+                  onPointerDown={(event) => startDeadline(event, deadline.date)}
+                  onKeyDown={(event) => deadlineKey(event, deadline.date)}
+                  className={cx(
+                    "absolute bottom-1 z-[4] size-3.5 -translate-x-1/2 rotate-45 cursor-ew-resize border-2 border-raised bg-rubric shadow-sm",
+                    FOCUS,
+                  )}
+                  style={{ left: x(deadlineDate) + dayWidth }}
+                />
+              )}
+            </div>
+          </div>
+
+          <div className="relative" style={{ height: total }}>
+            {/* Grid: a line per tick, weekends shaded when days are wide enough, and today. */}
+            <div
+              aria-hidden
+              className="pointer-events-none absolute top-0 bottom-0"
+              style={{ left: NAME_WIDTH, width }}
+            >
+              {(zoom === "day" || zoom === "week") &&
+                Array.from({ length: range.days }, (_, i) => from + i)
+                  .filter(isWeekend)
+                  .map((day) => (
+                    <div
+                      key={day}
+                      className="absolute top-0 bottom-0 bg-ink/[0.035]"
+                      style={{ left: (day - from) * dayWidth, width: dayWidth }}
+                    />
+                  ))}
+              {ticks.bottom.map((tick) => (
+                <div
+                  key={tick.key}
+                  className="absolute top-0 bottom-0 border-l border-line/60"
+                  style={{ left: tick.offset * dayWidth }}
+                />
+              ))}
+              <div
+                data-testid="today-line"
+                className="absolute top-0 bottom-0 z-[2] border-l-2 border-accent/70"
+                style={{ left: todayX + dayWidth / 2 }}
+              />
+              {deadlineDate && (
+                <div
+                  data-testid="deadline-line"
+                  className="absolute top-0 bottom-0 z-[2] border-l-2 border-dashed border-rubric/70"
+                  style={{ left: x(deadlineDate) + dayWidth }}
+                />
+              )}
+            </div>
+
+            <svg
+              aria-hidden
+              className="pointer-events-none absolute top-0 z-[3] overflow-visible"
+              style={{ left: NAME_WIDTH }}
+              width={width}
+              height={total}
+            >
+              <defs>
+                {(["ok", "late"] as const).map((kind) => (
+                  <marker
+                    key={kind}
+                    id={`${markerId}-${kind}`}
+                    viewBox="0 0 8 8"
+                    refX="7"
+                    refY="4"
+                    markerWidth="7"
+                    markerHeight="7"
+                    orient="auto"
+                  >
+                    <path
+                      d="M0 0L8 4L0 8Z"
+                      className={kind === "late" ? "fill-danger" : "fill-ink-3"}
+                    />
+                  </marker>
+                ))}
+              </defs>
+              {arrows.map((arrow) => (
+                <path
+                  key={arrow.key}
+                  data-link={arrow.key}
+                  data-late={arrow.late || undefined}
+                  d={arrow.d}
+                  fill="none"
+                  strokeWidth={1.5}
+                  strokeDasharray={arrow.late ? "4 3" : undefined}
+                  className={arrow.late ? "stroke-danger" : "stroke-ink-3/70"}
+                  markerEnd={`url(#${markerId}-${arrow.late ? "late" : "ok"})`}
+                />
+              ))}
+            </svg>
+
+            {virtualizer.getVirtualItems().map((virtual) => {
+              const row = rows[virtual.index];
+              if (!row) return null;
+              const top = virtual.index * ROW_HEIGHT;
+              if (row.kind === "group") {
+                return (
                   <div
-                    data-row={item.id}
-                    className={cx("absolute left-0 flex", isSelected && "bg-selected/40")}
+                    key={`g:${row.key}`}
+                    className="absolute left-0 flex"
                     style={{ top, height: ROW_HEIGHT, width: NAME_WIDTH + width }}
                   >
                     <div
-                      className={cx(
-                        "group/name sticky left-0 z-20 flex shrink-0 items-center gap-1 border-r border-b border-line/70 bg-raised pr-2 pl-7",
-                        isSelected && "bg-selected",
-                      )}
-                      style={{ width: NAME_WIDTH, paddingLeft: 28 + depth * 14 }}
+                      className="sticky left-0 z-20 flex shrink-0 items-center gap-1.5 border-r border-b border-line bg-raised pr-3 pl-2"
+                      style={{ width: NAME_WIDTH }}
                     >
-                      {item.progress !== null && (
-                        <span
-                          aria-hidden
-                          className="inline-block size-2 shrink-0 rounded-full bg-ink-3"
-                          style={item.color ? { backgroundColor: item.color } : undefined}
-                        />
-                      )}
                       <button
                         type="button"
-                        onClick={() => onOpen(item.id)}
-                        title={item.title}
-                        aria-label={openLabel(item)}
+                        aria-expanded={!row.collapsed}
+                        aria-label={`${row.collapsed ? "Unfold" : "Fold"} ${row.label}`}
+                        onClick={() => onToggleGroup(row.key)}
                         className={cx(
-                          "min-w-0 flex-1 truncate rounded px-1 py-0.5 text-left text-sm text-ink hover:underline",
-                          done && "text-ink-3 line-through",
-                          depth > 0 && "text-ink-2",
+                          "flex min-w-0 flex-1 items-center gap-1.5 rounded-md px-1 py-1 text-left text-sm font-medium text-ink hover:bg-hover",
                           FOCUS,
                         )}
                       >
-                        {item.title}
+                        {row.collapsed ? <ChevronRight size={14} /> : <ChevronDown size={14} />}
+                        <span
+                          aria-hidden
+                          className="inline-block size-2 shrink-0 rounded-full bg-ink-3"
+                          style={row.color ? { backgroundColor: row.color } : undefined}
+                        />
+                        <span className="truncate">{row.label}</span>
+                        <span className="ml-auto shrink-0 text-xs font-normal text-ink-3">
+                          {row.count}
+                        </span>
                       </button>
-                      {!bar && (
-                        <button
-                          type="button"
-                          aria-label={`Schedule ${item.title} from today`}
-                          title="Schedule from today (or drag across its row)"
-                          disabled={busy}
-                          onClick={() => onBar(item.id, newBar(item, today))}
-                          className={cx(
-                            "flex size-6 shrink-0 items-center justify-center rounded-md text-ink-3 opacity-0 hover:bg-hover hover:text-ink focus-visible:opacity-100 group-hover/name:opacity-100",
-                            FOCUS,
-                          )}
-                        >
-                          <CalendarPlusIcon size={14} />
-                        </button>
-                      )}
-                      {bar && (
-                        <button
-                          type="button"
-                          aria-label={`Remove ${item.title} from the roadmap`}
-                          title={`Remove from the roadmap: clears its ${dateName} (or select its bar and press Delete)`}
-                          disabled={busy}
-                          onClick={() => onClear(item.id)}
-                          className={cx(
-                            "flex size-6 shrink-0 items-center justify-center rounded-md text-ink-3 opacity-0 hover:bg-hover hover:text-ink focus-visible:opacity-100 group-hover/name:opacity-100",
-                            FOCUS,
-                          )}
-                        >
-                          <CloseIcon size={14} />
-                        </button>
-                      )}
                     </div>
-                    {/* Drawing a bar is a pointer shortcut; the Schedule button does it from the keyboard. */}
                     <div
-                      data-track={item.id}
-                      className={cx(
-                        "relative shrink-0 border-b border-line/40",
-                        !bar && "cursor-crosshair",
-                      )}
+                      className="relative shrink-0 border-b border-line bg-raised/50"
                       style={{ width }}
-                      onPointerDown={(event) => {
-                        // The middle button pans: it selects nothing.
-                        if (event.button === 1) return;
-                        if (bar) onSelect(item.id);
-                        else startDraw(event, item);
-                      }}
                     >
-                      {!bar && item.span && (
+                      {row.span && (
                         <div
                           aria-hidden
-                          data-span={item.id}
-                          title="Where its tasks are planned"
-                          className="pointer-events-none absolute top-2 bottom-2 rounded-md border border-dashed border-ink-3/50"
+                          className="absolute top-1/2 h-1.5 -translate-y-1/2 rounded-full bg-ink-3/40"
                           style={{
-                            left: x(item.span.start),
-                            width: x(item.span.end) - x(item.span.start) + dayWidth,
+                            left: x(row.span.start),
+                            width: x(row.span.end) - x(row.span.start) + dayWidth,
+                            ...(row.color && { backgroundColor: row.color, opacity: 0.5 }),
                           }}
                         />
                       )}
-                      {bar && (
-                        <button
-                          type="button"
-                          data-bar={item.id}
-                          aria-label={barLabel(item, bar, today)}
-                          aria-pressed={isSelected}
-                          title={
-                            warning ||
-                            `${bar.start} to ${bar.end}${progress}. Drag to move, drag an end to resize; ←/→ move, Alt or Ctrl+←/→ resize${openOnDoubleClick ? "; double-click or Enter opens it" : "; Enter opens it"}; Delete or right-click to remove it from the roadmap.`
-                          }
-                          onPointerDown={(event) => startBar(event, item, bar)}
-                          onKeyDown={(event) => barKey(event, item, bar)}
-                          className={cx(
-                            "group/bar absolute top-1.5 bottom-1.5 flex cursor-grab items-center overflow-hidden rounded-md border px-2 text-left text-xs shadow-sm active:cursor-grabbing",
-                            done
-                              ? "border-line-strong bg-done/25 text-ink-3"
-                              : "border-accent/60 bg-accent/20 text-ink",
-                            (overdue || pastDeadline) && "border-danger/70",
-                            warning && "ring-2 ring-danger/60",
-                            isSelected && "ring-2 ring-accent",
-                            FOCUS,
-                          )}
-                          style={{
-                            left: x(bar.start),
-                            width: Math.max(dayWidth, x(bar.end) - x(bar.start) + dayWidth),
-                            ...(!done &&
-                              !overdue &&
-                              !pastDeadline &&
-                              item.color && { borderColor: item.color }),
-                          }}
-                        >
-                          {item.progress !== null && (
-                            <span
-                              aria-hidden
-                              data-progress={Math.round(item.progress * 100)}
-                              className="pointer-events-none absolute inset-y-0 left-0 bg-accent/35"
-                              style={{
-                                width: `${item.progress * 100}%`,
-                                ...(item.color && { backgroundColor: item.color, opacity: 0.35 }),
-                              }}
-                            />
-                          )}
-                          <span
-                            data-handle="start"
-                            aria-hidden
-                            className="absolute inset-y-0 left-0 z-[1] w-1.5 cursor-ew-resize hover:bg-accent/40"
-                          />
-                          <span className="pointer-events-none relative truncate">
-                            {item.title}
-                            {item.progress !== null && (
-                              <span className="text-ink-3">{progress}</span>
-                            )}
-                          </span>
-                          <span
-                            data-handle="end"
-                            aria-hidden
-                            className="absolute inset-y-0 right-0 z-[1] w-1.5 cursor-ew-resize hover:bg-accent/40"
-                          />
-                        </button>
-                      )}
                     </div>
                   </div>
-                </ContextMenu.Trigger>
-                <ContextMenu.Portal>
-                  <ContextMenu.Content className={cx(MENU, "min-w-52")}>
-                    <ContextMenu.Item className={MENU_ITEM} onSelect={() => onOpen(item.id)}>
-                      <ExternalIcon size={14} /> {openLabel(item)}
-                    </ContextMenu.Item>
-                    {bar ? (
-                      <ContextMenu.Item
-                        className={MENU_ITEM}
-                        disabled={busy}
-                        onSelect={() => onClear(item.id)}
+                );
+              }
+              const { item, depth } = row;
+              const bar = shown(item);
+              const { done } = item;
+              const late = lateInto.get(item.id);
+              const overdue = !done && !!bar && bar.end < today;
+              const pastDeadline = !done && !!bar && !!deadlineDate && bar.end > deadlineDate;
+              const isSelected = selected === item.id;
+              const warning = [
+                late && `Starts before ${late.map((id) => `“${titleOf(id)}”`).join(", ")} ends`,
+                pastDeadline && "Ends after the epic's target date",
+              ]
+                .filter(Boolean)
+                .join(". ");
+              const progress =
+                item.progress === null ? "" : ` · ${Math.round(item.progress * 100)}% done`;
+              return (
+                <ContextMenu.Root key={item.id} modal={false}>
+                  <ContextMenu.Trigger asChild>
+                    <div
+                      data-row={item.id}
+                      className={cx("absolute left-0 flex", isSelected && "bg-selected/40")}
+                      style={{ top, height: ROW_HEIGHT, width: NAME_WIDTH + width }}
+                    >
+                      <div
+                        className={cx(
+                          "group/name sticky left-0 z-20 flex shrink-0 items-center gap-1 border-r border-b border-line/70 bg-raised pr-2 pl-7",
+                          isSelected && "bg-selected",
+                        )}
+                        style={{ width: NAME_WIDTH, paddingLeft: 28 + depth * 14 }}
                       >
-                        <CloseIcon size={14} /> Remove from the roadmap
-                        <span className="ml-auto pl-4 text-xs text-ink-3">Del</span>
-                      </ContextMenu.Item>
-                    ) : (
-                      <ContextMenu.Item
-                        className={MENU_ITEM}
-                        disabled={busy}
-                        onSelect={() => onBar(item.id, newBar(item, today))}
+                        {item.progress !== null && (
+                          <span
+                            aria-hidden
+                            className="inline-block size-2 shrink-0 rounded-full bg-ink-3"
+                            style={item.color ? { backgroundColor: item.color } : undefined}
+                          />
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => onOpen(item.id)}
+                          title={item.title}
+                          aria-label={openLabel(item)}
+                          className={cx(
+                            "min-w-0 flex-1 truncate rounded px-1 py-0.5 text-left text-sm text-ink hover:underline",
+                            done && "text-ink-3 line-through",
+                            depth > 0 && "text-ink-2",
+                            FOCUS,
+                          )}
+                        >
+                          {item.title}
+                        </button>
+                        {!bar && (
+                          <button
+                            type="button"
+                            aria-label={`Schedule ${item.title} from today`}
+                            title="Schedule from today (or drag across its row)"
+                            disabled={busy}
+                            onClick={() => onBar(item.id, newBar(item, today))}
+                            className={cx(
+                              "flex size-6 shrink-0 items-center justify-center rounded-md text-ink-3 opacity-0 hover:bg-hover hover:text-ink focus-visible:opacity-100 group-hover/name:opacity-100",
+                              FOCUS,
+                            )}
+                          >
+                            <CalendarPlusIcon size={14} />
+                          </button>
+                        )}
+                        {bar && (
+                          <button
+                            type="button"
+                            aria-label={`Remove ${item.title} from the roadmap`}
+                            title={`Remove from the roadmap: clears its ${dateName} (or select its bar and press Delete)`}
+                            disabled={busy}
+                            onClick={() => onClear(item.id)}
+                            className={cx(
+                              "flex size-6 shrink-0 items-center justify-center rounded-md text-ink-3 opacity-0 hover:bg-hover hover:text-ink focus-visible:opacity-100 group-hover/name:opacity-100",
+                              FOCUS,
+                            )}
+                          >
+                            <CloseIcon size={14} />
+                          </button>
+                        )}
+                      </div>
+                      {/* Drawing a bar is a pointer shortcut; the Schedule button does it from the keyboard. */}
+                      <div
+                        data-track={item.id}
+                        className={cx(
+                          "relative shrink-0 border-b border-line/40",
+                          !bar && "cursor-crosshair",
+                        )}
+                        style={{ width }}
+                        onPointerDown={(event) => {
+                          // The middle button pans: it selects nothing.
+                          if (event.button === 1) return;
+                          if (bar) onSelect(item.id);
+                          else startDraw(event, item);
+                        }}
                       >
-                        <CalendarPlusIcon size={14} /> Schedule from today
+                        {!bar && item.span && (
+                          <div
+                            aria-hidden
+                            data-span={item.id}
+                            title="Where its tasks are planned"
+                            className="pointer-events-none absolute top-2 bottom-2 rounded-md border border-dashed border-ink-3/50"
+                            style={{
+                              left: x(item.span.start),
+                              width: x(item.span.end) - x(item.span.start) + dayWidth,
+                            }}
+                          />
+                        )}
+                        {bar && (
+                          <button
+                            type="button"
+                            data-bar={item.id}
+                            aria-label={barLabel(item, bar, today)}
+                            aria-pressed={isSelected}
+                            title={
+                              warning ||
+                              `${bar.start} to ${bar.end}${progress}. Drag to move, drag an end to resize; ←/→ move, Alt or Ctrl+←/→ resize${openOnDoubleClick ? "; double-click or Enter opens it" : "; Enter opens it"}; Delete or right-click to remove it from the roadmap.`
+                            }
+                            onPointerDown={(event) => startBar(event, item, bar)}
+                            onKeyDown={(event) => barKey(event, item, bar)}
+                            className={cx(
+                              "group/bar absolute top-1.5 bottom-1.5 flex cursor-grab items-center overflow-hidden rounded-md border px-2 text-left text-xs shadow-sm active:cursor-grabbing",
+                              done
+                                ? "border-line-strong bg-done/25 text-ink-3"
+                                : "border-accent/60 bg-accent/20 text-ink",
+                              (overdue || pastDeadline) && "border-danger/70",
+                              warning && "ring-2 ring-danger/60",
+                              isSelected && "ring-2 ring-accent",
+                              FOCUS,
+                            )}
+                            style={{
+                              left: x(bar.start),
+                              width: Math.max(dayWidth, x(bar.end) - x(bar.start) + dayWidth),
+                              ...(!done &&
+                                !overdue &&
+                                !pastDeadline &&
+                                item.color && { borderColor: item.color }),
+                            }}
+                          >
+                            {item.progress !== null && (
+                              <span
+                                aria-hidden
+                                data-progress={Math.round(item.progress * 100)}
+                                className="pointer-events-none absolute inset-y-0 left-0 bg-accent/35"
+                                style={{
+                                  width: `${item.progress * 100}%`,
+                                  ...(item.color && { backgroundColor: item.color, opacity: 0.35 }),
+                                }}
+                              />
+                            )}
+                            <span
+                              data-handle="start"
+                              aria-hidden
+                              className="absolute inset-y-0 left-0 z-[1] w-1.5 cursor-ew-resize hover:bg-accent/40"
+                            />
+                            <span className="pointer-events-none relative truncate">
+                              {item.title}
+                              {item.progress !== null && (
+                                <span className="text-ink-3">{progress}</span>
+                              )}
+                            </span>
+                            <span
+                              data-handle="end"
+                              aria-hidden
+                              className="absolute inset-y-0 right-0 z-[1] w-1.5 cursor-ew-resize hover:bg-accent/40"
+                            />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  </ContextMenu.Trigger>
+                  <ContextMenu.Portal>
+                    <ContextMenu.Content className={cx(MENU, "min-w-52")}>
+                      <ContextMenu.Item className={MENU_ITEM} onSelect={() => onOpen(item.id)}>
+                        <ExternalIcon size={14} /> {openLabel(item)}
                       </ContextMenu.Item>
-                    )}
-                  </ContextMenu.Content>
-                </ContextMenu.Portal>
-              </ContextMenu.Root>
-            );
-          })}
+                      {bar ? (
+                        <ContextMenu.Item
+                          className={MENU_ITEM}
+                          disabled={busy}
+                          onSelect={() => onClear(item.id)}
+                        >
+                          <CloseIcon size={14} /> Remove from the roadmap
+                          <span className="ml-auto pl-4 text-xs text-ink-3">Del</span>
+                        </ContextMenu.Item>
+                      ) : (
+                        <ContextMenu.Item
+                          className={MENU_ITEM}
+                          disabled={busy}
+                          onSelect={() => onBar(item.id, newBar(item, today))}
+                        >
+                          <CalendarPlusIcon size={14} /> Schedule from today
+                        </ContextMenu.Item>
+                      )}
+                    </ContextMenu.Content>
+                  </ContextMenu.Portal>
+                </ContextMenu.Root>
+              );
+            })}
+          </div>
         </div>
+      </div>
+      <div className="absolute right-4 bottom-4 z-40 flex items-center gap-1 rounded-xl border border-line-strong bg-overlay p-1.5 shadow-lg shadow-black/5">
+        <IconButton
+          label="Zoom out"
+          title="Zoom out (-, or Ctrl+scroll)"
+          onClick={() => zoomTo(nextWidth() / ZOOM_FACTOR)}
+        >
+          <Minus size={15} />
+        </IconButton>
+        {/* biome-ignore lint/a11y/useSemanticElements: a row of toggle buttons, not a form fieldset. */}
+        <div role="group" aria-label="Timescale" className="flex items-center">
+          {TIMESCALES.map((scale) => (
+            <button
+              key={scale.zoom}
+              type="button"
+              aria-pressed={zoom === scale.zoom}
+              onClick={() => zoomTo(DAY_WIDTH[scale.zoom])}
+              className={cx(
+                "rounded-md px-2 py-1 text-xs hover:bg-hover",
+                zoom === scale.zoom ? "bg-selected font-medium text-ink" : "text-ink-3",
+                FOCUS,
+              )}
+            >
+              {scale.label}
+            </button>
+          ))}
+        </div>
+        <IconButton
+          label="Zoom in"
+          title="Zoom in (+, or Ctrl+scroll)"
+          onClick={() => zoomTo(nextWidth() * ZOOM_FACTOR)}
+        >
+          <Plus size={15} />
+        </IconButton>
+        <span aria-hidden className="mx-1 h-5 w-px bg-line" />
+        <IconButton
+          label="Fit view"
+          title="Fit everything in view (0)"
+          disabled={!extent}
+          className="disabled:opacity-40"
+          onClick={fitAll}
+        >
+          <Expand size={15} />
+        </IconButton>
       </div>
     </div>
   );

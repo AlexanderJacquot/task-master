@@ -9,8 +9,35 @@ import { compareStrings, FILTER_NONE } from "../../lib/views";
 export type Zoom = RoadmapZoom;
 export type Group = RoadmapGroup;
 
-/** Pixels per day at each zoom. */
+/** Pixels per day at each timescale's standard zoom. */
 export const DAY_WIDTH: Record<Zoom, number> = { day: 40, week: 18, month: 5, quarter: 2 };
+
+/** The narrowest and widest a day gets, in px. */
+export const MIN_DAY_WIDTH = 1;
+export const MAX_DAY_WIDTH = 80;
+/** One press of a zoom button or key. */
+export const ZOOM_FACTOR = 1.4;
+
+export function clampDayWidth(width: number): number {
+  return Math.min(MAX_DAY_WIDTH, Math.max(MIN_DAY_WIDTH, width));
+}
+
+/** The timescale a day width reads best at: its scale labels, grid and range. */
+export function zoomFor(dayWidth: number): Zoom {
+  if (dayWidth >= 26) return "day";
+  if (dayWidth >= 9) return "week";
+  if (dayWidth >= 3) return "month";
+  return "quarter";
+}
+
+/**
+ * How much one Ctrl+wheel event scales the days. A touchpad pinch sends many small deltas,
+ * which add up smoothly; a mouse notch (about 100px, or a few lines) is capped to one step.
+ */
+export function wheelZoomFactor(deltaY: number, deltaMode: number): number {
+  const px = deltaMode === 0 ? deltaY : Math.sign(deltaY) * 100;
+  return Math.exp(-Math.min(40, Math.max(-40, px)) * 0.006);
+}
 
 const MS_PER_DAY = 86_400_000;
 
@@ -128,6 +155,43 @@ export function rangeOf(dates: Iterable<string>, today: string, zoom: Zoom): Ran
   if (zoom === "day" || zoom === "week") first -= (weekday(first) + 6) % 7;
   else first = dayNumber(`${isoOf(first).slice(0, 7)}-01`);
   return { from: isoOf(first), days: last - first + 1 };
+}
+
+/**
+ * The range stretched to hold the days from `first` to `last` (day numbers, fractions
+ * allowed), so that a zoom can keep what is under the pointer in place. The same range when
+ * it already does.
+ */
+export function widenRange(range: Range, zoom: Zoom, first: number, last: number): Range {
+  const from = dayNumber(range.from);
+  const to = from + range.days - 1;
+  let start = Math.min(from, Math.floor(first));
+  const end = Math.max(to, Math.ceil(last));
+  if (start === from && end === to) return range;
+  if (start < from) {
+    if (zoom === "day" || zoom === "week") start -= (weekday(start) + 6) % 7;
+    else start = dayNumber(`${isoOf(start).slice(0, 7)}-01`);
+  }
+  return { from: isoOf(start), days: end - start + 1 };
+}
+
+/** Where to zoom and scroll: a day (fractional) held `px` into the visible timeline. */
+export type Focus = { width: number; day: number; px: number };
+
+/** Room left beside the bars when everything is fitted into view, in px. */
+const FIT_MARGIN = 24;
+
+/**
+ * The zoom that fits `span` into a timeline `visible` px wide, centred; when even the
+ * narrowest days do not fit, it starts at the left.
+ */
+export function fitSpan(span: Bar, visible: number): Focus {
+  const first = dayNumber(span.start);
+  const days = dayNumber(span.end) - first + 1;
+  const room = Math.max(1, visible - 2 * FIT_MARGIN);
+  const width = clampDayWidth(room / days);
+  if (days * width > room + 0.5) return { width, day: first, px: FIT_MARGIN };
+  return { width, day: first + days / 2, px: visible / 2 };
 }
 
 /** A labelled stretch of the scale, in days from the range's start. */
@@ -377,6 +441,17 @@ export function rowsOf(
     if (!collapsed.has(key)) rows.push(...nested(list));
   }
   return rows;
+}
+
+/** From the earliest to the latest of everything the rows show, and the target date. */
+export function extentOf(rows: Row[], deadline: string | null): Bar | null {
+  const bars = rows.flatMap((row) => (row.kind === "item" ? row.item.bar : row.span) ?? []);
+  if (deadline) bars.push({ start: deadline, end: deadline });
+  if (!bars.length) return null;
+  return {
+    start: bars.map((bar) => bar.start).reduce(earlier),
+    end: bars.map((bar) => bar.end).reduce(later),
+  };
 }
 
 /** A dependency arrow between two shown bars; `late` when the dependent starts too early. */
