@@ -13,7 +13,8 @@ import {
   verticalListSortingStrategy,
 } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { type ReactNode, useEffect, useRef } from "react";
+import type { ReactNode } from "react";
+import { useDropClickGuard } from "../../components/dropClickGuard";
 import type { Project } from "../../lib/types";
 import { unzoomTransform, useRegionZoom } from "../../lib/zoom";
 import { moveProject } from "../../store/actions";
@@ -63,20 +64,10 @@ export function ProjectTree({
     return nodes.find((n) => n.children.some((c) => c.id === id))?.children ?? null;
   };
 
-  // A drop ends with a click on the dragged link. dnd-kit stops that click's propagation
-  // at the window (so React handlers never see it) but not its default action, so the
-  // link's href would still navigate. Cancel it natively, before dnd-kit's listener.
-  const droppedAt = useRef(0);
-  useEffect(() => {
-    const onClick = (e: MouseEvent) => {
-      if (Date.now() - droppedAt.current < 250) e.preventDefault();
-    };
-    window.addEventListener("click", onClick, { capture: true });
-    return () => window.removeEventListener("click", onClick, { capture: true });
-  }, []);
+  const click = useDropClickGuard();
 
   const onDragEnd = ({ active, over }: DragEndEvent) => {
-    droppedAt.current = Date.now();
+    click.release();
     if (!over || active.id === over.id) return;
     const siblings = siblingsOf(String(active.id));
     if (!siblings) return;
@@ -100,14 +91,9 @@ export function ProjectTree({
     <DndContext
       sensors={sensors}
       collisionDetection={closestCenter}
-      onDragStart={() => {
-        // Armed for the whole drag: the drop's click can arrive before onDragEnd runs.
-        droppedAt.current = Number.POSITIVE_INFINITY;
-      }}
+      onDragStart={click.arm}
       onDragEnd={onDragEnd}
-      onDragCancel={() => {
-        droppedAt.current = Date.now();
-      }}
+      onDragCancel={click.release}
     >
       <SortableContext items={nodes.map((n) => n.area.id)} strategy={verticalListSortingStrategy}>
         {nodes.map(({ area, children }, i) => (
