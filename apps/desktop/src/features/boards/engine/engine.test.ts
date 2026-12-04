@@ -19,6 +19,7 @@ import { COLORS, color } from "./palette";
 import { Scene } from "./scene";
 import { SpatialIndex } from "./spatial";
 import { layout, shrinkToFit, wrap } from "./text";
+import { BoardView, type ViewState } from "./view";
 
 let next = 0;
 function element(over: Partial<BoardElement> = {}): BoardElement {
@@ -246,6 +247,50 @@ const CARD: Card = {
   done: false,
   missing: false,
 };
+
+describe("board view", () => {
+  /** A canvas that counts the page fills, and the small rects of the dots or lines. */
+  function canvas() {
+    const pages: string[] = [];
+    const marks: number[] = [];
+    const g = {
+      canvas: { width: 0, height: 0 },
+      setTransform() {},
+      fillRect: () => pages.push("page"),
+      beginPath: () => marks.push(0),
+      rect: () => marks.push((marks.pop() ?? 0) + 1),
+      fill() {},
+      save() {},
+      restore() {},
+      clip() {},
+      clearRect() {},
+    };
+    return { g: g as unknown as CanvasRenderingContext2D, pages, marks };
+  }
+
+  it("draws a new background at once, with nothing else changed", () => {
+    const background = canvas();
+    const view = new BoardView(background.g, canvas().g, new Scene());
+    view.resize({ w: 100, h: 100 }, 1);
+    const state: ViewState = {
+      camera: { x: 0, y: 0, zoom: 1 },
+      background: "dots",
+      theme: "light",
+      measure,
+    };
+    view.render(state);
+    view.render({ ...state, background: "grid" });
+    view.render({ ...state, background: "none" });
+    view.render({ ...state, background: "dots" });
+    view.render({ ...state, background: "dots" });
+    // Once for each change, and not again for the same one; "none" has no marks.
+    expect(background.pages).toHaveLength(4);
+    const [dots, lines, again] = background.marks;
+    expect(background.marks).toHaveLength(3);
+    expect(lines).toBeLessThan(dots as number);
+    expect(again).toBe(dots);
+  });
+});
 
 describe("drawing", () => {
   function record(e: BoardElement, zoom: number, editing: string | null = null) {

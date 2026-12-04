@@ -4,6 +4,16 @@ Running log for task-master. Read at the start of every session; update at the e
 
 ## Current milestone
 
+**Boards: a new background shows at once** (2026-12-03, branch `fix/board-grid-type`, off
+`main` at 0.36.1; not merged or released). Picking Dots, Grid or Plain only showed after a pan
+or an edit: `BoardView.render` redrew the background layer for a moved camera or a changed
+scene, theme or editor, never for a changed background. It now compares the background too and
+redraws that layer only; the guest page uses the same view. Checked: a Vitest that fails
+without the fix, biome, tsc, clippy, Rust tests, and Dots → Grid → Plain → Dots in a browser
+against a fake API. Full `pnpm test` runs had timeouts while the machine was busy with other
+builds (1, then 33 of 1,013 failing); the files from the second run all passed when rerun with
+one worker. **Not tried** in the Tauri app.
+
 **Board cells really hide their scrollbar now** (2026-12-03, uncommitted on `main`). The fix in
 0.35.0 (`b402257`) never took effect: the global `* { scrollbar-width: thin }` in `index.css` was
 unlayered, which beats every Tailwind 4 utility, so the cells' `[scrollbar-width:none]` lost.
