@@ -61,6 +61,7 @@ import {
   deleteNoteFolder,
   moveNote,
   placeNote,
+  updateNote,
   updateNoteFolder,
 } from "../../store/actions";
 import { useStoreState, useTaskStore } from "../../store/context";
@@ -113,17 +114,19 @@ const toolClass = cx(
   FOCUS,
 );
 
-/** A note's ⋯ menu (also on right-click): move to a folder, delete. */
+/** A note's ⋯ menu (also on right-click): rename, move to a folder, delete. */
 function NoteMenu({
   note,
   folders,
   open,
   onOpenChange,
+  onRename,
 }: {
   note: Note;
   folders: FolderChoice[];
   open: boolean;
   onOpenChange(open: boolean): void;
+  onRename(): void;
 }) {
   const store = useTaskStore();
   const navigate = useNavigate();
@@ -132,13 +135,17 @@ function NoteMenu({
     <DropdownMenu.Root open={open} onOpenChange={onOpenChange} modal={false}>
       <DropdownMenu.Trigger
         aria-label={`${noteTitle(note)} actions`}
-        title="Move, delete"
+        title="Rename, move, delete"
         className={toolClass}
       >
         <MoreHorizontal size={15} />
       </DropdownMenu.Trigger>
       <DropdownMenu.Portal>
         <DropdownMenu.Content align="start" sideOffset={4} className={cx(MENU, "min-w-44")}>
+          <DropdownMenu.Item className={MENU_ITEM} onSelect={onRename}>
+            <Pencil size={14} /> Rename
+          </DropdownMenu.Item>
+          <DropdownMenu.Separator className={MENU_SEPARATOR} />
           {folders.length > 0 && (
             <>
               <div className={MENU_LABEL}>Move to</div>
@@ -196,18 +203,40 @@ function NoteRow({
   /** Where a note dragged over this row would land. */
   hint: "before" | "after" | null;
 }) {
+  const store = useTaskStore();
   const [menu, setMenu] = useState(false);
+  const [renaming, setRenaming] = useState(false);
   const active = useRouterState({ select: (r) => r.location.pathname === `/note/${note.id}` });
   const untitled = !note.title.trim();
   const drag = useDraggable({ id: `${NOTE_PREFIX}${note.id}` });
   const drop = useDroppable({ id: `${NOTE_PREFIX}${note.id}` });
+  if (renaming) {
+    return (
+      <InlineInput
+        initial={note.title}
+        placeholder="Note title"
+        autoFocus
+        className="my-px"
+        onCommit={(title) => {
+          setRenaming(false);
+          if (title.trim() !== note.title) void updateNote(store, note.id, [{ title }]);
+        }}
+        onCancel={() => setRenaming(false)}
+      />
+    );
+  }
   return (
+    // biome-ignore lint/a11y/noStaticElementInteractions: right-click anywhere on the row; the ⋯ button is the keyboard way in.
     <div
       ref={(el) => {
         drag.setNodeRef(el);
         drop.setNodeRef(el);
       }}
       data-note-row={note.id}
+      onContextMenu={(e: MouseEvent) => {
+        e.preventDefault();
+        setMenu(true);
+      }}
       // Pointer drag only: the link keeps Enter and keyboard focus to itself.
       onPointerDown={drag.listeners?.onPointerDown as PointerEventHandler | undefined}
       className={cx(
@@ -227,17 +256,19 @@ function NoteRow({
         search={{}}
         title={noteTitle(note)}
         className={cx("flex min-w-0 flex-1 items-center gap-2.5 py-[5px]", FOCUS)}
-        onContextMenu={(e: MouseEvent<HTMLAnchorElement>) => {
-          e.preventDefault();
-          setMenu(true);
-        }}
       >
         <FileTextIcon size={14} className="shrink-0" />
         <span className={cx("min-w-0 flex-1 truncate", untitled && "text-ink-3 italic")}>
           {noteTitle(note)}
         </span>
       </Link>
-      <NoteMenu note={note} folders={folders} open={menu} onOpenChange={setMenu} />
+      <NoteMenu
+        note={note}
+        folders={folders}
+        open={menu}
+        onOpenChange={setMenu}
+        onRename={() => setRenaming(true)}
+      />
     </div>
   );
 }
@@ -376,9 +407,14 @@ function FolderRow({
           onCancel={() => setRenaming(false)}
         />
       ) : (
+        // biome-ignore lint/a11y/noStaticElementInteractions: right-click anywhere on the row; the ⋯ button is the keyboard way in.
         <div
           ref={drop.setNodeRef}
           data-note-folder={folder.id}
+          onContextMenu={(e) => {
+            e.preventDefault();
+            setMenu(true);
+          }}
           className={cx(rowBaseClass, "relative pr-1", drop.isOver && DROP_OVER_CLASS)}
         >
           <button
@@ -386,10 +422,6 @@ function FolderRow({
             aria-expanded={open}
             onClick={() => onToggle(!open)}
             onDoubleClick={() => setRenaming(true)}
-            onContextMenu={(e) => {
-              e.preventDefault();
-              setMenu(true);
-            }}
             className={cx("flex min-w-0 flex-1 items-center gap-2.5 py-[5px] text-left", FOCUS)}
           >
             <FoldChevron open={open} size={12} />

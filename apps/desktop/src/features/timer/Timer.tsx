@@ -1,4 +1,5 @@
-import { EstimateIcon, PlayIcon, StopIcon } from "../../components/TaskIcons";
+import type { ReactNode } from "react";
+import { EstimateIcon, ExternalIcon, PlayIcon, StopIcon } from "../../components/TaskIcons";
 import { cx, FOCUS, IconButton } from "../../components/ui";
 import {
   formatClock,
@@ -13,6 +14,7 @@ import type { Task } from "../../lib/types";
 import { startTimer, stopTimer } from "../../store/actions";
 import { useStoreState, useTaskStore } from "../../store/context";
 import { useOpenTask } from "../shell/useOpenTask";
+import { MenuAction, SidebarMenu } from "../sidebar/SidebarMenu";
 
 /**
  * The task's timer and logged time: Start timer, or the running clock with Stop. Logged
@@ -106,8 +108,30 @@ function TimerRow({ timer, compact }: { timer: RunningTimer; compact: boolean })
     </IconButton>
   );
 
+  const withMenu = (row: ReactNode) => (
+    <SidebarMenu
+      menu={
+        <>
+          {task && (
+            <MenuAction icon={<ExternalIcon size={14} />} onSelect={() => openTask(task.id)}>
+              Open task
+            </MenuAction>
+          )}
+          <MenuAction
+            icon={<StopIcon size={14} />}
+            onSelect={() => void stopTimer(store, timer.task_id)}
+          >
+            Stop and log the time
+          </MenuAction>
+        </>
+      }
+    >
+      {row}
+    </SidebarMenu>
+  );
+
   if (compact) {
-    return (
+    return withMenu(
       <div
         data-testid="timer"
         className="flex flex-col items-center rounded-lg border border-accent/50 bg-accent/10 py-1"
@@ -122,11 +146,11 @@ function TimerRow({ timer, compact }: { timer: RunningTimer; compact: boolean })
           {clock}
         </button>
         {stop}
-      </div>
+      </div>,
     );
   }
 
-  return (
+  return withMenu(
     <div
       data-testid="timer"
       className="flex items-center gap-1 rounded-lg border border-accent/50 bg-accent/10 py-0.5 pr-1 pl-2.5 text-[13.5px]"
@@ -143,6 +167,6 @@ function TimerRow({ timer, compact }: { timer: RunningTimer; compact: boolean })
         <span className="font-mono text-accent tabular-nums">{clock}</span>
       </button>
       {stop}
-    </div>
+    </div>,
   );
 }

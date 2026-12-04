@@ -1,6 +1,7 @@
 import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
 import {
   FolderPlus,
+  Keyboard,
   NotebookPen,
   PanelLeftClose,
   PanelLeftOpen,
@@ -27,6 +28,7 @@ import {
   CalendarIcon as CalendarDays,
   MetricsIcon as ChartNoAxesCombined,
   CrownIcon,
+  ExternalIcon,
   LineageIcon as GitBranch,
   TagIcon as Hash,
   InboxIcon as Inbox,
@@ -68,7 +70,13 @@ import type { Epic, Project, Tag } from "../../lib/types";
 import { useUpdates } from "../../lib/updater";
 import { inView, isOpen, type ViewContext } from "../../lib/views";
 import { zoomOf } from "../../lib/zoom";
-import { createEpic, createProject, deleteProject, updateProject } from "../../store/actions";
+import {
+  createEpic,
+  createProject,
+  deleteProject,
+  renameTag,
+  updateProject,
+} from "../../store/actions";
 import { useStoreState, useTaskStore } from "../../store/context";
 import { isActive } from "../agents/sessions";
 import { BoardsTree } from "../boards/BoardsTree";
@@ -86,10 +94,21 @@ import { shareToTeam } from "../team/ShareHost";
 import { TimerPill } from "../timer/Timer";
 import { DraggableEpic, EpicDnd } from "./EpicDnd";
 import { useEpicDropTarget } from "./epicDrag";
+import { EpicMenu } from "./EpicMenu";
 import { FOLD_CHILDREN_CLASS, FoldChevron } from "./FoldChevron";
 import { ProjectTree } from "./ProjectTree";
 import { activeClass, rowBaseClass, rowClass } from "./rows";
+import {
+  FoldAction,
+  MenuAction,
+  MenuRule,
+  PageMenu,
+  SectionMenu,
+  SidebarMenu,
+  SidebarSettingsAction,
+} from "./SidebarMenu";
 import { useProjectOrder } from "./useProjectOrder";
+import { ViewMenu } from "./ViewMenu";
 
 /** The expanded sidebar adapts to the window; the Windows title bar uses the same width. */
 export const SIDEBAR_WIDTH = {
@@ -204,21 +223,42 @@ function DropNavItem({
 
 /** A tag in the sidebar: link, open-task count, ⋯ menu (also on right-click). */
 function TagRow({ tag, count }: { tag: Tag; count?: number }) {
+  const store = useTaskStore();
+  const shell = useShell();
   const [menu, setMenu] = useState(false);
+  const [renaming, setRenaming] = useState(false);
   const active = useRouterState({
     select: (r) => r.location.pathname === `/tag/${tag.id}`,
   });
+  if (renaming) {
+    return (
+      <InlineInput
+        initial={tag.name}
+        placeholder="Tag name"
+        autoFocus
+        className="my-px"
+        onCommit={(name) => {
+          setRenaming(false);
+          void renameTag(store, tag.id, name);
+        }}
+        onCancel={() => setRenaming(false)}
+      />
+    );
+  }
   return (
-    <div className={cx(rowBaseClass, "pr-1", active && activeClass)}>
+    // biome-ignore lint/a11y/noStaticElementInteractions: right-click anywhere on the row; the ⋯ button is the keyboard way in.
+    <div
+      className={cx(rowBaseClass, "pr-1", active && activeClass)}
+      onContextMenu={(e: MouseEvent) => {
+        e.preventDefault();
+        setMenu(true);
+      }}
+    >
       <Link
         to="/tag/$tagId"
         params={{ tagId: tag.id }}
         search={{}}
         className={cx("flex min-w-0 flex-1 items-center gap-2.5 py-[5px]", FOCUS)}
-        onContextMenu={(e: MouseEvent<HTMLAnchorElement>) => {
-          e.preventDefault();
-          setMenu(true);
-        }}
       >
         <Hash size={14} className="shrink-0" />
         <span className="min-w-0 flex-1 truncate">{tag.name}</span>
@@ -230,11 +270,13 @@ function TagRow({ tag, count }: { tag: Tag; count?: number }) {
         tag={tag}
         open={menu}
         onOpenChange={setMenu}
+        onRename={() => setRenaming(true)}
+        onNewTask={() => shell.openNewTask({ tag_ids: [tag.id] })}
         trigger={
           <button
             type="button"
             aria-label={`${tag.name} actions`}
-            title="Delete tag"
+            title="New task, rename, delete"
             className={cx(
               "inline-flex size-6 shrink-0 items-center justify-center rounded-md text-ink-3 hover:bg-hover hover:text-ink",
               "opacity-0 group-hover:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100",
@@ -313,38 +355,57 @@ function NotesSection() {
   // Team notes are counted in the team's section (ADR 033).
   const count = useStoreState((s) => Object.keys(s.notes).filter((id) => !s.teamIds[id]).length);
   const newNote = useNewNote();
+  const addFolder = () => {
+    setOpen(true);
+    setAddingFolder(true);
+  };
+  const header = (
+    <div className="group/section flex items-center">
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={() => setOpen(!open)}
+        className={cx(rowClass, "relative flex-1 text-left", FOCUS)}
+      >
+        <FoldChevron open={open} />
+        <NotebookPen size={17} className="shrink-0" />
+        <span className="min-w-0 flex-1 truncate">Notes</span>
+        {count > 0 && <span className="text-[12.5px] text-ink-3 tabular-nums">{count}</span>}
+      </button>
+      <IconButton
+        label="New folder"
+        onClick={addFolder}
+        className="size-6 opacity-0 group-hover/section:opacity-100 focus-visible:opacity-100"
+      >
+        <FolderPlus size={14} />
+      </IconButton>
+      <IconButton
+        label="New note"
+        onClick={() => void newNote()}
+        className="size-6 opacity-0 group-hover/section:opacity-100 focus-visible:opacity-100"
+      >
+        <Plus size={14} />
+      </IconButton>
+    </div>
+  );
   return (
     <section>
-      <div className="group/section flex items-center">
-        <button
-          type="button"
-          aria-expanded={open}
-          onClick={() => setOpen(!open)}
-          className={cx(rowClass, "relative flex-1 text-left", FOCUS)}
-        >
-          <FoldChevron open={open} />
-          <NotebookPen size={17} className="shrink-0" />
-          <span className="min-w-0 flex-1 truncate">Notes</span>
-          {count > 0 && <span className="text-[12.5px] text-ink-3 tabular-nums">{count}</span>}
-        </button>
-        <IconButton
-          label="New folder"
-          onClick={() => {
-            setOpen(true);
-            setAddingFolder(true);
-          }}
-          className="size-6 opacity-0 group-hover/section:opacity-100 focus-visible:opacity-100"
-        >
-          <FolderPlus size={14} />
-        </IconButton>
-        <IconButton
-          label="New note"
-          onClick={() => void newNote()}
-          className="size-6 opacity-0 group-hover/section:opacity-100 focus-visible:opacity-100"
-        >
-          <Plus size={14} />
-        </IconButton>
-      </div>
+      <PageMenu
+        id="notes"
+        actions={
+          <>
+            <MenuAction icon={<Plus size={14} />} onSelect={() => void newNote()}>
+              New note
+            </MenuAction>
+            <MenuAction icon={<FolderPlus size={14} />} onSelect={addFolder}>
+              New folder
+            </MenuAction>
+            <FoldAction open={open} onToggle={() => setOpen(!open)} />
+          </>
+        }
+      >
+        {header}
+      </PageMenu>
       {open && (
         <div {...NO_ROW_DRAG} className={cx(FOLD_CHILDREN_CLASS, "mt-0.5 mb-1")}>
           <NotesTree addingFolder={addingFolder} onAddingFolder={setAddingFolder} />
@@ -361,41 +422,61 @@ function BoardsSection() {
   const count = useStoreState(
     (s) => Object.values(s.boards).filter((b) => !b.is_template && !s.teamIds[b.id]).length,
   );
+  const addFolder = () => {
+    setOpen(true);
+    setAddingFolder(true);
+  };
+  const addBoard = () => {
+    setOpen(true);
+    newBoard();
+  };
+  const header = (
+    <div className="group/section flex items-center">
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={() => setOpen(!open)}
+        className={cx(rowClass, "relative flex-1 text-left", FOCUS)}
+      >
+        <FoldChevron open={open} />
+        <Presentation size={17} className="shrink-0" />
+        <span className="min-w-0 flex-1 truncate">Boards</span>
+        {count > 0 && <span className="text-[12.5px] text-ink-3 tabular-nums">{count}</span>}
+      </button>
+      <IconButton
+        label="New board folder"
+        onClick={addFolder}
+        className="size-6 opacity-0 group-hover/section:opacity-100 focus-visible:opacity-100"
+      >
+        <FolderPlus size={14} />
+      </IconButton>
+      <IconButton
+        label="New board"
+        onClick={addBoard}
+        className="size-6 opacity-0 group-hover/section:opacity-100 focus-visible:opacity-100"
+      >
+        <Plus size={14} />
+      </IconButton>
+    </div>
+  );
   return (
     <section>
-      <div className="group/section flex items-center">
-        <button
-          type="button"
-          aria-expanded={open}
-          onClick={() => setOpen(!open)}
-          className={cx(rowClass, "relative flex-1 text-left", FOCUS)}
-        >
-          <FoldChevron open={open} />
-          <Presentation size={17} className="shrink-0" />
-          <span className="min-w-0 flex-1 truncate">Boards</span>
-          {count > 0 && <span className="text-[12.5px] text-ink-3 tabular-nums">{count}</span>}
-        </button>
-        <IconButton
-          label="New board folder"
-          onClick={() => {
-            setOpen(true);
-            setAddingFolder(true);
-          }}
-          className="size-6 opacity-0 group-hover/section:opacity-100 focus-visible:opacity-100"
-        >
-          <FolderPlus size={14} />
-        </IconButton>
-        <IconButton
-          label="New board"
-          onClick={() => {
-            setOpen(true);
-            newBoard();
-          }}
-          className="size-6 opacity-0 group-hover/section:opacity-100 focus-visible:opacity-100"
-        >
-          <Plus size={14} />
-        </IconButton>
-      </div>
+      <PageMenu
+        id="boards"
+        actions={
+          <>
+            <MenuAction icon={<Plus size={14} />} onSelect={addBoard}>
+              New board
+            </MenuAction>
+            <MenuAction icon={<FolderPlus size={14} />} onSelect={addFolder}>
+              New folder
+            </MenuAction>
+            <FoldAction open={open} onToggle={() => setOpen(!open)} />
+          </>
+        }
+      >
+        {header}
+      </PageMenu>
       {open && (
         <div {...NO_ROW_DRAG} className={cx(FOLD_CHILDREN_CLASS, "mt-0.5 mb-1")}>
           <BoardsTree addingFolder={addingFolder} onAddingFolder={setAddingFolder} />
@@ -413,47 +494,74 @@ function Collapsible({
   icon,
   defaultOpen = false,
   onAdd,
+  addLabel,
+  actions,
   children,
 }: {
-  id: string;
+  id: SidebarSection;
   title: string;
   count?: number;
   icon?: ReactNode;
   defaultOpen?: boolean;
   onAdd?: () => void;
+  /** What the right-click menu calls `onAdd`. */
+  addLabel?: string;
+  /** More for the header's right-click menu. */
+  actions?: ReactNode;
   children: ReactNode;
 }) {
   const [open, setOpen] = useOpenSection(id, defaultOpen);
   const toggle = () => setOpen(!open);
   return (
     <section className="mt-1">
-      <div className="group/section flex items-center">
-        <button
-          type="button"
-          aria-expanded={open}
-          onClick={toggle}
-          className={cx(
-            "relative flex min-w-0 flex-1 items-center gap-2 rounded-lg px-2.5 py-[5px] text-left text-ink-2 hover:bg-hover hover:text-ink",
-            FOCUS,
-          )}
-        >
-          <FoldChevron open={open} />
-          {icon}
-          <span className="flex-1 font-display tracking-wide clean:font-medium!">{title}</span>
-          {count !== undefined && count > 0 && (
-            <span className="text-[12.5px] text-ink-3 tabular-nums">{count}</span>
-          )}
-        </button>
-        {onAdd && (
-          <IconButton
-            label={`New ${title.toLowerCase().replace(/s$/, "")}`}
-            onClick={onAdd}
-            className="size-6 opacity-0 group-hover/section:opacity-100 focus-visible:opacity-100"
+      <SectionMenu
+        id={id}
+        actions={
+          <>
+            {onAdd && addLabel && (
+              <MenuAction
+                icon={<Plus size={14} />}
+                onSelect={() => {
+                  setOpen(true);
+                  onAdd();
+                }}
+              >
+                {addLabel}
+              </MenuAction>
+            )}
+            {actions}
+            <FoldAction open={open} onToggle={toggle} />
+          </>
+        }
+      >
+        <div className="group/section flex items-center">
+          <button
+            type="button"
+            aria-expanded={open}
+            onClick={toggle}
+            className={cx(
+              "relative flex min-w-0 flex-1 items-center gap-2 rounded-lg px-2.5 py-[5px] text-left text-ink-2 hover:bg-hover hover:text-ink",
+              FOCUS,
+            )}
           >
-            <Plus size={14} />
-          </IconButton>
-        )}
-      </div>
+            <FoldChevron open={open} />
+            {icon}
+            <span className="flex-1 font-display tracking-wide clean:font-medium!">{title}</span>
+            {count !== undefined && count > 0 && (
+              <span className="text-[12.5px] text-ink-3 tabular-nums">{count}</span>
+            )}
+          </button>
+          {onAdd && (
+            <IconButton
+              label={`New ${title.toLowerCase().replace(/s$/, "")}`}
+              onClick={onAdd}
+              className="size-6 opacity-0 group-hover/section:opacity-100 focus-visible:opacity-100"
+            >
+              <Plus size={14} />
+            </IconButton>
+          )}
+        </div>
+      </SectionMenu>
       {open && <div className={cx(FOLD_CHILDREN_CLASS, "mt-0.5")}>{children}</div>}
     </section>
   );
@@ -475,37 +583,65 @@ function EpicFolder({
   children: ReactNode;
 }) {
   const [open, setOpen] = useOpenSection(`epics:${project.id}`, true);
+  const navigate = useNavigate();
+  const add = () => {
+    setOpen(true);
+    onAdd();
+  };
   const drop = useEpicDropTarget("folder", project.id);
   return (
     <div {...drop.props} className={cx("rounded-lg", drop.isOver && DROP_OVER_CLASS)}>
-      <div className="group/folder flex items-center">
-        <button
-          type="button"
-          aria-expanded={open}
-          onClick={() => setOpen(!open)}
-          title={project.name}
-          className={cx(rowClass, "relative flex-1 text-left", FOCUS)}
-        >
-          <FoldChevron open={open} />
-          <ProjectMark project={project} dotClass="size-[9px]" className="text-[13px]" />
-          <span
-            className={cx("min-w-0 flex-1 truncate", project.archived_at !== null && "text-ink-3")}
+      <SidebarMenu
+        menu={
+          <>
+            <MenuAction
+              icon={<ExternalIcon size={14} />}
+              onSelect={() =>
+                void navigate({
+                  to: "/project/$projectId",
+                  params: { projectId: project.id },
+                  search: {},
+                })
+              }
+            >
+              Open project
+            </MenuAction>
+            <MenuAction icon={<CrownIcon size={14} />} onSelect={add}>
+              New epic
+            </MenuAction>
+            <FoldAction open={open} onToggle={() => setOpen(!open)} />
+          </>
+        }
+      >
+        <div className="group/folder flex items-center">
+          <button
+            type="button"
+            aria-expanded={open}
+            onClick={() => setOpen(!open)}
+            title={project.name}
+            className={cx(rowClass, "relative flex-1 text-left", FOCUS)}
           >
-            {project.name}
-          </span>
-          {count > 0 && <span className="text-[12.5px] text-ink-3 tabular-nums">{count}</span>}
-        </button>
-        <IconButton
-          label={`New epic in ${project.name}`}
-          onClick={() => {
-            setOpen(true);
-            onAdd();
-          }}
-          className="size-6 opacity-0 group-hover/folder:opacity-100 focus-visible:opacity-100"
-        >
-          <Plus size={14} />
-        </IconButton>
-      </div>
+            <FoldChevron open={open} />
+            <ProjectMark project={project} dotClass="size-[9px]" className="text-[13px]" />
+            <span
+              className={cx(
+                "min-w-0 flex-1 truncate",
+                project.archived_at !== null && "text-ink-3",
+              )}
+            >
+              {project.name}
+            </span>
+            {count > 0 && <span className="text-[12.5px] text-ink-3 tabular-nums">{count}</span>}
+          </button>
+          <IconButton
+            label={`New epic in ${project.name}`}
+            onClick={add}
+            className="size-6 opacity-0 group-hover/folder:opacity-100 focus-visible:opacity-100"
+          >
+            <Plus size={14} />
+          </IconButton>
+        </div>
+      </SidebarMenu>
       {open && <div className={FOLD_CHILDREN_CLASS}>{children}</div>}
     </div>
   );
@@ -526,17 +662,19 @@ function ProjectMenu({
   onNewEpic(): void;
 }) {
   const store = useTaskStore();
+  const shell = useShell();
   const navigate = useNavigate();
   const shareable = useStoreState((s) => s.team !== null && !s.teamIds[project.id]);
   const archived = project.archived_at !== null;
   const item = MENU_ITEM;
-  // The name field that "New epic" opens keeps the focus the closing menu would take back.
+  // The name field or dialog that "New epic" or "New task" opens keeps the focus the
+  // closing menu would take back.
   const naming = useRef(false);
   return (
     <DropdownMenu.Root open={open} onOpenChange={onOpenChange} modal={false}>
       <DropdownMenu.Trigger
         aria-label={`${project.name} actions`}
-        title="New epic, rename, color, metrics, archive, delete"
+        title="New task, new epic, rename, color, metrics, archive, delete"
         className={cx(
           "inline-flex size-6 shrink-0 items-center justify-center rounded-md text-ink-3 hover:bg-hover hover:text-ink",
           "opacity-0 group-hover:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100",
@@ -555,6 +693,15 @@ function ProjectMenu({
           }}
           className={cx(MENU, "min-w-48")}
         >
+          <DropdownMenu.Item
+            className={item}
+            onSelect={() => {
+              naming.current = true;
+              shell.openNewTask({ project_id: project.id });
+            }}
+          >
+            <Plus size={14} /> New task
+          </DropdownMenu.Item>
           <DropdownMenu.Item
             className={item}
             onSelect={() => {
@@ -655,9 +802,14 @@ function ProjectRow({
   }
 
   const row = (
+    // biome-ignore lint/a11y/noStaticElementInteractions: right-click anywhere on the row; the ⋯ button is the keyboard way in.
     <div
       {...drop.props}
       {...epicDrop.props}
+      onContextMenu={(e: MouseEvent) => {
+        e.preventDefault();
+        setMenu(true);
+      }}
       className={cx(
         rowClass,
         "py-0 pr-1",
@@ -675,10 +827,6 @@ function ProjectRow({
         onDoubleClick={(e: MouseEvent<HTMLAnchorElement>) => {
           e.preventDefault();
           setRenaming(true);
-        }}
-        onContextMenu={(e: MouseEvent<HTMLAnchorElement>) => {
-          e.preventDefault();
-          setMenu(true);
         }}
       >
         <ProjectMark project={project} dotClass="size-[9px]" className="text-[13px]" />
@@ -731,6 +879,7 @@ export function Sidebar({
 }) {
   const store = useTaskStore();
   const shell = useShell();
+  const navigate = useNavigate();
   const keymap = useKeymap();
   const tasks = useStoreState((s) => s.tasks);
   const projects = useStoreState((s) => s.projects);
@@ -843,11 +992,6 @@ export function Sidebar({
     return i >= 0 && i < 9 ? i + 1 : undefined;
   };
 
-  const epicRow = (epic: Epic) => (
-    <DraggableEpic key={epic.id} id={epic.id}>
-      {epicLink(epic)}
-    </DraggableEpic>
-  );
   const epicLink = (epic: Epic) => {
     if (epic.state !== "active")
       return (
@@ -880,12 +1024,18 @@ export function Sidebar({
       </DropNavItem>
     );
   };
+  const epicRow = (epic: Epic) => (
+    <DraggableEpic key={epic.id} id={epic.id}>
+      <EpicMenu epic={epic}>{epicLink(epic)}</EpicMenu>
+    </DraggableEpic>
+  );
 
   const layout = useSidebarLayout((s) => s.layout);
   const timersOnTop = layout.timers === "top";
   const moveLayout = useSidebarLayout((s) => s.move);
   const pages = visibleEntries(layout.pages);
   const sectionIds = visibleEntries(layout.sections);
+  const shownProjects = sectionIds.includes("projects");
 
   const pageRows: Record<SidebarPage, ReactNode> = {
     inbox: (
@@ -1074,34 +1224,90 @@ export function Sidebar({
     ),
   };
 
+  const newTaskAction = (label: string, defaults?: Parameters<typeof shell.openNewTask>[0]) => (
+    <MenuAction icon={<Plus size={14} />} onSelect={() => shell.openNewTask(defaults)}>
+      {label}
+    </MenuAction>
+  );
+  const pageActions: Partial<Record<SidebarPage, ReactNode>> = {
+    // Named outright, so the default project of new tasks does not take it elsewhere.
+    inbox: newTaskAction("New task in Inbox", { project_id: null }),
+    today: newTaskAction("New task for today", { today_on: ctx.today }),
+    all: newTaskAction("New task", {}),
+  };
+  /** Notes and Boards give their own header the menu: their trees have menus of their own. */
+  const withPageMenu = (id: SidebarPage, row: ReactNode) =>
+    id === "notes" || id === "boards" ? (
+      row
+    ) : (
+      <PageMenu id={id} actions={pageActions[id]}>
+        <div className="flex flex-col">{row}</div>
+      </PageMenu>
+    );
+
+  const addProject = () => {
+    setProjectsOpen(true);
+    setAdding("project");
+  };
+  /** The right-click menu of the sidebar itself: everywhere without a closer one. */
+  const sidebarMenu = (
+    <>
+      {newTaskAction("New task")}
+      {!collapsed && shownProjects && (
+        <MenuAction icon={<ProjectsIcon size={14} />} onSelect={addProject}>
+          New project
+        </MenuAction>
+      )}
+      <MenuAction icon={<Search size={14} />} onSelect={shell.openPalette}>
+        Jump to…
+      </MenuAction>
+      <MenuRule />
+      <MenuAction
+        icon={collapsed ? <PanelLeftOpen size={14} /> : <PanelLeftClose size={14} />}
+        onSelect={onToggleCollapsed}
+      >
+        {collapsed ? "Expand sidebar" : "Collapse sidebar"}
+      </MenuAction>
+      <MenuAction icon={<Keyboard size={14} />} onSelect={shell.showShortcuts}>
+        Keyboard shortcuts
+      </MenuAction>
+      <SidebarSettingsAction />
+    </>
+  );
+
   const sectionBlocks: Record<SidebarSection, ReactNode> = {
     projects: (
       <section>
-        <div className="group/section flex items-center justify-between pb-1.5">
-          <button
-            type="button"
-            aria-expanded={projectsOpen}
-            onClick={() => setProjectsOpen(!projectsOpen)}
-            className={cx(
-              "relative flex min-w-0 flex-1 items-center gap-2 rounded-lg px-2.5 py-0.5 text-left font-display text-[14px] tracking-wide text-rubric hover:bg-hover clean:text-[13px] clean:font-medium! clean:text-ink-3",
-              FOCUS,
-            )}
-          >
-            <FoldChevron open={projectsOpen} />
-            <ProjectsIcon size={16} />
-            <span className="flex-1">Projects</span>
-          </button>
-          <IconButton
-            label="New project"
-            onClick={() => {
-              setProjectsOpen(true);
-              setAdding("project");
-            }}
-            className="size-6"
-          >
-            <Plus size={14} />
-          </IconButton>
-        </div>
+        <SectionMenu
+          id="projects"
+          actions={
+            <>
+              <MenuAction icon={<Plus size={14} />} onSelect={addProject}>
+                New project
+              </MenuAction>
+              <FoldAction open={projectsOpen} onToggle={() => setProjectsOpen(!projectsOpen)} />
+            </>
+          }
+        >
+          <div className="group/section flex items-center justify-between pb-1.5">
+            <button
+              type="button"
+              aria-expanded={projectsOpen}
+              onClick={() => setProjectsOpen(!projectsOpen)}
+              className={cx(
+                "relative flex min-w-0 flex-1 items-center gap-2 rounded-lg px-2.5 py-0.5 text-left font-display text-[14px] tracking-wide text-rubric hover:bg-hover clean:text-[13px] clean:font-medium! clean:text-ink-3",
+                FOCUS,
+              )}
+            >
+              <FoldChevron open={projectsOpen} />
+              <ProjectsIcon size={16} />
+              <span className="flex-1">Projects</span>
+            </button>
+            <IconButton label="New project" onClick={addProject} className="size-6">
+              <Plus size={14} />
+            </IconButton>
+          </div>
+        </SectionMenu>
         {projectsOpen && (
           <div className={FOLD_CHILDREN_CLASS}>
             <ProjectTree
@@ -1161,6 +1367,15 @@ export function Sidebar({
         title={team.info?.name ?? "Team"}
         icon={<Users size={16} className="shrink-0" />}
         onAdd={() => setAdding("team-project")}
+        addLabel="New team project"
+        actions={
+          <MenuAction
+            icon={<ExternalIcon size={14} />}
+            onSelect={() => void navigate({ to: "/team", search: {} })}
+          >
+            Team overview
+          </MenuAction>
+        }
         defaultOpen
       >
         <NavItem
@@ -1204,6 +1419,7 @@ export function Sidebar({
           icon={<CrownIcon size={16} className="shrink-0" />}
           count={epicList.length}
           onAdd={() => setAdding("epic")}
+          addLabel="New epic"
           defaultOpen={false}
         >
           <EpicDnd>
@@ -1259,22 +1475,23 @@ export function Sidebar({
         count={viewList.length}
       >
         {viewList.map((view) => (
-          <NavItem
-            key={view.id}
-            to="/view/$viewId"
-            params={{ viewId: view.id }}
-            icon={
-              view.spec.lineage ? (
-                <GitBranch size={14} className="shrink-0" />
-              ) : view.spec.roadmap ? (
-                <RoadmapIcon size={14} className="shrink-0" />
-              ) : (
-                <Bookmark size={14} className="shrink-0" />
-              )
-            }
-          >
-            {view.name}
-          </NavItem>
+          <ViewMenu key={view.id} view={view}>
+            <NavItem
+              to="/view/$viewId"
+              params={{ viewId: view.id }}
+              icon={
+                view.spec.lineage ? (
+                  <GitBranch size={14} className="shrink-0" />
+                ) : view.spec.roadmap ? (
+                  <RoadmapIcon size={14} className="shrink-0" />
+                ) : (
+                  <Bookmark size={14} className="shrink-0" />
+                )
+              }
+            >
+              {view.name}
+            </NavItem>
+          </ViewMenu>
         ))}
         {viewList.length === 0 && (
           <p className="px-2.5 py-1 text-[12.5px] text-ink-3">
@@ -1303,158 +1520,163 @@ export function Sidebar({
 
   if (collapsed) {
     return (
-      <nav
-        aria-label="Sidebar"
-        style={{ width: SIDEBAR_WIDTH.rail }}
-        className="tex-sidebar flex shrink-0 flex-col items-center gap-1 overflow-y-auto border-r border-line bg-sidebar py-4"
-      >
-        <AppLogo size={30} alt="Task Master" className="mb-1 shrink-0" />
-        <IconButton label="Expand sidebar" onClick={onToggleCollapsed} className="mb-1 size-8">
-          <PanelLeftOpen size={17} />
-        </IconButton>
-        <button
-          type="button"
-          aria-label="New task"
-          title={withKeys(keymap, "newTask", "New task")}
-          onClick={() => shell.openNewTask()}
-          className={cx(
-            "mb-2 flex size-9 items-center justify-center rounded-[10px] bg-accent text-accent-ink shadow-sm hover:bg-accent-hover",
-            FOCUS,
-          )}
+      <SidebarMenu menu={sidebarMenu}>
+        <nav
+          aria-label="Sidebar"
+          style={{ width: SIDEBAR_WIDTH.rail }}
+          className="tex-sidebar flex shrink-0 flex-col items-center gap-1 overflow-y-auto border-r border-line bg-sidebar py-4"
         >
-          <Plus size={18} />
-        </button>
-        {timersOnTop && (
-          <div className="mb-2 flex flex-col empty:hidden">
-            <TimerPill compact />
-          </div>
-        )}
-        {pages.map((id) => (
-          <Fragment key={id}>{railRows[id]}</Fragment>
-        ))}
-        <div className="my-2 h-px w-6 bg-line" />
-        {order.map((id, i) => {
-          const p = projects[id];
-          if (!p) return null;
-          return (
-            <RailLink
-              key={id}
-              to="/project/$projectId"
-              params={{ projectId: id }}
-              label={i < 9 ? `${p.name}  (Ctrl+${i + 1})` : p.name}
-            >
-              <ProjectMark project={p} dotClass="size-2.5" className="text-[15px]" />
-            </RailLink>
-          );
-        })}
-        <div className="flex-1" />
-        {!timersOnTop && <TimerPill compact />}
-        <UpdatePill compact />
-        <ShortcutsButton onClick={shell.showShortcuts} className="mb-1" />
-        <RailLink to="/settings" label="Settings">
-          <Settings2 size={17} />
-        </RailLink>
-      </nav>
+          <AppLogo size={30} alt="Task Master" className="mb-1 shrink-0" />
+          <IconButton label="Expand sidebar" onClick={onToggleCollapsed} className="mb-1 size-8">
+            <PanelLeftOpen size={17} />
+          </IconButton>
+          <button
+            type="button"
+            aria-label="New task"
+            title={withKeys(keymap, "newTask", "New task")}
+            onClick={() => shell.openNewTask()}
+            className={cx(
+              "mb-2 flex size-9 items-center justify-center rounded-[10px] bg-accent text-accent-ink shadow-sm hover:bg-accent-hover",
+              FOCUS,
+            )}
+          >
+            <Plus size={18} />
+          </button>
+          {timersOnTop && (
+            <div className="mb-2 flex flex-col empty:hidden">
+              <TimerPill compact />
+            </div>
+          )}
+          {pages.map((id) =>
+            railRows[id] ? <Fragment key={id}>{withPageMenu(id, railRows[id])}</Fragment> : null,
+          )}
+          <div className="my-2 h-px w-6 bg-line" />
+          {order.map((id, i) => {
+            const p = projects[id];
+            if (!p) return null;
+            return (
+              <RailProject key={id} project={p}>
+                <RailLink
+                  to="/project/$projectId"
+                  params={{ projectId: id }}
+                  label={i < 9 ? `${p.name}  (Ctrl+${i + 1})` : p.name}
+                >
+                  <ProjectMark project={p} dotClass="size-2.5" className="text-[15px]" />
+                </RailLink>
+              </RailProject>
+            );
+          })}
+          <div className="flex-1" />
+          {!timersOnTop && <TimerPill compact />}
+          <UpdatePill compact />
+          <ShortcutsButton onClick={shell.showShortcuts} className="mb-1" />
+          <RailLink to="/settings" label="Settings">
+            <Settings2 size={17} />
+          </RailLink>
+        </nav>
+      </SidebarMenu>
     );
   }
 
   return (
     <div className="relative flex shrink-0" style={{ width: SIDEBAR_WIDTH.open }}>
-      <nav
-        aria-label="Sidebar"
-        className="tex-sidebar @container/sidebar relative flex h-full min-w-0 flex-1 flex-col overflow-y-auto border-r border-line bg-sidebar px-3 pt-4 pb-3"
-      >
-        <div className="flex items-center gap-2 px-2 pb-3">
-          <AppLogo size={30} className="hidden shrink-0 @[216px]/sidebar:block" />
-          <span className="min-w-0 flex-1 truncate font-display text-[21px] tracking-wide text-accent">
-            <Wordmark>Task Master</Wordmark>
-          </span>
-          <IconButton label="Collapse sidebar" onClick={onToggleCollapsed}>
-            <PanelLeftClose size={16} />
-          </IconButton>
-        </div>
-        <div className="flex gap-1.5 px-0.5 pb-4">
-          <button
-            type="button"
-            onClick={() => shell.openNewTask()}
-            title={withKeys(keymap, "newTask", "New task")}
-            className={cx(
-              "flex h-9 flex-1 items-center justify-center gap-2 rounded-[10px] bg-accent font-display text-[15px] tracking-wide text-accent-ink shadow-sm transition-colors hover:bg-accent-hover",
-              FOCUS,
-            )}
-          >
-            <Plus size={16} />
-            New task
-          </button>
-          <button
-            type="button"
-            aria-label="Jump to"
-            title={withKeys(keymap, "palette", "Jump to…")}
-            onClick={shell.openPalette}
-            className={cx(
-              "flex size-9 items-center justify-center rounded-[10px] border border-line-strong text-ink-2 transition-colors hover:bg-hover hover:text-ink",
-              FOCUS,
-            )}
-          >
-            <NavIcon
-              name="search"
-              size={24}
-              fallback={<Search size={26} className="clean:size-[18px]" />}
-            />
-          </button>
-        </div>
-
-        {timersOnTop && (
-          <div className="px-0.5 pb-4 empty:hidden">
-            <TimerPill />
-          </div>
-        )}
-
-        <SortableList
-          ids={pages}
-          onMove={(id, over) => moveLayout("pages", id, over)}
-          wholeRow
-          className="flex flex-col gap-px"
+      <SidebarMenu menu={sidebarMenu}>
+        <nav
+          aria-label="Sidebar"
+          className="tex-sidebar @container/sidebar relative flex h-full min-w-0 flex-1 flex-col overflow-y-auto border-r border-line bg-sidebar px-3 pt-4 pb-3"
         >
-          {(id) => pageRows[id]}
-        </SortableList>
-
-        {pages.length > 0 && shownSections.length > 0 && (
-          <div className="mx-2 mt-4 mb-3 h-px bg-line" />
-        )}
-
-        {shownSections.map((id, i) => (
-          <Fragment key={id}>
-            {startsSmallGroup(shownSections[i - 1], id) && (
-              <div className="mx-2 mt-4 mb-2 h-px bg-line" />
-            )}
-            {sectionBlocks[id]}
-          </Fragment>
-        ))}
-
-        <div className="mt-auto flex flex-col gap-1 pt-4">
-          {!timersOnTop && <TimerPill />}
-          <UpdatePill />
-          <div className="flex items-stretch gap-1">
-            <div className="flex min-w-0 flex-1 flex-col [&>a]:flex-1">
-              <NavItem
-                to="/settings"
-                icon={
-                  <NavIcon
-                    name="settings"
-                    size={20}
-                    fallback={<Settings2 size={20} className="shrink-0" />}
-                  />
-                }
-                title={withKeys(keymap, "goSettings", "Settings")}
-              >
-                <span className="font-display text-[15px] tracking-wide">Settings</span>
-              </NavItem>
-            </div>
-            <ShortcutsButton onClick={shell.showShortcuts} matchRow />
+          <div className="flex items-center gap-2 px-2 pb-3">
+            <AppLogo size={30} className="hidden shrink-0 @[216px]/sidebar:block" />
+            <span className="min-w-0 flex-1 truncate font-display text-[21px] tracking-wide text-accent">
+              <Wordmark>Task Master</Wordmark>
+            </span>
+            <IconButton label="Collapse sidebar" onClick={onToggleCollapsed}>
+              <PanelLeftClose size={16} />
+            </IconButton>
           </div>
-        </div>
-      </nav>
+          <div className="flex gap-1.5 px-0.5 pb-4">
+            <button
+              type="button"
+              onClick={() => shell.openNewTask()}
+              title={withKeys(keymap, "newTask", "New task")}
+              className={cx(
+                "flex h-9 flex-1 items-center justify-center gap-2 rounded-[10px] bg-accent font-display text-[15px] tracking-wide text-accent-ink shadow-sm transition-colors hover:bg-accent-hover",
+                FOCUS,
+              )}
+            >
+              <Plus size={16} />
+              New task
+            </button>
+            <button
+              type="button"
+              aria-label="Jump to"
+              title={withKeys(keymap, "palette", "Jump to…")}
+              onClick={shell.openPalette}
+              className={cx(
+                "flex size-9 items-center justify-center rounded-[10px] border border-line-strong text-ink-2 transition-colors hover:bg-hover hover:text-ink",
+                FOCUS,
+              )}
+            >
+              <NavIcon
+                name="search"
+                size={24}
+                fallback={<Search size={26} className="clean:size-[18px]" />}
+              />
+            </button>
+          </div>
+
+          {timersOnTop && (
+            <div className="px-0.5 pb-4 empty:hidden">
+              <TimerPill />
+            </div>
+          )}
+
+          <SortableList
+            ids={pages}
+            onMove={(id, over) => moveLayout("pages", id, over)}
+            wholeRow
+            className="flex flex-col gap-px"
+          >
+            {(id) => withPageMenu(id, pageRows[id])}
+          </SortableList>
+
+          {pages.length > 0 && shownSections.length > 0 && (
+            <div className="mx-2 mt-4 mb-3 h-px bg-line" />
+          )}
+
+          {shownSections.map((id, i) => (
+            <Fragment key={id}>
+              {startsSmallGroup(shownSections[i - 1], id) && (
+                <div className="mx-2 mt-4 mb-2 h-px bg-line" />
+              )}
+              {sectionBlocks[id]}
+            </Fragment>
+          ))}
+
+          <div className="mt-auto flex flex-col gap-1 pt-4">
+            {!timersOnTop && <TimerPill />}
+            <UpdatePill />
+            <div className="flex items-stretch gap-1">
+              <div className="flex min-w-0 flex-1 flex-col [&>a]:flex-1">
+                <NavItem
+                  to="/settings"
+                  icon={
+                    <NavIcon
+                      name="settings"
+                      size={20}
+                      fallback={<Settings2 size={20} className="shrink-0" />}
+                    />
+                  }
+                  title={withKeys(keymap, "goSettings", "Settings")}
+                >
+                  <span className="font-display text-[15px] tracking-wide">Settings</span>
+                </NavItem>
+              </div>
+              <ShortcutsButton onClick={shell.showShortcuts} matchRow />
+            </div>
+          </div>
+        </nav>
+      </SidebarMenu>
       <SidebarResizer />
     </div>
   );
@@ -1506,6 +1728,61 @@ function UpdatePill({ compact }: { compact?: boolean }) {
       )}
       {!compact && label}
     </Link>
+  );
+}
+
+/** A project in the rail, which has no room to rename in place: the actions that need none. */
+function RailProject({ project, children }: { project: Project; children: ReactNode }) {
+  const store = useTaskStore();
+  const shell = useShell();
+  const navigate = useNavigate();
+  return (
+    <SidebarMenu
+      menu={
+        <>
+          <MenuAction
+            icon={<ExternalIcon size={14} />}
+            onSelect={() =>
+              void navigate({
+                to: "/project/$projectId",
+                params: { projectId: project.id },
+                search: {},
+              })
+            }
+          >
+            Open
+          </MenuAction>
+          <MenuAction
+            icon={<Plus size={14} />}
+            onSelect={() => shell.openNewTask({ project_id: project.id })}
+          >
+            New task
+          </MenuAction>
+          <MenuAction
+            icon={<ChartNoAxesCombined size={14} />}
+            onSelect={() => void navigate({ to: "/metrics", search: { project: project.id } })}
+          >
+            Metrics
+          </MenuAction>
+          <MenuRule />
+          <MenuAction
+            icon={<Archive size={14} />}
+            onSelect={() => void updateProject(store, project.id, [{ archived: true }])}
+          >
+            Archive
+          </MenuAction>
+          <MenuAction
+            icon={<Trash2 size={14} />}
+            danger
+            onSelect={() => void deleteProject(store, project.id)}
+          >
+            Delete
+          </MenuAction>
+        </>
+      }
+    >
+      <div className="flex shrink-0">{children}</div>
+    </SidebarMenu>
   );
 }
 
