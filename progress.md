@@ -4,6 +4,14 @@ Running log for task-master. Read at the start of every session; update at the e
 
 ## Current milestone
 
+**Release 0.37.0** (2026-12-05): PRs #7–#16 plus `feat/roadmap-row-height`,
+`feat/board-realtime` and `feat/assignee-lanes` (committed from its worktree), merged on
+`main`; notes in `docs/releases/0.37.0.md`. **Schema 26, unchanged**, but 0.36 cannot read a
+view saved with lanes by assignee (`Swimlane` is a strict enum), so desktops and server are
+updated together. Held back: `p2-ios-ui` (iPhone app) and `feat/team-management` (only a
+proposed ADR 048, uncommitted in its worktree). The board-realtime protocol (element contents
+on the live relay) and ADR 047 (member pictures) still await the user's review.
+
 **Roadmap: taller rows** (2026-12-04, branch `feat/roadmap-row-height`, off `main` after the
 merge of #7–#16; ADR 031 "Row height"; no core or schema change; task `01a238ac`). Two
 buttons beside "Fit view" make rows shorter or taller (28/36/48/64/88 px). Taller rows wrap

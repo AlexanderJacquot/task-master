@@ -257,13 +257,11 @@ jobs:
           tagName: ${{ github.ref_name }}
           releaseName: task-master ${{ github.ref_name }}
           releaseBody: |
-            Share a board by link: guests can view or edit it in a browser, including on a phone, without an account. Create expiring links from the board menu and revoke them there or in Settings → Sync → Shared links.
+            Team boards show each other's new elements, changes, deletions and typing at once. Boards in a team space can be split into lanes by assignee, with member avatars. The roadmap zooms its own timeline (Ctrl/⌘ + scroll or pinch), offers taller rows and pans with the middle button. Right-click menus across the sidebar; drag an epic onto its home project; a shorter quick capture window.
 
-            Fixes the broken v0.36.0 release: the app, installers, signed updates and endpoint now all use version 0.36.1.
+            Database schema 26, unchanged, but update your desktops and sync server together: 0.36 cannot read views saved with lanes by assignee. Server image: ghcr.io/alexanderjacquot/task-master-server:v0.37.0.
 
-            Database schema 26, unchanged. Update the sync server with the app to use share links. Server image: ghcr.io/alexanderjacquot/task-master-server:v0.36.1. Reverse proxies must allow /b/ and /share/ without their own sign-in.
-
-            Full release notes: https://github.com/AlexanderJacquot/task-master/blob/v0.36.1/docs/releases/0.36.1.md
+            Full release notes: https://github.com/AlexanderJacquot/task-master/blob/v0.37.0/docs/releases/0.37.0.md
 
             Installed apps (0.2.0 and later) pick this up from Settings → About.
             New install: Windows setup .exe, macOS .dmg; Linux .deb/.rpm, or the .AppImage elsewhere.
