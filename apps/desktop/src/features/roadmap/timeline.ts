@@ -470,3 +470,30 @@ export function linksOf(items: Item[]): Link[] {
   }
   return links;
 }
+
+/** The heights a row can take, in px: taller rows wrap long names onto more lines. */
+export const ROW_HEIGHTS = [28, 36, 48, 64, 88] as const;
+export const DEFAULT_ROW_HEIGHT = 36;
+
+/** The nearest allowed row height to `height`. */
+export function clampRowHeight(height: number): number {
+  return ROW_HEIGHTS.reduce((best, h) =>
+    Math.abs(h - height) < Math.abs(best - height) ? h : best,
+  );
+}
+
+/** The next height up (`1`) or down (`-1`) from `height`, staying at the ends. */
+export function stepRowHeight(height: number, direction: 1 | -1): number {
+  const i = ROW_HEIGHTS.indexOf(clampRowHeight(height) as (typeof ROW_HEIGHTS)[number]);
+  return ROW_HEIGHTS[Math.min(ROW_HEIGHTS.length - 1, Math.max(0, i + direction))] ?? height;
+}
+
+/** How many lines of a name fit a row: one in the compact rows, up to three in the tallest. */
+export function nameLines(rowHeight: number): 1 | 2 | 3 {
+  return rowHeight >= 88 ? 3 : rowHeight >= 48 ? 2 : 1;
+}
+
+/** How many lines of a bar's label fit in it: 16 px lines, less its margins and border. */
+export function barLines(rowHeight: number): 1 | 2 | 3 | 4 {
+  return Math.min(4, Math.max(1, Math.floor((rowHeight - 16) / 16))) as 1 | 2 | 3 | 4;
+}

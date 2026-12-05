@@ -23,6 +23,8 @@ import {
   loadDayWidth,
   loadFilter,
   loadLayout,
+  loadRowHeight,
+  PAGES_ROW_HEIGHT,
   type RoadmapFilter,
   type RoadmapLayout,
   roadmapSpec,
@@ -30,6 +32,7 @@ import {
   saveDayWidth,
   saveFilter,
   saveLayout,
+  saveRowHeight,
 } from "./saved";
 import { type Bar, type Group, type Item, linksOf, rangeOf, rowsOf, zoomFor } from "./timeline";
 
@@ -77,6 +80,9 @@ export function RoadmapPage({
   const filterRef = useRef(filter);
   filterRef.current = filter;
   const [dayWidth, setDayWidth] = useState(() => loadDayWidth(view?.id ?? level, filter.zoom));
+  // One height for the roadmap and every epic's timeline; a saved view keeps its own.
+  const rowHeightKey = view?.id ?? PAGES_ROW_HEIGHT;
+  const [rowHeight, setRowHeight] = useState(() => loadRowHeight(rowHeightKey));
   const [layout, setLayout] = useState<RoadmapLayout>(() =>
     view ? layoutOf(view.spec) : loadLayout(),
   );
@@ -153,6 +159,10 @@ export function RoadmapPage({
     const zoom = zoomFor(width);
     if (zoom !== filterRef.current.zoom) changeFilter({ zoom });
   }
+  function changeRowHeight(height: number) {
+    setRowHeight(height);
+    saveRowHeight(rowHeightKey, height);
+  }
   function changeLayout(next: RoadmapLayout) {
     setLayout(next);
     if (view) setLayoutEdited(true);
@@ -228,6 +238,7 @@ export function RoadmapPage({
     const id = await createView(store, name, currentSpec());
     if (id) {
       saveDayWidth(id, dayWidth);
+      saveRowHeight(id, rowHeight);
       void navigate({ to: "/view/$viewId", params: { viewId: id } });
     } else setError(store.getState().lastError ?? "Could not save the view.");
   }
@@ -494,6 +505,8 @@ export function RoadmapPage({
           range={range}
           dayWidth={dayWidth}
           onDayWidth={changeDayWidth}
+          rowHeight={rowHeight}
+          onRowHeight={changeRowHeight}
           today={today}
           nameHeader={level === "epics" ? "Epic" : "Task"}
           dateName={level === "epics" ? "target date" : "due date"}

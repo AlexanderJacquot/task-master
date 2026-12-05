@@ -4,9 +4,12 @@ import { FILTER_NONE } from "../../lib/views";
 import { project, task } from "../../test/fixtures";
 import {
   addWorkingDays,
+  barLines,
   barOf,
   clampDayWidth,
+  clampRowHeight,
   DAY_WIDTH,
+  DEFAULT_ROW_HEIGHT,
   dayNumber,
   epicBar,
   epicItems,
@@ -17,11 +20,14 @@ import {
   linksOf,
   MAX_DAY_WIDTH,
   MIN_DAY_WIDTH,
+  nameLines,
   newBar,
+  ROW_HEIGHTS,
   rangeOf,
   rowsOf,
   shiftBar,
   spanBetween,
+  stepRowHeight,
   taskItem,
   ticksOf,
   weekday,
@@ -342,5 +348,23 @@ describe("zoom", () => {
     expect(extentOf([], null)).toBeNull();
     expect(extentOf([group], null)).toEqual(bar);
     expect(extentOf([group], "2026-12-31")).toEqual({ start: bar.start, end: "2026-12-31" });
+  });
+});
+
+describe("row heights", () => {
+  it("step up and down through the allowed heights and stop at the ends", () => {
+    expect(stepRowHeight(DEFAULT_ROW_HEIGHT, 1)).toBe(48);
+    expect(stepRowHeight(DEFAULT_ROW_HEIGHT, -1)).toBe(28);
+    expect(stepRowHeight(28, -1)).toBe(28);
+    expect(stepRowHeight(88, 1)).toBe(88);
+    // A stored height that is not a step snaps to the nearest one first.
+    expect(clampRowHeight(50)).toBe(48);
+    expect(clampRowHeight(500)).toBe(88);
+    expect(stepRowHeight(50, 1)).toBe(64);
+  });
+
+  it("fit more lines of names and bar labels as rows grow", () => {
+    expect(ROW_HEIGHTS.map(nameLines)).toEqual([1, 1, 2, 2, 3]);
+    expect(ROW_HEIGHTS.map(barLines)).toEqual([1, 1, 2, 3, 4]);
   });
 });

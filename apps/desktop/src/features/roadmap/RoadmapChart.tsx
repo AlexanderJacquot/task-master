@@ -1,5 +1,13 @@
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { ChevronDown, ChevronRight, Expand, Minus, Plus } from "lucide-react";
+import {
+  ChevronDown,
+  ChevronRight,
+  ChevronsDownUp,
+  ChevronsUpDown,
+  Expand,
+  Minus,
+  Plus,
+} from "lucide-react";
 import { ContextMenu } from "radix-ui";
 import {
   type KeyboardEvent,
@@ -19,6 +27,7 @@ import { useMiddleDragPan } from "../board/useMiddleDragPan";
 import {
   addWorkingDays,
   type Bar,
+  barLines,
   clampDayWidth,
   DAY_WIDTH,
   dayNumber,
@@ -29,10 +38,12 @@ import {
   isoOf,
   isWeekend,
   type Link,
+  nameLines,
   type Range,
   type Row,
   shiftBar,
   spanBetween,
+  stepRowHeight,
   ticksOf,
   wheelZoomFactor,
   widenRange,
@@ -41,13 +52,21 @@ import {
   zoomFor,
 } from "./timeline";
 
-export const ROW_HEIGHT = 36;
 export const HEADER_HEIGHT = 52;
 export const NAME_WIDTH = 288;
 /** Two clicks on the same bar within this many milliseconds are a double-click. */
 export const DOUBLE_CLICK_MS = 500;
+/** Bars narrower than this keep their label on one line: wrapping would split its words. */
+const WRAP_WIDTH = 96;
 /** Room under the last row, so the zoom controls never hide it. */
 const CONTROLS_SPACE = 56;
+/** A name or label cut to its lines: one line ends in "…", more wrap and then clamp. */
+const LINES = {
+  1: "truncate",
+  2: "line-clamp-2 break-words",
+  3: "line-clamp-3 break-words",
+  4: "line-clamp-4 break-words",
+} as const;
 
 const TIMESCALES: ReadonlyArray<{ zoom: Zoom; label: string }> = [
   { zoom: "day", label: "Days" },
@@ -83,6 +102,9 @@ export type RoadmapChartProps = {
   /** Pixels per day: the zoom. */
   dayWidth: number;
   onDayWidth(width: number): void;
+  /** The height of a row in px, one of `ROW_HEIGHTS`. */
+  rowHeight: number;
+  onRowHeight(height: number): void;
   today: string;
   /** The name column's heading: "Epic" or "Task". */
   nameHeader: string;
@@ -135,6 +157,8 @@ export function RoadmapChart({
   range: baseRange,
   dayWidth,
   onDayWidth,
+  rowHeight,
+  onRowHeight,
   today,
   nameHeader,
   dateName,
@@ -189,10 +213,22 @@ export function RoadmapChart({
   const virtualizer = useVirtualizer({
     count: rows.length,
     getScrollElement: () => scrollRef.current,
-    estimateSize: () => ROW_HEIGHT,
+    estimateSize: () => rowHeight,
     overscan: 12,
   });
-  const total = rows.length * ROW_HEIGHT;
+  const total = rows.length * rowHeight;
+  const lines = { name: LINES[nameLines(rowHeight)], bar: LINES[barLines(rowHeight)] };
+
+  // Taller or shorter rows keep the row at the top of the view where it is.
+  const previousRowHeight = useRef(rowHeight);
+  useLayoutEffect(() => {
+    const before = previousRowHeight.current;
+    if (before === rowHeight) return;
+    previousRowHeight.current = rowHeight;
+    const el = scrollRef.current;
+    if (el) el.scrollTop = (el.scrollTop * rowHeight) / before;
+    virtualizer.measure();
+  }, [rowHeight, scrollRef, virtualizer]);
 
   const todayRef = useRef(todayX);
   todayRef.current = todayX;
@@ -470,9 +506,9 @@ export function RoadmapChart({
     const toBar = shown(toRow.item);
     if (!fromBar || !toBar) return [];
     const x1 = x(fromBar.end) + dayWidth;
-    const y1 = a * ROW_HEIGHT + ROW_HEIGHT / 2;
+    const y1 = a * rowHeight + rowHeight / 2;
     const x2 = x(toBar.start);
-    const y2 = b * ROW_HEIGHT + ROW_HEIGHT / 2;
+    const y2 = b * rowHeight + rowHeight / 2;
     const late = toBar.start <= fromBar.end;
     const bend = Math.max(16, Math.abs(x2 - x1) / 2);
     return [
@@ -648,13 +684,13 @@ export function RoadmapChart({
             {virtualizer.getVirtualItems().map((virtual) => {
               const row = rows[virtual.index];
               if (!row) return null;
-              const top = virtual.index * ROW_HEIGHT;
+              const top = virtual.index * rowHeight;
               if (row.kind === "group") {
                 return (
                   <div
                     key={`g:${row.key}`}
                     className="absolute left-0 flex"
-                    style={{ top, height: ROW_HEIGHT, width: NAME_WIDTH + width }}
+                    style={{ top, height: rowHeight, width: NAME_WIDTH + width }}
                   >
                     <div
                       className="sticky left-0 z-20 flex shrink-0 items-center gap-1.5 border-r border-b border-line bg-raised pr-3 pl-2"
@@ -676,7 +712,7 @@ export function RoadmapChart({
                           className="inline-block size-2 shrink-0 rounded-full bg-ink-3"
                           style={row.color ? { backgroundColor: row.color } : undefined}
                         />
-                        <span className="truncate">{row.label}</span>
+                        <span className={cx("min-w-0", lines.name)}>{row.label}</span>
                         <span className="ml-auto shrink-0 text-xs font-normal text-ink-3">
                           {row.count}
                         </span>
@@ -714,6 +750,7 @@ export function RoadmapChart({
               ]
                 .filter(Boolean)
                 .join(". ");
+              const barWidth = bar ? Math.max(dayWidth, x(bar.end) - x(bar.start) + dayWidth) : 0;
               const progress =
                 item.progress === null ? "" : ` · ${Math.round(item.progress * 100)}% done`;
               return (
@@ -722,7 +759,7 @@ export function RoadmapChart({
                     <div
                       data-row={item.id}
                       className={cx("absolute left-0 flex", isSelected && "bg-selected/40")}
-                      style={{ top, height: ROW_HEIGHT, width: NAME_WIDTH + width }}
+                      style={{ top, height: rowHeight, width: NAME_WIDTH + width }}
                     >
                       <div
                         className={cx(
@@ -744,7 +781,8 @@ export function RoadmapChart({
                           title={item.title}
                           aria-label={openLabel(item)}
                           className={cx(
-                            "min-w-0 flex-1 truncate rounded px-1 py-0.5 text-left text-sm text-ink hover:underline",
+                            "min-w-0 flex-1 rounded px-1 py-0.5 text-left text-sm text-ink hover:underline",
+                            lines.name,
                             done && "text-ink-3 line-through",
                             depth > 0 && "text-ink-2",
                             FOCUS,
@@ -834,7 +872,7 @@ export function RoadmapChart({
                             )}
                             style={{
                               left: x(bar.start),
-                              width: Math.max(dayWidth, x(bar.end) - x(bar.start) + dayWidth),
+                              width: barWidth,
                               ...(!done &&
                                 !overdue &&
                                 !pastDeadline &&
@@ -857,7 +895,12 @@ export function RoadmapChart({
                               aria-hidden
                               className="absolute inset-y-0 left-0 z-[1] w-1.5 cursor-ew-resize hover:bg-accent/40"
                             />
-                            <span className="pointer-events-none relative truncate">
+                            <span
+                              className={cx(
+                                "pointer-events-none relative min-w-0",
+                                barWidth < WRAP_WIDTH ? LINES[1] : lines.bar,
+                              )}
+                            >
                               {item.title}
                               {item.progress !== null && (
                                 <span className="text-ink-3">{progress}</span>
@@ -946,6 +989,25 @@ export function RoadmapChart({
           onClick={fitAll}
         >
           <Expand size={15} />
+        </IconButton>
+        <span aria-hidden className="mx-1 h-5 w-px bg-line" />
+        <IconButton
+          label="Shorter rows"
+          title="Shorter rows"
+          disabled={stepRowHeight(rowHeight, -1) === rowHeight}
+          className="disabled:opacity-40"
+          onClick={() => onRowHeight(stepRowHeight(rowHeight, -1))}
+        >
+          <ChevronsDownUp size={15} />
+        </IconButton>
+        <IconButton
+          label="Taller rows"
+          title="Taller rows: long names wrap onto more lines"
+          disabled={stepRowHeight(rowHeight, 1) === rowHeight}
+          className="disabled:opacity-40"
+          onClick={() => onRowHeight(stepRowHeight(rowHeight, 1))}
+        >
+          <ChevronsUpDown size={15} />
         </IconButton>
       </div>
     </div>

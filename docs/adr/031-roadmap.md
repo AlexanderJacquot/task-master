@@ -56,6 +56,13 @@ exported image keep only the timescale; the exact width is remembered on this ma
 page or saved view, so the core and the spec did not change. Over the chart, Ctrl+scroll no
 longer zooms the interface (it still does over the header and the sidebar).
 
+**Row height** (added 2026-12-04). Two buttons on the same control make rows shorter or
+taller: 28, 36 (the default), 48, 64 or 88 px. Taller rows wrap long names onto up to three
+lines and bar labels onto up to four; a bar narrower than 96 px keeps its label on one line,
+since wrapping there would split its words. Like the exact zoom it stays on this machine, in
+one setting for the roadmap and every epic's timeline and one per saved view; the spec, the
+core and the exported image are unchanged.
+
 **Dependencies.** Arrows go from a prerequisite's end to its dependent's start. Between
 epics they are derived: epic B waits on epic A when a task of B waits on a task of A, so
 there is nothing new to keep. A bar that starts on or before the last day of what it waits

@@ -5,7 +5,15 @@ import type { RoadmapSpec, ViewSpec } from "../../lib/types";
 import { EMPTY_FILTER } from "../../lib/views";
 import type { Completion } from "../lineage/graph";
 import { DEFAULT_DISPLAY, SPEC_VERSION } from "../shell/useViewPrefs";
-import { clampDayWidth, DAY_WIDTH, type Group, type Zoom, zoomFor } from "./timeline";
+import {
+  clampDayWidth,
+  clampRowHeight,
+  DAY_WIDTH,
+  DEFAULT_ROW_HEIGHT,
+  type Group,
+  type Zoom,
+  zoomFor,
+} from "./timeline";
 
 /** The two levels: the epics across projects, or one epic's tasks. */
 export type Level = "epics" | "tasks";
@@ -63,6 +71,12 @@ export const LAYOUT_KEY = "task-master.roadmap-layout";
  * view id. It stays on this machine: views keep the timescale.
  */
 export const DAY_WIDTH_KEY = "task-master.roadmap-day-width";
+/**
+ * The height of the rows, in px, by saved view id; `PAGES_ROW_HEIGHT` holds the one the
+ * roadmap and the epics' timelines share.
+ */
+export const ROW_HEIGHT_KEY = "task-master.roadmap-row-height";
+export const PAGES_ROW_HEIGHT = "pages";
 
 const ISO = /^\d{4}-\d{2}-\d{2}$/;
 const ids = (value: unknown): string[] =>
@@ -131,6 +145,16 @@ export function loadDayWidth(key: string, zoom: Zoom): number {
 
 export function saveDayWidth(key: string, width: number) {
   writeJson(DAY_WIDTH_KEY, { ...readJson(DAY_WIDTH_KEY), [key]: width });
+}
+
+/** The row height kept for `key` (a view id or `PAGES_ROW_HEIGHT`), else the standard one. */
+export function loadRowHeight(key: string): number {
+  const saved = readJson(ROW_HEIGHT_KEY)[key];
+  return typeof saved === "number" ? clampRowHeight(saved) : DEFAULT_ROW_HEIGHT;
+}
+
+export function saveRowHeight(key: string, height: number) {
+  writeJson(ROW_HEIGHT_KEY, { ...readJson(ROW_HEIGHT_KEY), [key]: height });
 }
 
 /**

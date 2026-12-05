@@ -9,13 +9,15 @@ import {
   loadDayWidth,
   loadFilter,
   loadLayout,
+  loadRowHeight,
   type RoadmapFilter,
   roadmapSpec,
   sameFilter,
   saveDayWidth,
   saveFilter,
+  saveRowHeight,
 } from "./saved";
-import { DAY_WIDTH } from "./timeline";
+import { DAY_WIDTH, DEFAULT_ROW_HEIGHT } from "./timeline";
 
 afterEach(() => localStorage.clear());
 
@@ -90,5 +92,16 @@ describe("the exact zoom", () => {
     expect(loadDayWidth("view-1", "day")).toBe(30);
     // The timescale was changed elsewhere (a synced view): its standard width.
     expect(loadDayWidth("epics", "week")).toBe(DAY_WIDTH.week);
+  });
+});
+
+describe("the row height", () => {
+  it("is kept per page or view, snapped to an allowed height", () => {
+    expect(loadRowHeight("epics")).toBe(DEFAULT_ROW_HEIGHT);
+    saveRowHeight("epics", 64);
+    saveRowHeight("view-1", 50);
+    expect(loadRowHeight("epics")).toBe(64);
+    expect(loadRowHeight("view-1")).toBe(48);
+    expect(loadRowHeight("tasks")).toBe(DEFAULT_ROW_HEIGHT);
   });
 });

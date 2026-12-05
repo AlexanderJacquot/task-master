@@ -4,6 +4,16 @@ Running log for task-master. Read at the start of every session; update at the e
 
 ## Current milestone
 
+**Roadmap: taller rows** (2026-12-04, branch `feat/roadmap-row-height`, off `main` after the
+merge of #7–#16; ADR 031 "Row height"; no core or schema change; task `01a238ac`). Two
+buttons beside "Fit view" make rows shorter or taller (28/36/48/64/88 px). Taller rows wrap
+long names onto up to 3 lines and bar labels onto up to 4; bars under 96 px stay on one
+line, so they don't split words. The row at the top of the view stays in place on a change.
+Kept in localStorage (`task-master.roadmap-row-height`), shared by the roadmap and every epic's
+timeline, one per saved view. Checked: biome, tsc, 1,052 JS tests; seen in the showcase in
+Chromium (36→48→64 px, narrow bars truncated). Not seen: a wide bar wrapping (the demo has
+only one-day bars; covered by a test). **Not tried in the Tauri app.**
+
 **Boards: arrows dragged out of an image's dots** (2026-12-03, branch `feat/board-image-anchors`,
 off `main` at 0.36.1; no schema, core or IPC change). A picture selected alone shows its four
 side anchor dots with the select tool; dragging one draws a connector from that side, without

@@ -12,7 +12,14 @@ import { createTaskStore } from "../../store/store";
 import { fakeParse, project, STATUS, snapshot, task } from "../../test/fixtures";
 import { pickOption } from "../../test/select";
 import { NAME_WIDTH } from "./RoadmapChart";
-import { LAYOUT_KEY, loadDayWidth, loadFilter, loadLayout } from "./saved";
+import {
+  LAYOUT_KEY,
+  loadDayWidth,
+  loadFilter,
+  loadLayout,
+  loadRowHeight,
+  PAGES_ROW_HEIGHT,
+} from "./saved";
 import { addDays, addWorkingDays, DAY_WIDTH, dayNumber, ZOOM_FACTOR } from "./timeline";
 
 // Exporting draws in the core and asks where to save: the test keeps what would be saved.
@@ -437,6 +444,63 @@ it("zooms with the controls and keys, fits everything, and remembers the exact w
 
 // ---------------------------------------------------------------------------------------
 // Saved views
+
+it("makes rows taller or shorter, wrapping long names, and remembers it", async () => {
+  const long = "A long epic name that needs more than one line to be read in full";
+  await setup({
+    epics: [
+      epic({ id: "e1", name: long, target_date: day(20) }),
+      epic({ id: "e2", name: "Docs", target_date: day(30), rank: "b" }),
+    ],
+  });
+  const row = (id: string) => timeline().querySelector<HTMLElement>(`[data-row="${id}"]`);
+  const name = () => screen.getByRole("button", { name: `Open the timeline of ${long}` });
+  const taller = screen.getByRole("button", { name: "Taller rows" });
+  const shorter = screen.getByRole("button", { name: "Shorter rows" });
+  const e2Top = () => Number.parseFloat(row("e2")?.style.top ?? "");
+  const top = e2Top();
+  expect(row("e1")?.style.height).toBe("36px");
+  expect(name().className).toContain("truncate");
+
+  fireEvent.click(taller);
+  expect(row("e1")?.style.height).toBe("48px");
+  expect(e2Top()).toBe((top / 36) * 48);
+  expect(name().className).toContain("line-clamp-2");
+  expect(loadRowHeight(PAGES_ROW_HEIGHT)).toBe(48);
+
+  fireEvent.click(taller);
+  fireEvent.click(taller);
+  expect(row("e1")?.style.height).toBe("88px");
+  expect(name().className).toContain("line-clamp-3");
+  expect((taller as HTMLButtonElement).disabled).toBe(true);
+
+  for (let i = 0; i < 5; i++) fireEvent.click(shorter);
+  expect(row("e1")?.style.height).toBe("28px");
+  expect((shorter as HTMLButtonElement).disabled).toBe(true);
+  expect(loadRowHeight(PAGES_ROW_HEIGHT)).toBe(28);
+});
+
+it("keeps one row height for the roadmap and an epic's timeline, and narrow bars on one line", async () => {
+  localStorage.setItem("task-master.roadmap-row-height", JSON.stringify({ pages: 64 }));
+  localStorage.setItem(LAYOUT_KEY, JSON.stringify({ starts: { t1: day(2), t2: day(2) } }));
+  const launch = epic({ id: "e1", name: "Launch", target_date: day(20) });
+  await setup(
+    {
+      epics: [launch],
+      tasks: [
+        task({ id: "t1", title: "Short", epic_id: "e1", due_date: day(2), rank: "a" }),
+        task({ id: "t2", title: "Long one", epic_id: "e1", due_date: day(12), rank: "b" }),
+      ],
+    },
+    "/roadmap?epic=e1",
+  );
+  expect(timeline().querySelector<HTMLElement>('[data-row="t1"]')?.style.height).toBe("64px");
+  fireEvent.click(timescale("Days"));
+  // A one-day bar is too narrow to wrap; a longer one wraps onto the row's three lines.
+  const label = (title: string) => bar(title).querySelector("span.relative")?.className ?? "";
+  expect(label("Short")).toContain("truncate");
+  expect(label("Long one")).toContain("line-clamp-3");
+});
 
 it("saves the roadmap as a view, reopens it, and saves, reverts or deletes edits", async () => {
   const launch = epic({ id: "e1", name: "Launch", target_date: day(20) });
