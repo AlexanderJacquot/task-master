@@ -37,8 +37,47 @@ jobs:
     needs: version
     uses: ./.github/workflows/ci.yml
 
-  build:
+  # One draft release for the whole run, made before any build. Left to tauri-action, each
+  # build job looked the tag up, found nothing (GitHub's tag lookup skips drafts) and made
+  # its own draft when they started together: v0.37.0 split its files across two drafts.
+  # A rerun reuses the draft that is already there.
+  draft:
     needs: check
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      id: ${{ steps.draft.outputs.id }}
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      TAG: ${{ github.ref_name }}
+      BODY: |
+        Team boards show each other's new elements, changes, deletions and typing at once. Boards in a team space can be split into lanes by assignee, with member avatars. The roadmap zooms its own timeline (Ctrl/⌘ + scroll or pinch), offers taller rows and pans with the middle button. Right-click menus across the sidebar; drag an epic onto its home project; a shorter quick capture window.
+
+        Database schema 26, unchanged, but update your desktops and sync server together: 0.36 cannot read views saved with lanes by assignee. Server image: ghcr.io/alexanderjacquot/task-master-server:v0.37.0.
+
+        Full release notes: https://github.com/AlexanderJacquot/task-master/blob/v0.37.0/docs/releases/0.37.0.md
+
+        Installed apps (0.2.0 and later) pick this up from Settings → About.
+        New install: Windows setup .exe, macOS .dmg; Linux .deb/.rpm, or the .AppImage elsewhere.
+    steps:
+      - name: Create or reuse the draft release
+        id: draft
+        run: |
+          ids=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" \
+            --jq ".[] | select(.tag_name == \"$TAG\") | .id")
+          if [ "$(printf '%s\n' "$ids" | grep -c .)" -gt 1 ]; then
+            echo "::error::more than one release for $TAG: $ids"; exit 1
+          fi
+          id=$ids
+          if [ -z "$id" ]; then
+            id=$(gh api "repos/$GITHUB_REPOSITORY/releases" -f tag_name="$TAG" \
+              -f name="task-master $TAG" -f body="$BODY" -F draft=true --jq .id)
+          fi
+          echo "id=$id" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: draft
     permissions:
       contents: write
       # SignPath reads the unsigned workflow artifacts (ADR 036).
@@ -254,18 +293,8 @@ jobs:
         with:
           projectPath: apps/desktop
           tauriScript: ${{ matrix.platform == 'windows-latest' && 'node scripts/windows-prebuilt.mjs' || 'pnpm tauri' }}
-          tagName: ${{ github.ref_name }}
-          releaseName: task-master ${{ github.ref_name }}
-          releaseBody: |
-            Team boards show each other's new elements, changes, deletions and typing at once. Boards in a team space can be split into lanes by assignee, with member avatars. The roadmap zooms its own timeline (Ctrl/⌘ + scroll or pinch), offers taller rows and pans with the middle button. Right-click menus across the sidebar; drag an epic onto its home project; a shorter quick capture window.
-
-            Database schema 26, unchanged, but update your desktops and sync server together: 0.36 cannot read views saved with lanes by assignee. Server image: ghcr.io/alexanderjacquot/task-master-server:v0.37.0.
-
-            Full release notes: https://github.com/AlexanderJacquot/task-master/blob/v0.37.0/docs/releases/0.37.0.md
-
-            Installed apps (0.2.0 and later) pick this up from Settings → About.
-            New install: Windows setup .exe, macOS .dmg; Linux .deb/.rpm, or the .AppImage elsewhere.
-          releaseDraft: true
+          # The draft job made the release; its body is written there.
+          releaseId: ${{ needs.draft.outputs.id }}
           includeUpdaterJson: true
           updaterJsonPreferNsis: true
           args: ${{ matrix.args }} --config src-tauri/tauri.updater.conf.json --config src-tauri/tauri.sidecar.conf.json

@@ -11,6 +11,11 @@ view saved with lanes by assignee (`Swimlane` is a strict enum), so desktops and
 updated together. Held back: `p2-ios-ui` (iPhone app) and `feat/team-management` (only a
 proposed ADR 048, uncommitted in its worktree). The board-realtime protocol (element contents
 on the live relay) and ADR 047 (member pictures) still await the user's review.
+Published 2026-12-05 after a repair: the build jobs made two drafts for the tag (tauri-action's
+tag lookup skips drafts), Windows and Intel macOS landed in the second, and `updater-json`
+failed. Their 7 files were copied into the first draft, the second deleted, and
+`updater-json` re-run; `latest.json` lists all 11 platform keys. `release.yml` now has a
+`draft` job that makes or reuses the one draft and passes `releaseId` to every build.
 
 **Roadmap: taller rows** (2026-12-04, branch `feat/roadmap-row-height`, off `main` after the
 merge of #7–#16; ADR 031 "Row height"; no core or schema change; task `01a238ac`). Two

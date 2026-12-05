@@ -100,6 +100,10 @@ together with their desktops.
    `latest.json` in a draft release (about 30–40 minutes on a cold cache). The final
    `updater-json` job checks the signed versions and every required platform, then
    **publishes** it once all builds and signature checks pass.
+   The `draft` job makes that one draft before the builds, with the release body (`BODY` in
+   `release.yml`: update it with the version), and every build uploads to it by id. Left to
+   tauri-action, builds starting together each made a draft (v0.37.0 split its files across
+   two). A rerun reuses the existing draft; it stops if the tag has more than one release.
    Then the `aur` job (`aur.yml`) repackages the .deb as `task-master-bin`, installs and
    checks it in an Arch container, and pushes it to the AUR (`packaging/aur/PKGBUILD`,
    ADR 018). While the AUR account is pending this job fails at the publish step by
