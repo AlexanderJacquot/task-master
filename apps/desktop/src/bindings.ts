@@ -3922,7 +3922,9 @@ export type StoredUpload_Serialize = {
 	height: number | null,
 };
 
-export type Swimlane = "none" | "project" | "epic" | "priority";
+export type Swimlane = "none" | "project" | "epic" | "priority" | 
+/**  By team member (`Task::assignee_id`); personal tasks sit in "Unassigned". */
+"assignee";
 
 /**  Sent when a round starts and ends, and when the account changes. */
 export type SyncChanged = SyncChanged_Serialize | SyncChanged_Deserialize;

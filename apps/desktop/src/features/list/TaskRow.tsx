@@ -1,6 +1,7 @@
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { memo, useState } from "react";
 import { DatePicker } from "../../components/DatePicker";
+import { AssigneeAvatar } from "../../components/MemberAvatar";
 import { AgentsIcon as Bot, PriorityIcon as Flag } from "../../components/TaskIcons";
 import { Chip, cx, Dot, PRIORITIES, PRIORITY_STYLE, Select, TaskCheck } from "../../components/ui";
 import { formatDue } from "../../lib/dates";
@@ -162,6 +163,7 @@ export const TaskRow = memo(function TaskRow(p: Props) {
           {project.name}
         </span>
       )}
+      <AssigneeAvatar assigneeId={task.assignee_id} />
 
       <DatePicker
         value={task.due_date}

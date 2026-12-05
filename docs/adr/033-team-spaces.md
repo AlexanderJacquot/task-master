@@ -286,6 +286,12 @@ Each ships with core tests on in-memory stores; branch per milestone (`t1-spaces
   limited to the task's own space. A tag created in the same batch as the team task it goes
   on is created in the team space (core).
 - Not done: avatars on board cards and list rows (the Team page and the task show them).
+  Done later (2026-12-04, branch `feat/assignee-lanes`): `MemberAvatar` (initials on the
+  member's color, else a steady hue from their id) on board cards, list rows, the Assignee
+  pill and the Team page; and board swimlanes by assignee (`Swimlane::Assignee`, offered
+  with a team): you first, then people by name, former members, Unassigned last. A drop
+  into a person's lane assigns a team card; a personal card only changes column. Pictures:
+  ADR 047 (proposed).
 
 ## Implementation notes (T5, branch `t5-comments`)
 

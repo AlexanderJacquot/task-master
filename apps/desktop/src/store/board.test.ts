@@ -122,6 +122,40 @@ describe("moveCard", () => {
     expect(fake.executed[1]?.[0]).toMatchObject({ type: "move_task" });
   });
 
+  it("assigns a team card dropped in a person's lane, but not a personal one", async () => {
+    const mine = task({ title: "Personal" });
+    const ours = task({ title: "Team" });
+    let store: TaskStore = createTaskStore({} as Api);
+    const fake = confirmingApi(() => store, [mine, ours]);
+    store = createTaskStore(fake.api);
+    await store.getState().hydrate();
+    store.setState({ teamIds: { [ours.id]: true } });
+
+    await moveCard(store, {
+      id: ours.id,
+      statusId: STATUS.todo,
+      order: [ours.id],
+      laneChanges: [{ assignee_id: "m1" }],
+    });
+    expect(fake.executed[0]).toEqual([
+      {
+        type: "update_task",
+        id: ours.id,
+        changes: [{ status_id: STATUS.todo }, { rank: "a0" }, { assignee_id: "m1" }],
+      },
+    ]);
+    expect(store.getState().tasks[ours.id]?.assignee_id).toBe("m1");
+
+    // A personal task has no assignee (the core would refuse one): it only moves.
+    await moveCard(store, {
+      id: mine.id,
+      statusId: STATUS.inProgress,
+      order: [mine.id],
+      laneChanges: [{ assignee_id: "m1" }],
+    });
+    expect(fake.executed[1]?.[0]).toMatchObject({ type: "move_task", id: mine.id });
+  });
+
   /** Plan M3 "done when": 50 drags in a row never reorder wrongly. */
   it("keeps the board in the dropped order over 50 random drags", async () => {
     // Duplicate ranks on purpose: drops between them must still land where shown.

@@ -1050,6 +1050,8 @@ pub enum Swimlane {
     Project,
     Epic,
     Priority,
+    /// By team member (`Task::assignee_id`); personal tasks sit in "Unassigned".
+    Assignee,
 }
 
 /// Every live (non-deleted) entity, used to hydrate a front end.

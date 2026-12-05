@@ -1,11 +1,14 @@
 // The board (plan section 6): a pure function of the store's entities + a view spec, like the
 // list rows. Columns are statuses in workflow order, cards keep their manual rank order, and
-// optional swimlanes split every column by project, epic or priority. A lane whose cards are
-// all done or cancelled (a finished epic) is hidden unless the view shows closed lanes.
+// optional swimlanes split every column by project, epic, priority or assignee. A lane whose
+// cards are all done or cancelled (a finished epic) is hidden unless the view shows closed
+// lanes.
 
 import { rankBetween } from "./rank";
+import { memberColor } from "./team";
 import type {
   Epic,
+  Member,
   Priority,
   Project,
   Status,
@@ -57,7 +60,10 @@ export interface Column {
 }
 
 export interface Lane {
-  /** Stable id: `all`, or `project:<id|none>`, `epic:<id|none>`, `priority:<value>`. */
+  /**
+   * Stable id: `all`, or `project:<id|none>`, `epic:<id|none>`, `priority:<value>`,
+   * `assignee:<id|none>`.
+   */
   key: string;
   label: string;
   color: string | null;
@@ -75,6 +81,10 @@ export interface Board {
 export interface BoardLookups {
   projects: Record<string, Project>;
   epics: Record<string, Epic>;
+  /** The team's members, for lanes by assignee. */
+  members?: Record<string, Member>;
+  /** The signed-in member: their lane comes first. */
+  me?: string | null;
 }
 
 const PRIORITY_LANES: Array<{ value: Priority; label: string }> = [
@@ -145,6 +155,27 @@ function laneOf(task: Task, swimlane: Swimlane, lookups: BoardLookups): LaneSpec
         order: String(index),
       };
     }
+    case "assignee": {
+      const id = task.assignee_id ?? null;
+      if (!id) {
+        return {
+          key: "assignee:none",
+          label: "Unassigned",
+          color: null,
+          changes: [{ assignee_id: null }],
+          order: "￿",
+        };
+      }
+      const member = lookups.members?.[id];
+      return {
+        key: `assignee:${id}`,
+        label: member?.name ?? "Former member",
+        color: memberColor(member ?? { id, color: null }),
+        changes: [{ assignee_id: id }],
+        // You first, then people by name (ties break on the label), then former members.
+        order: id === lookups.me ? "0" : member ? "1" : "2",
+      };
+    }
   }
 }
 
@@ -152,6 +183,7 @@ export interface LaneFields {
   project_id?: string | null;
   epic_id?: string | null;
   priority?: Priority;
+  assignee_id?: string | null;
 }
 
 /** What a new task added from a lane's header takes, so it lands in that lane. */
@@ -161,6 +193,7 @@ export function laneFields(lane: Lane): LaneFields {
     if ("project_id" in change) fields.project_id = change.project_id ?? null;
     if ("epic_id" in change) fields.epic_id = change.epic_id ?? null;
     if ("priority" in change && change.priority) fields.priority = change.priority;
+    if ("assignee_id" in change) fields.assignee_id = change.assignee_id ?? null;
   }
   return fields;
 }

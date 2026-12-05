@@ -76,6 +76,8 @@ const SWIMLANES: Array<{ value: Swimlane; label: string }> = [
   { value: "epic", label: "Lanes by epic" },
   { value: "priority", label: "Lanes by priority" },
 ];
+/** Only with a team: personal tasks have no assignee. */
+const ASSIGNEE_LANES = { value: "assignee", label: "Lanes by assignee" } as const;
 
 const GROUPS: Array<{ value: GroupBy; label: string }> = [
   { value: "status", label: "Group by status" },
@@ -269,6 +271,9 @@ function ViewBody({
   const projects = useStoreState((s) => s.projects);
   const teamIds = useStoreState((s) => s.teamIds);
   const epics = useStoreState((s) => s.epics);
+  const members = useStoreState((s) => s.members);
+  const me = useStoreState((s) => s.team?.info?.me?.id ?? null);
+  const hasTeam = useStoreState((s) => s.team !== null);
   const tags = useStoreState((s) => s.tags);
   const statuses = useStoreState((s) => s.statuses);
   const { task: selectedId } = useSearch({ strict: false }) as { task?: string };
@@ -362,8 +367,11 @@ function ViewBody({
   const rowsRef = useRef(rows);
   rowsRef.current = rows;
   const boardModel = useMemo(
-    () => (board ? buildBoard(visibleTasks, spec, ctx, statuses, { projects, epics }) : null),
-    [board, visibleTasks, spec, ctx, statuses, projects, epics],
+    () =>
+      board
+        ? buildBoard(visibleTasks, spec, ctx, statuses, { projects, epics, members, me })
+        : null,
+    [board, visibleTasks, spec, ctx, statuses, projects, epics, members, me],
   );
   const lookups: CardLookups = useMemo(
     () => ({ statuses, projects, epics, tags, today, showProject }),
@@ -579,7 +587,11 @@ function ViewBody({
                         value={display.swimlane}
                         onValueChange={(swimlane) => setDisplay({ swimlane })}
                         className="w-36 border-line-strong"
-                        options={SWIMLANES}
+                        options={
+                          hasTeam || display.swimlane === "assignee"
+                            ? [...SWIMLANES, ASSIGNEE_LANES]
+                            : SWIMLANES
+                        }
                       />
                     </DisplayRow>
                   ) : (

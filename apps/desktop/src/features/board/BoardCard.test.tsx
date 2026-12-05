@@ -86,3 +86,36 @@ it("marks an agent's task with the helm", () => {
   expect(screen.queryByRole("img", { name: "Agent task" })).toBeNull();
   useLook.setState({ look: "clean" });
 });
+
+it("shows the assignee's initials, and a removed member as a former one", () => {
+  store.setState({
+    members: {
+      m1: {
+        id: "m1",
+        name: "Ada Lovelace",
+        color: null,
+        created_at: 1,
+        updated_at: 1,
+        deleted_at: null,
+      },
+    },
+  });
+  const props = {
+    task: task({ assignee_id: "m1" }),
+    statuses,
+    projects: {},
+    epics: {},
+    tags: {},
+    today: "2026-11-05",
+    showProject: true,
+    childCount: 0,
+    childDone: 0,
+  };
+  const { rerender } = render(<CardFace {...props} />, { wrapper });
+  expect(screen.getByRole("img", { name: "Assigned to Ada Lovelace" }).textContent).toBe("AL");
+  rerender(<CardFace {...props} task={{ ...props.task, assignee_id: "gone" }} />);
+  expect(screen.getByRole("img", { name: "Assigned to Former member" }).textContent).toBe("?");
+  rerender(<CardFace {...props} task={{ ...props.task, assignee_id: undefined }} />);
+  expect(screen.queryByRole("img", { name: /^Assigned to/ })).toBeNull();
+  store.setState({ members: {} });
+});

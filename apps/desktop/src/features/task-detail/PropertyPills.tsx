@@ -2,6 +2,7 @@ import { UserRound } from "lucide-react";
 import { Select as RadixSelect } from "radix-ui";
 import { type CSSProperties, type ReactNode, useState } from "react";
 import { DatePicker } from "../../components/DatePicker";
+import { MemberAvatar } from "../../components/MemberAvatar";
 import {
   DueDateIcon as CalendarDays,
   EstimateIcon as Clock,
@@ -19,7 +20,7 @@ import {
   SelectRoot,
 } from "../../components/ui";
 import { daysFrom, formatDueLong } from "../../lib/dates";
-import { initials, isTeamTask, memberName } from "../../lib/team";
+import { isTeamTask, memberName } from "../../lib/team";
 import type { Epic, Status, Task, TaskChange } from "../../lib/types";
 import { useStoreState } from "../../store/context";
 import { EpicMark } from "../organize/EpicMark";
@@ -249,10 +250,12 @@ export function PropertyPills({
           ariaLabel="Assignee"
           label={assignee ?? "Assignee"}
           icon={
-            assignee ? (
-              <span className="grid size-4 place-items-center rounded-full bg-accent/20 text-[9px] font-semibold">
-                {initials(assignee)}
-              </span>
+            task.assignee_id ? (
+              <MemberAvatar
+                member={members[task.assignee_id]}
+                decorative
+                className="size-4 text-[8px]"
+              />
             ) : (
               <UserRound size={13} />
             )

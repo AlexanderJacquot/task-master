@@ -4,17 +4,11 @@
 import { useNavigate } from "@tanstack/react-router";
 import { Plus } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
+import { MemberAvatar } from "../../components/MemberAvatar";
 import { cx, FOCUS, INPUT } from "../../components/ui";
 import { boardTitle } from "../../lib/boards";
 import { formatAgo, isoDate } from "../../lib/dates";
-import {
-  initials,
-  isTeamTask,
-  type MemberWork,
-  markNoticesSeen,
-  memberName,
-  teamWork,
-} from "../../lib/team";
+import { isTeamTask, type MemberWork, markNoticesSeen, memberName, teamWork } from "../../lib/team";
 import type { Member, Notice, Task } from "../../lib/types";
 import type { ViewContext } from "../../lib/views";
 import { createTask } from "../../store/actions";
@@ -211,9 +205,13 @@ function MemberColumn({
       )}
     >
       <div className="mb-3 flex items-center gap-2">
-        <span className="grid size-7 place-items-center rounded-full bg-accent/15 text-[11px] font-semibold text-ink">
-          {work.member ? initials(name) : "–"}
-        </span>
+        {work.member ? (
+          <MemberAvatar member={work.member} size="md" decorative />
+        ) : (
+          <span className="grid size-7 place-items-center rounded-full bg-accent/15 text-[11px] font-semibold text-ink">
+            –
+          </span>
+        )}
         <span className="flex-1 truncate font-medium text-ink">
           {mine ? `${name} (you)` : name}
         </span>
