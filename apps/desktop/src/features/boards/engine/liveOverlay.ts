@@ -7,6 +7,7 @@ import { drawnInk } from "./ink";
 import type { Others, Peer } from "./live";
 import { drawTrail, linePath, outlinePath } from "./overlay";
 import { color } from "./palette";
+import { compareZ } from "./scene";
 import { drawMoving, type ViewState, worldPainter } from "./view";
 
 type Context = CanvasRenderingContext2D;
@@ -30,11 +31,33 @@ export function drawOthers(
   face: (peer: Peer) => Face,
   now: number,
 ): void {
+  // What others send is checked when read; should something still fail, it costs this
+  // frame of the overlay, not the board.
+  g.save();
+  try {
+    drawAll(g, others, board, state, dpr, face, now);
+  } catch (err) {
+    console.warn("live overlay", err);
+  } finally {
+    g.restore();
+  }
+}
+
+function drawAll(
+  g: Context,
+  others: Others,
+  board: BoardController,
+  state: ViewState,
+  dpr: number,
+  face: (peer: Peer) => Face,
+  now: number,
+): void {
   const { camera, scene } = board;
   const find = (id: string) => board.preview.get(id) ?? others.moved.get(id) ?? scene.get(id);
-  const moving = [...others.moved.values(), ...others.followers].filter(
-    (e) => !board.hidden.has(e.id),
-  );
+  // Among themselves in the board's order; added ones are over the rest until they arrive.
+  const moving = [...others.moved.values(), ...others.followers]
+    .filter((e) => !board.hidden.has(e.id))
+    .sort(compareZ);
   if (moving.length) drawMoving(g, moving, state, dpr, (e) => routeOf(e, find));
   for (const s of others.strokes.values()) {
     const { path, filled } = drawnInk(s.points, s.width);

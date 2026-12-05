@@ -315,6 +315,45 @@ PNG, which needs no crate but has no text.
   round: there the agent writes down its own work, here it takes what the user wrote).
 - **Startup**: +0.4 KB gzipped (+8.7 of 10 for all of W1 to W9).
 
+## As built, writes told live (2026-12-04)
+
+W6 told the others only what a gesture is doing; what it **wrote** reached them with the sync
+round (300 ms, then about five round trips on each side): a new sticky, a colour, a deletion
+or typed text appeared a second or more later over a network. Now every write is also told
+on the live layer, the moment it is made, and shown until its change arrives, as a released
+drag already was. This reverses W6's "Not told: what is being created": what is created is
+told once it is written (still not while it is being drawn out).
+
+- **Frames** `put` (elements added, whole), `patch` (fields written, by element) and `drop`
+  (ids deleted); `editing` carries the text typed so far (`text`, at most 4,000 bytes), so a
+  sticky fills in as it is typed. Older desktops drop the new kinds and ignore `text`: mixed
+  versions only see less. The server and the core are unchanged: the relay does not read
+  frames.
+- **Held until the scene's element changes**: the element as it was when the news came is
+  kept beside it; any change of it (the write itself, or someone else's, which is newer news)
+  lets go, as does `SETTLE_MS` (8 s) without one. A patch the scene already has, or a put of
+  an element already here, is dropped. A released drag keeps its ghost too; both hold the same
+  values and let go together, so one added and moved before it arrives is shown where it went.
+- **Not told when added**: task and note cards and pictures (their row or file comes with the
+  change, so they would read "Private task" or show nothing), and frames (they would be drawn
+  over what they are drawn around). A stroke drawn live is settled as before, not put. Undo
+  and redo go through the store, not the board's writer: they arrive with the change.
+- **More than 100 elements in one write**, or one element over 3 KB, are left to the change;
+  the rest go in frames of at most 3 KB, so a batch keeps room for cursors.
+- **Batches are counted in UTF-8 bytes** (the server's limit), not UTF-16 units, and a frame
+  that could never fit is left out instead of sent alone (it was refused, and the retry told
+  everything again, so one long text could stop the cursors).
+- **Elements from others are drawn**, so they are read field by field: kinds, shapes, anchors
+  and alignments from the bindings' lists, colours as palette keys or `#rrggbb`, numbers
+  bounded, `points` decoded, `style` parsed and kept to the extras the canvas knows; the board
+  is the open one, `deleted_at` none. A patch is checked on its element. Drawing the overlay
+  is guarded, so a frame that still fails costs that frame of the overlay, not the board.
+- Held elements are drawn over the scene, in z-order among themselves, until they arrive; they
+  cannot be picked meanwhile.
+- **Not measured** between two desktops: the unit tests pass each write from one side's
+  `Outbox` to the other's `Others`. A write should now show after one relay hop (W6 measured
+  12 ms median from pointer to the other page on one machine) instead of a sync round.
+
 ## Designed for, not built
 
 Browser render (`/b/{board_id}` served by the server, the same engine over an HTTP

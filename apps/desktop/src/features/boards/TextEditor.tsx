@@ -18,6 +18,7 @@ export function TextEditor({
   measure,
   onWrite,
   onTab,
+  onDraft,
 }: {
   element: BoardElement;
   camera: Camera;
@@ -25,6 +26,8 @@ export function TextEditor({
   measure: Measure;
   onWrite(text: string, done: boolean): void;
   onTab(): void;
+  /** What is typed, as it is typed; null when the editor closes. */
+  onDraft?(text: string | null): void;
 }) {
   const [text, setText] = useState(element.text ?? "");
   const ref = useRef<HTMLTextAreaElement>(null);
@@ -33,6 +36,8 @@ export function TextEditor({
   latest.current = text;
   const write = useRef(onWrite);
   write.current = onWrite;
+  const draft = useRef(onDraft);
+  draft.current = onDraft;
   const ended = useRef(false);
 
   const finish = () => {
@@ -53,6 +58,7 @@ export function TextEditor({
     () => () => {
       clearTimeout(timer.current);
       if (!ended.current) write.current(latest.current, false);
+      draft.current?.(null);
     },
     [],
   );
@@ -93,6 +99,7 @@ export function TextEditor({
           const value = frame ? e.target.value.replace(/\n/g, " ") : e.target.value;
           setText(value);
           latest.current = value;
+          draft.current?.(value);
           clearTimeout(timer.current);
           timer.current = setTimeout(() => write.current(value, false), SAVE_MS);
         }}

@@ -1,18 +1,26 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import type { BoardElement } from "../../../lib/types";
+import { BUILT_IN, templateElements } from "../templates";
+import { placeEnds } from "./connector";
+import { storeStroke } from "./ink";
 import { Trail } from "./laser";
 import {
   type Doing,
   type Frame,
   MAX_BATCH,
+  MAX_DRAFT,
   MAX_NAMED,
   MAX_SENT,
+  MAX_TOLD,
   Others,
   Outbox,
+  readElement,
   readFrame,
   SETTLE_MS,
 } from "./live";
-import { makeElement } from "./make";
+import { lineBetween, makeElement } from "./make";
+import { COLORS } from "./palette";
+import { encodePoints } from "./points";
 import { Scene } from "./scene";
 
 let rank = 0;
@@ -31,8 +39,13 @@ const still: Doing = {
   changing: [],
   ink: null,
   editing: null,
+  draft: null,
   laser: new Trail(),
 };
+
+/** What a drag that left `els` where they are writes. */
+const placed = (els: readonly BoardElement[]) =>
+  els.map(({ id, x, y, w, h, rotation }) => ({ id, patch: { x, y, w, h, rotation } }));
 
 /** Bob's board and Ada's, with the same elements; `tell` is the way between them. */
 function two(elements: BoardElement[]) {
@@ -40,7 +53,7 @@ function two(elements: BoardElement[]) {
   mine.load(elements);
   theirs.load(elements);
   const outbox = new Outbox(mine);
-  const others = new Others(theirs);
+  const others = new Others(theirs, "b");
   others.setRoster(
     [
       { peer: "pa", user: "ada" },
@@ -160,7 +173,7 @@ describe("drags", () => {
     expect(t.others.hidden, "the scene is not drawn again for a move").toBe(hidden);
 
     const done = { ...a, x: 220 };
-    t.outbox.updated([done], [a.id]);
+    t.outbox.updated([done], placed([done]));
     t.mine.apply([done]);
     t.tell({});
     t.arrive();
@@ -180,7 +193,7 @@ describe("drags", () => {
     t.tell({});
     t.wait(16);
     expect(t.others.moved.size).toBe(0);
-    t.outbox.updated([{ ...e, x: 100 }], [e.id]);
+    t.outbox.updated([{ ...e, x: 100 }], placed([{ ...e, x: 100 }]));
     t.tell({});
     t.wait(SETTLE_MS - 1000);
     expect(t.others.moved.size).toBe(1);
@@ -194,7 +207,7 @@ describe("drags", () => {
     t.tell({ changing: [{ ...e, x: 100 }] });
     const done = { ...e, x: 100 };
     t.theirs.apply([done]);
-    t.outbox.updated([done], [e.id]);
+    t.outbox.updated([done], placed([done]));
     t.tell({});
     t.wait(16);
     expect(t.others.moved.size).toBe(0);
@@ -208,10 +221,7 @@ describe("drags", () => {
     t.arrive();
     expect(t.others.moved.size).toBe(0);
     expect(t.bob().dragged).toEqual({ x: 0, y: 500, w: 500, h: 50 });
-    t.outbox.updated(
-      moved,
-      moved.map((e) => e.id),
-    );
+    t.outbox.updated(moved, placed(moved));
     t.tell({});
     expect(t.bob().dragged).toBeNull();
   });
@@ -256,7 +266,7 @@ describe("strokes", () => {
     ]);
     expect(stroke).toMatchObject(pen);
     const made = makeElement("b", "stroke", { x: 0, y: 0, w: 9, h: 9 }, "a0");
-    t.outbox.added([made.id]);
+    t.outbox.added([made]);
     t.tell({});
     t.wait(500);
     expect(t.others.strokes.size).toBe(1);
@@ -334,7 +344,7 @@ describe("batches", () => {
     let last = all;
     for (const y of [1000, 2000, 3000]) {
       last = all.map((e) => ({ ...e, y }));
-      t.outbox.updated(last, ids);
+      t.outbox.updated(last, placed(last));
     }
     let batches = 0;
     do {
@@ -381,5 +391,303 @@ describe("frames from others", () => {
     t.wait(16);
     expect(t.others.moved.size).toBe(0);
     expect(t.others.peers.size).toBe(1);
+  });
+});
+
+describe("writes", () => {
+  /** What a batch weighs on the way: what the server counts. */
+  const weight = (frames: Frame[]) => new TextEncoder().encode(JSON.stringify(frames)).length;
+
+  it("an added element is there at once, until it arrives", () => {
+    const t = two([]);
+    const sticky = el({ text: "Idea", fill_color: "yellow" });
+    t.outbox.added([sticky]);
+    t.tell({});
+    t.wait(16);
+    expect(t.others.moved.get(sticky.id)).toEqual(sticky);
+    expect(t.others.hidden.has(sticky.id)).toBe(true);
+    expect(t.others.waiting).toBe(true);
+    t.theirs.apply([sticky]);
+    t.wait(16);
+    expect(t.others.moved.size).toBe(0);
+    expect(t.others.waiting).toBe(false);
+  });
+
+  it("one that never arrives is given up", () => {
+    const t = two([]);
+    t.outbox.added([el()]);
+    t.tell({});
+    t.wait(SETTLE_MS - 1000);
+    expect(t.others.moved.size).toBe(1);
+    t.wait(2000);
+    expect(t.others.moved.size).toBe(0);
+  });
+
+  it("cards, pictures and frames wait for their change; a stroke drawn live is settled", () => {
+    const t = two([]);
+    const box = { x: 0, y: 0, w: 100, h: 100 };
+    t.outbox.added([
+      makeElement("b", "task", box, "a0", { ref_id: "t1" }),
+      makeElement("b", "image", box, "a1", { ref_id: "f1" }),
+      makeElement("b", "frame", box, "a2"),
+    ]);
+    expect(t.tell({}).map((f) => f.t)).not.toContain("put");
+
+    const pen = { color: "red", width: 3, highlight: false };
+    t.tell({ ink: { ...pen, points: [{ x: 0, y: 0 }] } });
+    const stroke = makeElement("b", "stroke", { x: 0, y: 0, w: 9, h: 9 }, "a3", {
+      points: encodePoints([
+        { x: 0, y: 0 },
+        { x: 9, y: 9 },
+      ]),
+    });
+    t.outbox.added([stroke]);
+    const frames = t.tell({}).map((f) => f.t);
+    expect(frames).toContain("settle");
+    expect(frames).not.toContain("put");
+  });
+
+  it("an element already here is not added again", () => {
+    const sticky = el();
+    const t = two([sticky]);
+    t.outbox.added([{ ...sticky, text: "late" }]);
+    t.tell({});
+    t.wait(16);
+    expect(t.others.moved.size).toBe(0);
+  });
+
+  it("a change of colour or text is there at once, until the scene's element changes", () => {
+    const sticky = el({ text: "a" });
+    const t = two([sticky]);
+    t.outbox.updated([], [{ id: sticky.id, patch: { fill_color: "pink" } }]);
+    t.tell({});
+    t.wait(16);
+    expect(t.others.moved.get(sticky.id)).toMatchObject({ fill_color: "pink", text: "a" });
+    t.outbox.updated([], [{ id: sticky.id, patch: { text: "b" } }]);
+    t.tell({});
+    t.wait(16);
+    expect(t.others.moved.get(sticky.id), "both").toMatchObject({ fill_color: "pink", text: "b" });
+    // Someone else's change came first: it is the newer news.
+    t.theirs.apply([{ ...sticky, fill_color: "green" }]);
+    t.wait(16);
+    expect(t.others.moved.size).toBe(0);
+  });
+
+  it("a change that came first leaves nothing behind", () => {
+    const sticky = el();
+    const t = two([sticky]);
+    t.theirs.apply([{ ...sticky, fill_color: "pink" }]);
+    t.outbox.updated([], [{ id: sticky.id, patch: { fill_color: "pink" } }]);
+    t.tell({});
+    t.wait(16);
+    expect(t.others.moved.size).toBe(0);
+  });
+
+  it("an added element moved before it arrives is shown where it went", () => {
+    const t = two([]);
+    const sticky = el();
+    t.mine.apply([sticky]);
+    t.outbox.added([sticky]);
+    t.tell({});
+    t.tell({ changing: [{ ...sticky, x: 300 }] });
+    t.arrive();
+    expect(t.others.moved.get(sticky.id)?.x).toBe(300);
+    const done = { ...sticky, x: 320 };
+    t.outbox.updated([done], placed([done]));
+    t.tell({});
+    t.arrive();
+    expect(t.others.moved.get(sticky.id)?.x).toBe(320);
+    t.theirs.apply([done]);
+    t.wait(16);
+    expect(t.others.moved.size).toBe(0);
+  });
+
+  it("a deleted element goes at once, with what follows it, until the change", () => {
+    const [a, b] = [el(), el({ x: 400 })];
+    const line = makeElement("b", "connector", { x: 0, y: 0, w: 1, h: 1 }, "b0", {
+      from_id: a.id,
+      from_anchor: "center",
+      to_id: b.id,
+      to_anchor: "center",
+    });
+    const t = two([a, b, line]);
+    t.outbox.removed([a.id, "never-here"]);
+    t.tell({});
+    t.wait(16);
+    expect(t.others.hidden.has(a.id)).toBe(true);
+    expect(t.others.moved.size).toBe(0);
+    expect(t.others.waiting).toBe(true);
+    t.theirs.remove([a.id]);
+    t.wait(16);
+    expect(t.others.hidden.size).toBe(0);
+    expect(t.others.waiting).toBe(false);
+  });
+
+  it("an element added and deleted before it arrives is not shown", () => {
+    const t = two([]);
+    const sticky = el();
+    t.outbox.added([sticky]);
+    t.outbox.removed([sticky.id]);
+    t.tell({});
+    t.wait(16);
+    expect(t.others.moved.size).toBe(0);
+    expect(t.others.hidden.has(sticky.id)).toBe(true);
+  });
+
+  it("text shows as it is typed, and the saved text when the editor closes", () => {
+    const sticky = el({ text: "" });
+    const t = two([sticky]);
+    t.tell({ editing: sticky.id, draft: { id: sticky.id, text: "Hel" } });
+    t.wait(16);
+    expect(t.bob().editing).toBe(sticky.id);
+    expect(t.others.moved.get(sticky.id)?.text).toBe("Hel");
+    t.tell({ editing: sticky.id, draft: { id: sticky.id, text: "Hello" } });
+    t.wait(16);
+    expect(t.others.moved.get(sticky.id)?.text).toBe("Hello");
+    t.outbox.updated([], [{ id: sticky.id, patch: { text: "Hello" } }]);
+    t.tell({});
+    t.wait(16);
+    expect(t.bob().draft).toBeNull();
+    expect(t.others.moved.get(sticky.id)?.text, "saved, on its way").toBe("Hello");
+    // Of another element: not told.
+    t.tell({ editing: sticky.id, draft: { id: "other", text: "x" } });
+    expect(t.bob().draft).toBeNull();
+  });
+
+  it("a text too long to tell as it is typed waits until it is saved", () => {
+    const sticky = el({ text: "" });
+    const t = two([sticky]);
+    const long = "é".repeat(MAX_DRAFT / 2 + 1);
+    const frames = t.tell({ editing: sticky.id, draft: { id: sticky.id, text: long } });
+    expect(frames).toContainEqual({ t: "editing", id: sticky.id });
+    t.wait(16);
+    expect(t.bob().editing).toBe(sticky.id);
+    expect(t.others.moved.size).toBe(0);
+  });
+
+  it("batches stay under the server's limit in bytes, and what never fits is left out", () => {
+    const t = two([]);
+    const many = Array.from({ length: MAX_TOLD - 1 }, () => el({ text: "ééé 🎉".repeat(60) }));
+    const huge = el({ text: "🎉".repeat(2000) });
+    t.outbox.added([...many, huge]);
+    let batches = 0;
+    do {
+      expect(weight(t.tell({}))).toBeLessThanOrEqual(MAX_BATCH + 2);
+      batches++;
+    } while (t.outbox.pending);
+    expect(batches).toBeGreaterThan(2);
+    t.wait(16);
+    expect(t.others.moved.size).toBe(MAX_TOLD - 1);
+    expect(t.others.moved.has(huge.id)).toBe(false);
+    // More than that in one write is left to the change.
+    const t2 = two([]);
+    t2.outbox.added(Array.from({ length: MAX_TOLD + 1 }, () => el()));
+    expect(t2.tell({}).map((f) => f.t)).not.toContain("put");
+  });
+});
+
+describe("elements from others", () => {
+  const good = () => el({ text: "hi", style: JSON.stringify({ bold: true }) });
+
+  it("are taken when every field makes sense", () => {
+    const e = good();
+    expect(readElement(JSON.parse(JSON.stringify(e)))).toEqual(e);
+    expect(readElement({ ...e, deleted_at: 5 })?.deleted_at, "never deleted").toBeNull();
+  });
+
+  it("are taken as the app makes them: templates, colours, strokes, lines and free ends", () => {
+    const made: BoardElement[] = BUILT_IN.flatMap(templateElements);
+    for (const key of COLORS) made.push(el({ fill_color: key, stroke_color: key }));
+    made.push(el({ fill_color: "#A1b2C3", stroke_color: "my_key-2" }));
+    const drawn = Array.from({ length: 30 }, (_, i) => ({ x: i * 7, y: Math.sin(i) * 40 }));
+    const pressed = drawn.map((p, i) => ({ ...p, pressure: (i % 10) / 10 }));
+    for (const [points, style] of [
+      [drawn, null],
+      [pressed, null],
+      [drawn, JSON.stringify({ highlight: true })],
+    ] as const) {
+      for (const { box, points: stored } of storeStroke([...points], 0.5, 4)) {
+        made.push(makeElement("b", "stroke", box, "a0", { points: stored, style }));
+      }
+    }
+    // A line drawn right to left and upwards.
+    made.push(
+      makeElement("b", "shape", lineBetween({ x: 100, y: 100 }, { x: -50, y: -80 }), "a1", {
+        shape: "line",
+      }),
+    );
+    made.push(
+      makeElement("b", "connector", { x: 0, y: 0, w: 0, h: 0 }, "a2", {
+        ...placeEnds({ x: 300, y: 10 }, { x: -20, y: 200 }),
+        style: JSON.stringify({ path: "elbow", start: "arrow" }),
+      }),
+    );
+    made.push(el({ kind: "text", font_size: 48, text_align: "right", text: "🎉".repeat(6000) }));
+    const refused = made.filter((e) => !readElement(JSON.parse(JSON.stringify(e))));
+    expect(refused).toEqual([]);
+    expect(made.length).toBeGreaterThan(100);
+  });
+
+  it("a style that came first in another order leaves nothing behind", () => {
+    const sticky = el();
+    const t = two([sticky]);
+    const style = JSON.stringify({ end: "arrow", bold: true });
+    t.theirs.apply([{ ...sticky, style }]);
+    t.outbox.updated([], [{ id: sticky.id, patch: { style } }]);
+    t.tell({});
+    t.wait(16);
+    expect(t.others.moved.size).toBe(0);
+  });
+
+  it("are refused when the canvas could not draw them", () => {
+    const e = good();
+    const bad: Array<Record<string, unknown>> = [
+      { kind: "video" },
+      { shape: "star" },
+      { from_anchor: "middle" },
+      { x: "1" },
+      { w: -1 },
+      { rotation: Number.NaN },
+      { fill_color: "url(evil)" },
+      { style: "{not json" },
+      { style: "[1]" },
+      { points: "not base64!" },
+      { points: "AAAA" },
+      { text: 7 },
+      { text: "x".repeat(10_001) },
+      { style: JSON.stringify({ x: "y".repeat(5000) }) },
+      { locked: "no" },
+      { id: "" },
+      { rank: "" },
+    ];
+    for (const over of bad) expect(readElement({ ...e, ...over }), JSON.stringify(over)).toBeNull();
+    expect(readElement(null)).toBeNull();
+    expect(readElement([e])).toBeNull();
+  });
+
+  it("keep only the style the canvas knows, each of its type", () => {
+    const style = JSON.stringify({ bold: true, opacity: 7, path: "zigzag", end: "arrow", x: 1 });
+    expect(readElement({ ...good(), style })?.style).toBe(
+      JSON.stringify({ bold: true, end: "arrow" }),
+    );
+  });
+
+  it("are put on the open board, and patches only change what a gesture writes", () => {
+    const sticky = el({ text: "a" });
+    const t = two([sticky]);
+    t.others.receive("pb", [{ t: "put", els: [{ ...el(), board_id: "elsewhere" }] }], 0);
+    t.others.receive(
+      "pb",
+      [{ t: "patch", els: [[sticky.id, { text: "b", author_id: "me", kind: "frame" }]] }],
+      0,
+    );
+    t.wait(16);
+    const shown = [...t.others.moved.values()];
+    expect(shown.map((e) => e.board_id)).toEqual(["b", "b"]);
+    expect(t.others.moved.get(sticky.id)).toEqual({ ...sticky, text: "b" });
+    // A patch that would make it undrawable is not taken.
+    t.others.receive("pb", [{ t: "patch", els: [[sticky.id, { fill_color: "nope!" }]] }], 0);
+    t.wait(16);
+    expect(t.others.moved.get(sticky.id)?.fill_color).toBe(sticky.fill_color);
   });
 });
