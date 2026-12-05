@@ -4,6 +4,17 @@ Running log for task-master. Read at the start of every session; update at the e
 
 ## Current milestone
 
+**Assignee swimlanes and avatars** (2026-12-04, branch `feat/assignee-lanes`, worktree
+`.claude/worktrees/assignee-lanes`, off `main` after the merge of #7–#16; ADR 033 note,
+ADR 047 proposed). Core: `Swimlane::Assignee` (a view-spec value, no migration), bindings
+regenerated. Boards offer "Lanes by assignee" with a team: you first, people by name,
+former members, Unassigned last; dropping a team card in a lane assigns it, a personal card
+only moves (the core refuses an assignee on it). `MemberAvatar` (initials on the member's
+color, else a hue from the id) on board cards, list rows, the Assignee pill and the Team
+page. Checked: clippy, 605 Rust tests, biome, tsc, 1,051 JS tests. **Not seen in a UI**:
+the showcase has no team. Photos: ADR 047 proposes uploaded pictures stored as team blobs,
+set through the server; waiting for review.
+
 **Boards: arrows dragged out of an image's dots** (2026-12-03, branch `feat/board-image-anchors`,
 off `main` at 0.36.1; no schema, core or IPC change). A picture selected alone shows its four
 side anchor dots with the select tool; dragging one draws a connector from that side, without

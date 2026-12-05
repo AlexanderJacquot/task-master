@@ -160,6 +160,55 @@ describe("buildBoard", () => {
     expect(byPriority.lanes[0]?.changes).toEqual([{ priority: "high" }]);
   });
 
+  it("splits by assignee: you first, then people by name, former members, unassigned last", () => {
+    const member = (id: string, name: string, color: string | null = null) => ({
+      id,
+      name,
+      color,
+      created_at: 1,
+      updated_at: 1,
+      deleted_at: null,
+    });
+    const members = {
+      m1: member("m1", "Zoé"),
+      m2: member("m2", "Alex", "#336699"),
+      m3: member("m3", "Bea"),
+    };
+    const tasks = [
+      task({ title: "Nobody's" }),
+      task({ title: "Bea's", assignee_id: "m3" }),
+      task({ title: "Alex's", assignee_id: "m2" }),
+      task({ title: "Gone's", assignee_id: "m9" }),
+      task({ title: "Mine", assignee_id: "m1" }),
+    ];
+    const board = build(
+      tasks,
+      { kind: "all" },
+      ctx(),
+      statuses,
+      { projects: {}, epics: {}, members, me: "m1" },
+      { ...plain, swimlane: "assignee" },
+    );
+    expect(board.lanes.map((l) => l.label)).toEqual([
+      "Zoé",
+      "Alex",
+      "Bea",
+      "Former member",
+      "Unassigned",
+    ]);
+    expect(board.lanes.map((l) => l.key)).toEqual([
+      "assignee:m1",
+      "assignee:m2",
+      "assignee:m3",
+      "assignee:m9",
+      "assignee:none",
+    ]);
+    expect(board.lanes[1]?.changes).toEqual([{ assignee_id: "m2" }]);
+    expect(board.lanes[1]?.color).toBe("#336699");
+    expect(board.lanes[4]?.changes).toEqual([{ assignee_id: null }]);
+    expect(board.lanes[4]?.color).toBeNull();
+  });
+
   it("groups by epic with the epic-less lane last", () => {
     const epic: Epic = {
       id: "e1",
@@ -345,6 +394,8 @@ describe("laneFields", () => {
     expect(laneFields(lane([{ epic_id: null }]))).toEqual({ epic_id: null });
     expect(laneFields(lane([{ project_id: "p1" }]))).toEqual({ project_id: "p1" });
     expect(laneFields(lane([{ priority: "high" }]))).toEqual({ priority: "high" });
+    expect(laneFields(lane([{ assignee_id: "m1" }]))).toEqual({ assignee_id: "m1" });
+    expect(laneFields(lane([{ assignee_id: null }]))).toEqual({ assignee_id: null });
   });
 
   it("gives nothing for the single lane of a board without swimlanes", () => {

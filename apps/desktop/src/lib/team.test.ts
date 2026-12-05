@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { createTaskStore } from "../store/store";
 import { project, STATUS, snapshot, task } from "../test/fixtures";
 import type { Api } from "./api";
-import { initials, isTeamTask, memberName, teamWork } from "./team";
+import { initials, isTeamTask, memberColor, memberName, teamWork } from "./team";
 import type { Changes, Member, Snapshot } from "./types";
 import { inView, type ViewContext } from "./views";
 
@@ -138,5 +138,15 @@ describe("store with a team", () => {
     await s.mutate([{ type: "create_tag", tag: { id: null, name: "x", color: null } }], {}, "team");
     expect(executed[0]?.[1]).toBe("team");
     expect(store.getState().teamIds.fresh).toBe(true);
+  });
+});
+
+describe("memberColor", () => {
+  it("is the member's own color, else a steady one from their id", () => {
+    expect(memberColor({ id: "m1", color: "#336699" })).toBe("#336699");
+    const derived = memberColor({ id: "m1", color: null });
+    expect(derived).toMatch(/^hsl\(\d+ 50% 40%\)$/);
+    expect(memberColor({ id: "m1", color: null })).toBe(derived);
+    expect(memberColor({ id: "m2", color: null })).not.toBe(derived);
   });
 });

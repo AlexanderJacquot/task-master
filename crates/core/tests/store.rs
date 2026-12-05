@@ -1953,3 +1953,26 @@ fn reverting_a_batch_restores_it_unless_its_rows_changed_since() {
         Err(Error::NotFound { .. })
     ));
 }
+
+#[test]
+fn a_board_view_swimlaned_by_assignee_roundtrips() {
+    let mut s = store();
+    let mut board = spec(ViewScope::All);
+    board.layout = Layout::Board;
+    board.swimlane = Swimlane::Assignee;
+    let json = serde_json::to_value(&board).unwrap();
+    assert_eq!(json["swimlane"], "assignee");
+
+    let created = roundtrip(
+        &mut s,
+        Command::CreateView {
+            view: NewView {
+                id: Some(new_id()),
+                name: "By person".into(),
+                spec: board.clone(),
+                rank: None,
+            },
+        },
+    );
+    assert_eq!(created.views[0].spec.swimlane, Swimlane::Assignee);
+}

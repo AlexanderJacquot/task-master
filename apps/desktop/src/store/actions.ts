@@ -667,7 +667,7 @@ export interface CardDrop {
   statusId: string;
   /** The target cell's card ids, top to bottom, the moved card included. */
   order: string[];
-  /** What the target swimlane sets (project, epic or priority); empty without lanes. */
+  /** What the target swimlane sets (project, epic, priority or assignee); empty without lanes. */
   laneChanges?: TaskChange[];
 }
 
@@ -676,6 +676,7 @@ function isNoop(task: Task, change: TaskChange): boolean {
   if ("project_id" in change) return (change.project_id ?? null) === task.project_id;
   if ("epic_id" in change) return (change.epic_id ?? null) === task.epic_id;
   if ("priority" in change) return change.priority === task.priority;
+  if ("assignee_id" in change) return (change.assignee_id ?? null) === (task.assignee_id ?? null);
   return false;
 }
 
@@ -715,7 +716,11 @@ export function moveCards(store: TaskStore, drop: CardsDrop) {
   for (const id of moved) {
     const task = s.tasks[id] as Task;
     const rank = newRanks[id] as string;
-    const laneChanges = (drop.laneChanges ?? []).filter((c) => !isNoop(task, c));
+    // Only a team task has an assignee: a personal card keeps to its column in a person's lane.
+    const team = isTeamTask(task, s.teamIds);
+    const laneChanges = (drop.laneChanges ?? []).filter(
+      (c) => !isNoop(task, c) && (team || !("assignee_id" in c)),
+    );
     const changes: TaskChange[] = [{ status_id: drop.statusId }, { rank }, ...laneChanges];
     commands.push(
       laneChanges.length

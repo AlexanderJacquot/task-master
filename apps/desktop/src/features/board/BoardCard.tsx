@@ -1,4 +1,5 @@
 import { memo } from "react";
+import { AssigneeAvatar } from "../../components/MemberAvatar";
 import {
   AgentsIcon as Bot,
   EstimateIcon as Clock,
@@ -44,7 +45,7 @@ interface Props extends CardLookups {
 
 /**
  * The face of a card: title, project, epic, tags, priority, due date, subtask progress,
- * and, on a subtask, its parent.
+ * the assignee on a team task and, on a subtask, its parent.
  */
 export const CardFace = memo(function CardFace(p: Props) {
   const { task } = p;
@@ -162,6 +163,7 @@ export const CardFace = memo(function CardFace(p: Props) {
             {formatDue(task.due_date, p.today)}
           </span>
         )}
+        <AssigneeAvatar assigneeId={task.assignee_id} />
       </div>
     </div>
   );

@@ -32,6 +32,17 @@ export function initials(name: string): string {
     .slice(0, 2);
 }
 
+/**
+ * A member's color: their own, else a steady hue from their id. Dark enough for white
+ * initials in both themes.
+ */
+export function memberColor(member: Pick<Member, "id" | "color">): string {
+  if (member.color) return member.color;
+  let hash = 0;
+  for (const ch of member.id) hash = (hash * 31 + ch.charCodeAt(0)) >>> 0;
+  return `hsl(${hash % 360} 50% 40%)`;
+}
+
 /** One person's column on the Team page. */
 export interface MemberWork {
   /** `null`: unassigned tasks. */
