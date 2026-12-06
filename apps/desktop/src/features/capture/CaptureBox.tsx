@@ -21,11 +21,28 @@ function hasMarkers(c: Capture): boolean {
 }
 
 /** What the line will create, read by the core parser as you type. */
-function Preview({ capture, today }: { capture: Capture; today: string }) {
+function Preview({
+  capture,
+  today,
+  oneLine,
+}: {
+  capture: Capture;
+  today: string;
+  /** Keeps to one line, which scrolls sideways (the window's row beside the pickers). */
+  oneLine?: boolean;
+}) {
   const known = "text-green-800 dark:text-green-300";
   const unknown = "text-amber-800 dark:text-amber-300";
   return (
-    <div className="flex flex-wrap items-center gap-1.5 text-xs" data-testid="capture-preview">
+    <div
+      className={cx(
+        "flex items-center gap-1.5 text-xs",
+        oneLine
+          ? "overflow-x-auto whitespace-nowrap [scrollbar-width:none] *:shrink-0"
+          : "flex-wrap",
+      )}
+      data-testid="capture-preview"
+    >
       {capture.project && (
         <Chip className={capture.project.id ? known : unknown}>
           @{capture.project.name}
@@ -140,6 +157,25 @@ export const CaptureBox = forwardRef<
 
   const variant = p.variant ?? "inline";
   const big = variant !== "inline";
+  // The quick-capture window has a fixed height, kept to what it shows: the markers sit
+  // beside the pickers, and the error or the "Create …?" question takes the footer's line
+  // in place of the key hints.
+  const compact = variant === "window";
+
+  const markers =
+    capture && text.trim() && hasMarkers(capture) ? (
+      <Preview capture={capture} today={today} oneLine={compact} />
+    ) : (
+      big && (
+        <p className={cx("font-mono text-[12px] text-ink-3", compact && "truncate")}>
+          {CAPTURE_HINT}
+        </p>
+      )
+    );
+  const question =
+    confirming && missing.length > 0
+      ? `Create ${missing.join(" and ")}? ${compact ? "Enter confirms, Esc edits." : "Enter or Create to confirm, Esc to edit."}`
+      : null;
 
   return (
     <div
@@ -147,7 +183,7 @@ export const CaptureBox = forwardRef<
       className={cx(
         "flex flex-col",
         big ? "gap-0" : "gap-1.5",
-        variant === "window" && "min-h-0 flex-1",
+        compact && "min-h-0 flex-1",
         p.className,
       )}
     >
@@ -201,50 +237,54 @@ export const CaptureBox = forwardRef<
         )}
       </div>
       {big && (
-        <div className="px-4 pt-2.5">
-          <CapturePickers
-            capture={text.trim() ? capture : null}
-            defaults={p.defaults}
-            pick={pick}
-            onPick={setPick}
-            onClosed={() => root.current?.querySelector("input")?.focus()}
-            beside={variant === "window"}
-          />
+        <div className={cx("px-4", compact ? "flex items-center gap-3 py-3" : "pt-2.5")}>
+          <div className={cx(compact && "shrink-0")}>
+            <CapturePickers
+              capture={text.trim() ? capture : null}
+              defaults={p.defaults}
+              pick={pick}
+              onPick={setPick}
+              onClosed={() => root.current?.querySelector("input")?.focus()}
+              beside={compact}
+            />
+          </div>
+          {compact && <div className="min-w-0 flex-1">{markers}</div>}
         </div>
       )}
-      <div
-        className={cx(
-          "flex flex-col gap-1.5",
-          big && "px-5 py-3",
-          !big && "px-1",
-          variant === "window" && "min-h-0",
-        )}
-      >
-        {capture && text.trim() && hasMarkers(capture) ? (
-          // The window has a fixed height: a long preview scrolls, the question and the
-          // buttons below it stay in sight.
-          <div className={cx(variant === "window" && "min-h-0 overflow-y-auto")}>
-            <Preview capture={capture} today={today} />
-          </div>
-        ) : (
-          big && <p className="font-mono text-[12px] text-ink-3">{CAPTURE_HINT}</p>
-        )}
-        {error && (
-          <p className="text-[13px] text-danger" role="alert">
-            {error}
-          </p>
-        )}
-        {confirming && missing.length > 0 && (
-          <p className="text-[13px] text-amber-800 dark:text-amber-300" role="alert">
-            Create {missing.join(" and ")}? Enter or Create to confirm, Esc to edit.
-          </p>
-        )}
-      </div>
+      {!compact && (
+        <div className={cx("flex flex-col gap-1.5", big ? "px-5 py-3" : "px-1")}>
+          {markers}
+          {error && (
+            <p className="text-[13px] text-danger" role="alert">
+              {error}
+            </p>
+          )}
+          {question && (
+            <p className="text-[13px] text-amber-800 dark:text-amber-300" role="alert">
+              {question}
+            </p>
+          )}
+        </div>
+      )}
       {big && (
         <div className="mt-auto flex items-center gap-2.5 border-t border-line bg-hover/50 px-5 py-3 text-[12.5px] text-ink-3">
-          <span className="flex-1">
-            {p.footer ?? "Enter adds · Shift+Enter adds and opens · Esc closes"}
-          </span>
+          {compact && (error || question) ? (
+            // Two lines at most: the window's height does not grow (the full text in `title`).
+            <span
+              className={cx(
+                "line-clamp-2 flex-1",
+                error ? "text-danger" : "text-amber-800 dark:text-amber-300",
+              )}
+              title={error ?? question ?? undefined}
+              role="alert"
+            >
+              {error ?? question}
+            </span>
+          ) : (
+            <span className="flex-1">
+              {p.footer ?? "Enter adds · Shift+Enter adds and opens · Esc closes"}
+            </span>
+          )}
           {p.onEscape && (
             <Button size="sm" onClick={p.onEscape}>
               Cancel
