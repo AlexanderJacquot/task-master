@@ -4,6 +4,15 @@ Running log for task-master. Read at the start of every session; update at the e
 
 ## Current milestone
 
+**Quick capture window down to 220 px** (2026-12-06, branch `fix/capture-compact`, off `main`
+at 0.37.0). At 270 px about 50 px stayed blank under the marker hint. In the `window` variant
+of `CaptureBox` the hint, or the live preview (one line, scrolling sideways), now sits beside
+the project and epic pills. The error or the "Create …?" question takes the footer's line in
+place of the key hints, at most two lines, full text in `title`. The `dialog` variant is
+unchanged. Measured in Chromium at 660 px wide with Inter, which is bundled: 214 px for idle,
+a long preview, the question with long names, and an error. The pickers' lists open beside
+their pills and get about five rows. **Not tried in the Tauri app.**
+
 **Release 0.37.0** (2026-12-05): PRs #7–#16 plus `feat/roadmap-row-height`,
 `feat/board-realtime` and `feat/assignee-lanes` (committed from its worktree), merged on
 `main`; notes in `docs/releases/0.37.0.md`. **Schema 26, unchanged**, but 0.36 cannot read a

@@ -122,6 +122,22 @@ describe("the quick-capture window", () => {
     await waitFor(() => expect(list.getAttribute("data-side")).toBe("right"));
   });
 
+  it("keeps to its height: the markers beside the pickers, the question in the footer", async () => {
+    const { executed, input } = await renderWindow();
+    const pickers = screen.getByRole("button", { name: /^Project:/ }).closest("div.flex");
+    const row = pickers?.parentElement?.parentElement;
+    expect(row?.textContent).toContain("#tag");
+    fireEvent.change(input, { target: { value: "Plan the trip @Holidays" } });
+    await waitFor(() => expect(row?.querySelector("[data-testid=capture-preview]")).not.toBeNull());
+    fireEvent.keyDown(input, { key: "Enter" });
+    const question = await screen.findByRole("alert");
+    expect(question.textContent).toContain("Create project");
+    // In place of the key hints, beside the buttons.
+    expect(screen.queryByText(/Shift\+Enter saves and edits/)).toBeNull();
+    expect(question.parentElement?.textContent).toContain("Cancel");
+    expect(executed).toEqual([]);
+  });
+
   it("starts no timer on a plain Enter", async () => {
     const { fake, input } = await renderWindow();
     fireEvent.change(input, { target: { value: "Buy bread" } });
