@@ -1,6 +1,7 @@
 // A board opened from a share link (ADR 046): the app's engine and tools in a plain
 // browser, on a phone as well as a desktop. Pinching zooms; with an edit link, the tools
-// write through the server, without undo, comments, cards or images.
+// write through the server, without undo, comments, cards or images. The Frames panel
+// (and ← and →) goes from one frame to the next, with either kind of link.
 
 import { useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
 import { cx } from "../components/ui";
@@ -14,6 +15,7 @@ import type { BoardTheme } from "../features/boards/engine/palette";
 import { Scene } from "../features/boards/engine/scene";
 import type { Measure } from "../features/boards/engine/text";
 import { BoardView, type ViewState } from "../features/boards/engine/view";
+import { FramesPanel } from "../features/boards/FramesPanel";
 import { Pictures } from "../features/boards/pictures";
 import { TextEditor } from "../features/boards/TextEditor";
 import { boardTitle } from "../lib/boards";
@@ -296,7 +298,7 @@ export function GuestBoard({ token }: { token: string }) {
     const el = host.current;
     if (!el) return;
     const wheel = (e: WheelEvent) => {
-      if (e.target instanceof Element && e.target.closest("[role=toolbar]")) return;
+      if (e.target instanceof Element && e.target.closest("[role=toolbar],section")) return;
       e.preventDefault();
       const scale = e.deltaMode === 0 ? 1 : 32;
       board.wheel(
@@ -315,7 +317,8 @@ export function GuestBoard({ token }: { token: string }) {
     const down = (e: KeyboardEvent) => {
       if (board.editing || (e.target instanceof HTMLElement && e.target.isContentEditable)) return;
       if (e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLInputElement) return;
-      if (!editable && !["+", "-", "=", "0", "!"].includes(e.key)) return;
+      const viewing = ["+", "-", "=", "0", "!", "ArrowLeft", "ArrowRight"];
+      if (!editable && !viewing.includes(e.key)) return;
       const mod = e.ctrlKey || e.metaKey;
       // There is no undo here: the owner's app has it.
       if (mod && e.key.toLowerCase() === "z") return;
@@ -479,6 +482,11 @@ export function GuestBoard({ token }: { token: string }) {
               rerender();
             }}
           />
+        )}
+        {status.kind === "ready" && (
+          <div className="pointer-events-none absolute top-3 right-3 z-10 *:pointer-events-auto">
+            <FramesPanel board={board} scene={scene} closeOnPick={coarse()} />
+          </div>
         )}
         <ZoomBar
           zoom={board.camera.zoom}
