@@ -52,11 +52,11 @@ jobs:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       TAG: ${{ github.ref_name }}
       BODY: |
-        Team boards show each other's new elements, changes, deletions and typing at once. Boards in a team space can be split into lanes by assignee, with member avatars. The roadmap zooms its own timeline (Ctrl/⌘ + scroll or pinch), offers taller rows and pans with the middle button. Right-click menus across the sidebar; drag an epic onto its home project; a shorter quick capture window.
+        Boards opened from a share link get a Frames panel: the list of frames, previous and next, and the arrow keys, with view links as well as edit links. A more compact quick capture window.
 
-        Database schema 26, unchanged, but update your desktops and sync server together: 0.36 cannot read views saved with lanes by assignee. Server image: ghcr.io/alexanderjacquot/task-master-server:v0.37.0.
+        Database schema 26, unchanged; 0.37 desktops and servers work with 0.38. The shared-board page is served by the sync server: update its image to give guests the Frames panel. Server image: ghcr.io/alexanderjacquot/task-master-server:v0.38.0.
 
-        Full release notes: https://github.com/AlexanderJacquot/task-master/blob/v0.37.0/docs/releases/0.37.0.md
+        Full release notes: https://github.com/AlexanderJacquot/task-master/blob/v0.38.0/docs/releases/0.38.0.md
 
         Installed apps (0.2.0 and later) pick this up from Settings → About.
         New install: Windows setup .exe, macOS .dmg; Linux .deb/.rpm, or the .AppImage elsewhere.

@@ -70,7 +70,7 @@ manual-only `ci.yml` stub stays. Forks can ignore the `.forgejo/` folder.
 
 ## Cutting a release
 
-For v0.37.0, use [the release notes](releases/0.37.0.md). Validate the integrated branch
+For v0.38.0, use [the release notes](releases/0.38.0.md). Validate the integrated branch
 with the same checks as CI before tagging, including `cargo fmt --all -- --check` (v0.16.0
 failed its release build on that check alone and was never published) and `pnpm biome ci .`
 over the whole repository, Markdown included (v0.17.0 and v0.27.0 stopped on a format
@@ -84,17 +84,17 @@ together with their desktops.
 1. Bump `version` in `apps/desktop/src-tauri/tauri.conf.json`, the workspace `Cargo.toml`
    and `apps/desktop/package.json` on `main`. The version must grow: the app only offers
    a release newer than itself. Regenerate `Cargo.lock` with `cargo check` so workspace
-   package versions match. Run `node apps/desktop/scripts/release-version.mjs v0.37.0`:
+   package versions match. Run `node apps/desktop/scripts/release-version.mjs v0.38.0`:
    the workflow checks these versions and every workspace lockfile entry before building.
    A tag alone does not change the app version: v0.36.0 pointed at 0.35.0 source and the
    updater correctly refused its signed files. Use a fresh version instead of moving a
    published tag.
-2. `git tag -a v0.37.0 -m … && git push origin main v0.37.0`: push to GitHub (`origin`). The tag
+2. `git tag -a v0.38.0 -m … && git push origin main v0.38.0`: push to GitHub (`origin`). The tag
    push starts the release; the Forgejo mirror picks both up on its next sync.
 3. The tag push starts the *release* workflow on GitHub (it did for v0.2.0 and v0.3.0;
    check `gh run list -R AlexanderJacquot/task-master -L 3`). Only if no run appears,
    start it by hand: `gh workflow run release.yml -R AlexanderJacquot/task-master --ref
-   v0.37.0`. Do not do both: two runs publish to the same release.
+   v0.38.0`. Do not do both: two runs publish to the same release.
 4. On GitHub, the *release* workflow builds Linux (.deb, .AppImage, .rpm), Windows
    (.msi, setup .exe; approve its two SignPath requests, see below) and macOS (arm64 and x86_64 .dmg), plus signed update bundles and
    `latest.json` in a draft release (about 30–40 minutes on a cold cache). The final

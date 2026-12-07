@@ -4,6 +4,32 @@ Running log for task-master. Read at the start of every session; update at the e
 
 ## Current milestone
 
+**Release 0.38.0** (2026-12-07, on `main`, tag `v0.38.0`; notes `docs/releases/0.38.0.md`):
+`fix/capture-compact`, the release workflow's single draft, `feat/guest-frames` and
+`docs/adr-048-team-management`. **Schema 26, unchanged**; 0.37 and 0.38 work together. Held
+back again: `p2-ios-ui` and the three iOS patches in `.claude/worktrees/ios-*` (user's
+choice). Task `01a24123` (lanes by assignee) was already in 0.37.0 and is marked done.
+
+**Shared boards: Frames panel** (2026-12-07, branch `feat/guest-frames`; task `01a23b06`; no
+core, server or schema change). The guest page (ADR 046) shows the board page's
+`FramesPanel` at its top right once the board is read, with view and edit links; ← and →
+step through frames with a view link too; the wheel over the panel scrolls its list.
+`FramesPanel` gained `closeOnPick`, set on a coarse pointer so the list folds after a pick
+on a phone. Checked: biome, tsc, Vitest (`guest/guestBoard.test.tsx`: the list, a pick, the
+arrow keys with a view link, no panel without frames; it fails without the key change), the
+guest build; in Chromium at 1280 and 375 px against a stand-in server (Python, serving
+`dist-guest` and a fake `/share/board`). **Not tried** against a real sync server or on a
+real phone.
+
+**Team management, ADR 048 proposed** (2026-12-07, branch `docs/adr-048-team-management`,
+task `01a24131`). The earlier draft was lost with its worktree (no file, branch or transcript
+left), so it was written again from the user's choices: admin, member and viewer roles, and
+single-use invite links made in the desktop (`/join/#tmi_…`, redeemed in Settings → Sync).
+Roles live on the server's users and, for display, on `members.role` (migration 27);
+the server enforces them on team pushes, the live relay, the remote MCP and share links.
+Existing users become admins on upgrade. Three open questions at the end of the ADR.
+**Waiting for the user's review; nothing built.**
+
 **Quick capture window down to 220 px** (2026-12-06, branch `fix/capture-compact`, off `main`
 at 0.37.0). At 270 px about 50 px stayed blank under the marker hint. In the `window` variant
 of `CaptureBox` the hint, or the live preview (one line, scrolling sideways), now sits beside
