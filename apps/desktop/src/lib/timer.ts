@@ -36,6 +36,7 @@ function parseTimer(v: Partial<RunningTimer> | null): RunningTimer | null {
 }
 
 function load(): RunningTimer[] {
+  if (typeof localStorage === "undefined") return current ?? [];
   try {
     const raw = localStorage.getItem(TIMER_KEY);
     if (raw) {
@@ -66,6 +67,20 @@ function load(): RunningTimer[] {
 let current: RunningTimer[] | undefined;
 const listeners = new Set<() => void>();
 
+/** Another window of the app (the quick-capture one) started or stopped a timer. */
+function changedElsewhere(e: StorageEvent): boolean {
+  return e.key === TIMER_KEY || e.key === LEGACY_KEY || e.key === null;
+}
+
+// The cache is dropped on another window's change even when nothing here listens: the
+// quick-capture window lives hidden for the whole session, and a stale list there would
+// bring back, on its next start, every timer stopped since in the main window.
+if (typeof window !== "undefined") {
+  window.addEventListener("storage", (e) => {
+    if (changedElsewhere(e)) current = undefined;
+  });
+}
+
 /** The running timers, one per task, oldest first. Same array until they change. */
 export function getTimers(): RunningTimer[] {
   if (current === undefined) current = load();
@@ -89,14 +104,17 @@ export function setTimers(timers: RunningTimer[]) {
   for (const l of listeners) l();
 }
 
+// Changes start from what is stored, not the cache: another window may have written since
+// and its storage event may not have arrived yet.
+
 /** Adds or replaces the timer of its task. */
 export function putTimer(timer: RunningTimer) {
-  setTimers([...getTimers().filter((t) => t.task_id !== timer.task_id), timer]);
+  setTimers([...load().filter((t) => t.task_id !== timer.task_id), timer]);
 }
 
 /** Removes the timer of a task. */
 export function dropTimer(taskId: string) {
-  setTimers(getTimers().filter((t) => t.task_id !== taskId));
+  setTimers(load().filter((t) => t.task_id !== taskId));
 }
 
 /** Forgets the cached timers (tests reset localStorage between cases). */
@@ -110,7 +128,7 @@ export function subscribeTimers(l: () => void) {
   listeners.add(l);
   // Another window of the app (the quick-capture editor) started or stopped one.
   const onStorage = (e: StorageEvent) => {
-    if (e.key === TIMER_KEY || e.key === LEGACY_KEY || e.key === null) {
+    if (changedElsewhere(e)) {
       current = undefined;
       l();
     }

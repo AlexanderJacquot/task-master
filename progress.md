@@ -30,6 +30,14 @@ the server enforces them on team pushes, the live relay, the remote MCP and shar
 Existing users become admins on upgrade. Three open questions at the end of the ADR.
 **Waiting for the user's review; nothing built.**
 
+**Fix: quick-capture timer revived stopped timers** (2026-12-07, PR #18, branch `fix/capture-timer-revives-stopped`).
+The capture window lives hidden all session and nothing in it subscribes to the timers, so
+its cached list never refreshed; Alt+Enter wrote that stale list back plus the new timer,
+restarting every timer stopped since with its old start. `lib/timer.ts`: the cache is
+dropped on any other window's storage change (module-level listener), and `putTimer` /
+`dropTimer` start from what is stored. Test `lib/timerWindows.test.ts` (jsdom). Checked:
+biome, tsc, 1,078 JS tests. **Not tried in the Tauri app.**
+
 **Quick capture window down to 220 px** (2026-12-06, branch `fix/capture-compact`, off `main`
 at 0.37.0). At 270 px about 50 px stayed blank under the marker hint. In the `window` variant
 of `CaptureBox` the hint, or the live preview (one line, scrolling sideways), now sits beside
