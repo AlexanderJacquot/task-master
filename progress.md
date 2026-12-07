@@ -4,6 +4,14 @@ Running log for task-master. Read at the start of every session; update at the e
 
 ## Current milestone
 
+**Fix: quick-capture timer revived stopped timers** (2026-12-07, uncommitted on `main`).
+The capture window lives hidden all session and nothing in it subscribes to the timers, so
+its cached list never refreshed; Alt+Enter wrote that stale list back plus the new timer,
+restarting every timer stopped since with its old start. `lib/timer.ts`: the cache is
+dropped on any other window's storage change (module-level listener), and `putTimer` /
+`dropTimer` start from what is stored. Test `lib/timerWindows.test.ts` (jsdom). Checked:
+biome, tsc, 1,078 JS tests. **Not tried in the Tauri app.**
+
 **Release 0.37.0** (2026-12-05): PRs #7–#16 plus `feat/roadmap-row-height`,
 `feat/board-realtime` and `feat/assignee-lanes` (committed from its worktree), merged on
 `main`; notes in `docs/releases/0.37.0.md`. **Schema 26, unchanged**, but 0.36 cannot read a
