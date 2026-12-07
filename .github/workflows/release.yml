@@ -52,11 +52,11 @@ jobs:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       TAG: ${{ github.ref_name }}
       BODY: |
-        Boards opened from a share link get a Frames panel: the list of frames, previous and next, and the arrow keys, with view links as well as edit links. A more compact quick capture window.
+        Fixes quick capture restarting timers you had stopped: starting a timer from the quick capture window now starts only that one. Also in 0.38: boards opened from a share link get a Frames panel, and a more compact quick capture window.
 
-        Database schema 26, unchanged; 0.37 desktops and servers work with 0.38. The shared-board page is served by the sync server: update its image to give guests the Frames panel. Server image: ghcr.io/alexanderjacquot/task-master-server:v0.38.0.
+        Database schema 26, unchanged; 0.37 desktops and servers work with 0.38.1. The server has no change since 0.38.0. Server image: ghcr.io/alexanderjacquot/task-master-server:v0.38.1.
 
-        Full release notes: https://github.com/AlexanderJacquot/task-master/blob/v0.38.0/docs/releases/0.38.0.md
+        Full release notes: https://github.com/AlexanderJacquot/task-master/blob/v0.38.1/docs/releases/0.38.1.md
 
         Installed apps (0.2.0 and later) pick this up from Settings → About.
         New install: Windows setup .exe, macOS .dmg; Linux .deb/.rpm, or the .AppImage elsewhere.

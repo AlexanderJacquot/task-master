@@ -4,6 +4,10 @@ Running log for task-master. Read at the start of every session; update at the e
 
 ## Current milestone
 
+**Release 0.38.1** (2026-12-07, on `main`, tag `v0.38.1`; notes `docs/releases/0.38.1.md`):
+PR #18 (quick capture no longer revives stopped timers), which was open on GitHub and
+missed v0.38.0. Schema 26, unchanged; no server change since 0.38.0.
+
 **Release 0.38.0** (2026-12-07, on `main`, tag `v0.38.0`; notes `docs/releases/0.38.0.md`):
 `fix/capture-compact`, the release workflow's single draft, `feat/guest-frames` and
 `docs/adr-048-team-management`. **Schema 26, unchanged**; 0.37 and 0.38 work together. Held
