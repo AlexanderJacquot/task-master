@@ -9,8 +9,19 @@ const ROW = 32;
 const PANEL =
   "select-none rounded-xl border border-line-strong bg-overlay p-1 shadow-lg shadow-black/10";
 
-/** The board's frames, in reading order: click one to look at it, ←/→ for its neighbours. */
-export function FramesPanel({ board, scene }: { board: BoardController; scene: Scene }) {
+/**
+ * The board's frames, in reading order: click one to look at it, ←/→ for its neighbours.
+ * `closeOnPick` folds the list once one is picked (a phone, where it covers the board).
+ */
+export function FramesPanel({
+  board,
+  scene,
+  closeOnPick = false,
+}: {
+  board: BoardController;
+  scene: Scene;
+  closeOnPick?: boolean;
+}) {
   const [open, setOpen] = useState(false);
   const { version } = scene;
   // biome-ignore lint/correctness/useExhaustiveDependencies: read again when the scene changes
@@ -70,7 +81,10 @@ export function FramesPanel({ board, scene }: { board: BoardController; scene: S
                   type="button"
                   aria-current={frame.id === board.shownFrame || undefined}
                   onMouseDown={(e) => e.preventDefault()}
-                  onClick={() => board.goToFrame(frame.id)}
+                  onClick={() => {
+                    board.goToFrame(frame.id);
+                    if (closeOnPick) setOpen(false);
+                  }}
                   className={cx(
                     "flex h-full w-full items-center gap-2 rounded-lg px-2 text-left text-[13px] hover:bg-hover",
                     frame.id === board.shownFrame ? "bg-hover text-ink" : "text-ink-2",
