@@ -764,7 +764,10 @@ export function RoadmapChart({
                       <div
                         className={cx(
                           "group/name sticky left-0 z-20 flex shrink-0 items-center gap-1 border-r border-b border-line/70 bg-raised pr-2 pl-7",
-                          isSelected && "bg-selected",
+                          // The tint is translucent: lay it over the opaque fill so bars
+                          // scrolling under the sticky column stay hidden.
+                          isSelected &&
+                            "bg-[linear-gradient(var(--color-selected),var(--color-selected))]",
                         )}
                         style={{ width: NAME_WIDTH, paddingLeft: 28 + depth * 14 }}
                       >
