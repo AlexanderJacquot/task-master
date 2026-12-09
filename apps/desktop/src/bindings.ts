@@ -143,6 +143,31 @@ export const commands = {
 	calendarSyncNow: () => typedError<CalendarStatus_Serialize, CommandError>(__TAURI_INVOKE("calendar_sync_now")),
 	/**  Events of the shown calendars in a range (read-only). */
 	calendarEvents: (range: EventRange) => typedError<CalendarEvent_Serialize[], CommandError>(__TAURI_INVOKE("calendar_events", { range })),
+	jiraStatus: () => typedError<JiraStatus_Serialize, CommandError>(__TAURI_INVOKE("jira_status")),
+	/**
+	 *  Connects a Jira Cloud site with an API token (made at
+	 *  id.atlassian.com/manage-profile/security/api-tokens): checks it, keeps it in the OS
+	 *  keychain, lists the site's projects. An empty token keeps the stored one.
+	 */
+	jiraConnect: (site: string, email: string, token: string) => typedError<JiraStatus_Serialize, CommandError>(__TAURI_INVOKE("jira_connect", { site, email, token })),
+	/**
+	 *  Stops syncing: removes the token from the keychain and forgets the site's projects and
+	 *  links. Issues stay in Jira; tasks keep their keys, so connecting again links them back.
+	 */
+	jiraDisconnect: () => typedError<JiraStatus_Serialize, CommandError>(__TAURI_INVOKE("jira_disconnect")),
+	/**  Lists the site's projects again (new ones appear unticked). */
+	jiraRefreshProjects: () => typedError<JiraStatus_Serialize, CommandError>(__TAURI_INVOKE("jira_refresh_projects")),
+	/**  Ticks or unticks a project, and chooses which of its issues come in and where. */
+	jiraSetProject: (id: string, choice: JiraProjectChoice_Deserialize) => typedError<JiraStatus_Serialize, CommandError>(__TAURI_INVOKE("jira_set_project", { id, choice })),
+	/**  Maps a Jira status to a status here (`None`: automatic). */
+	jiraSetStatus: (jiraStatusId: string, statusId: string | null) => typedError<JiraStatus_Serialize, CommandError>(__TAURI_INVOKE("jira_set_status", { jiraStatusId, statusId })),
+	/**  Minutes between syncs, one of [`INTERVALS`] (0: on demand only). */
+	jiraSetInterval: (minutes: number) => typedError<JiraStatus_Serialize, CommandError>(__TAURI_INVOKE("jira_set_interval", { minutes })),
+	jiraSyncNow: () => typedError<JiraStatus_Serialize, CommandError>(__TAURI_INVOKE("jira_sync_now")),
+	/**  The issue types a project can create, for "Send to Jira" (epics and subtasks left out). */
+	jiraIssueTypes: (projectKey: string) => typedError<JiraIssueType[], CommandError>(__TAURI_INVOKE("jira_issue_types", { projectKey })),
+	/**  Creates a Jira issue from a personal task and links them; returns the issue's key. */
+	jiraSendTask: (taskId: string, projectKey: string, issueTypeId: string) => typedError<string, CommandError>(__TAURI_INVOKE("jira_send_task", { taskId, projectKey, issueTypeId })),
 	syncStatus: () => __TAURI_INVOKE<SyncStatus_Serialize>("sync_status"),
 	/**
 	 *  Saves the server address after reading its `/info` (what it needs to connect). A
@@ -299,6 +324,7 @@ export const events = {
 	agentActivity: makeEvent<AgentActivity_Serialize, AgentActivity_Deserialize>("agent-activity"),
 	calendarSynced: makeEvent<CalendarSynced_Serialize, CalendarSynced_Deserialize>("calendar-synced"),
 	captureOpened: makeEvent<CaptureOpened, CaptureOpened>("capture-opened"),
+	jiraSynced: makeEvent<JiraSynced_Serialize, JiraSynced_Deserialize>("jira-synced"),
 	liveUpdate: makeEvent<LiveUpdate, LiveUpdate>("live-update"),
 	scribeChanged: makeEvent<ScribeChanged, ScribeChanged>("scribe-changed"),
 	scribeLevels: makeEvent<ScribeLevels_Serialize, ScribeLevels_Deserialize>("scribe-levels"),
@@ -2074,6 +2100,159 @@ export type IssuedShareLink_Serialize = {
 	url: string | null,
 };
 
+/**  Jira's status category, which drives behavior whatever the status is called. */
+export type JiraCategory = 
+/**  To do. */
+"new" | 
+/**  In progress. */
+"indeterminate" | "done";
+
+export type JiraIssueType = {
+	id: string,
+	name: string,
+	subtask: boolean,
+	/**  1 for epics, 0 for standard issues, -1 for subtasks. */
+	hierarchy_level: number,
+};
+
+/**  A project of the site and the user's choice for it. */
+export type JiraProject = JiraProject_Serialize | JiraProject_Deserialize;
+
+/**  The user's choice for one project. */
+export type JiraProjectChoice = JiraProjectChoice_Serialize | JiraProjectChoice_Deserialize;
+
+/**  The user's choice for one project. */
+export type JiraProjectChoice_Deserialize = {
+	synced: boolean,
+	scope: JiraScope,
+	target_project_id?: string | null,
+	target_epic_id?: string | null,
+};
+
+/**  The user's choice for one project. */
+export type JiraProjectChoice_Serialize = {
+	synced: boolean,
+	scope: JiraScope,
+	target_project_id: string | null,
+	target_epic_id: string | null,
+};
+
+/**  A project of the site and the user's choice for it. */
+export type JiraProject_Deserialize = {
+	id: string,
+	key: string,
+	name: string,
+	synced: boolean,
+	scope: JiraScope,
+	/**  Where its new issues land here; the Inbox when `None`. */
+	target_project_id?: string | null,
+	target_epic_id?: string | null,
+	/**  Its last import; `None` until the first. */
+	pulled_at?: number | null,
+};
+
+/**  A project of the site and the user's choice for it. */
+export type JiraProject_Serialize = {
+	id: string,
+	key: string,
+	name: string,
+	synced: boolean,
+	scope: JiraScope,
+	/**  Where its new issues land here; the Inbox when `None`. */
+	target_project_id: string | null,
+	target_epic_id: string | null,
+	/**  Its last import; `None` until the first. */
+	pulled_at: number | null,
+};
+
+/**  Which issues of a project come in. */
+export type JiraScope = 
+/**  Assigned to the user. */
+"mine" | "all";
+
+/**  What settings and the task page show. */
+export type JiraStatus = JiraStatus_Serialize | JiraStatus_Deserialize;
+
+/**  A Jira status and the status it maps to here. */
+export type JiraStatusMapping = JiraStatusMapping_Serialize | JiraStatusMapping_Deserialize;
+
+/**  A Jira status and the status it maps to here. */
+export type JiraStatusMapping_Deserialize = {
+	id: string,
+	name: string,
+	category: JiraCategory,
+	/**  Chosen by the user; `None` is automatic. */
+	status_id?: string | null,
+	/**  What it maps to now (the choice, else the automatic one). */
+	effective_id?: string | null,
+};
+
+/**  A Jira status and the status it maps to here. */
+export type JiraStatusMapping_Serialize = {
+	id: string,
+	name: string,
+	category: JiraCategory,
+	/**  Chosen by the user; `None` is automatic. */
+	status_id: string | null,
+	/**  What it maps to now (the choice, else the automatic one). */
+	effective_id: string | null,
+};
+
+/**  What settings and the task page show. */
+export type JiraStatus_Deserialize = {
+	connected: boolean,
+	/**  e.g. `https://acme.atlassian.net`, for links to issues. */
+	site?: string | null,
+	email?: string | null,
+	display_name?: string | null,
+	interval_minutes: number,
+	syncing: boolean,
+	last_sync_at?: number | null,
+	last_error?: string | null,
+	last_report?: JiraSyncReport | null,
+	projects: JiraProject_Deserialize[],
+	statuses: JiraStatusMapping_Deserialize[],
+};
+
+/**  What settings and the task page show. */
+export type JiraStatus_Serialize = {
+	connected: boolean,
+	/**  e.g. `https://acme.atlassian.net`, for links to issues. */
+	site: string | null,
+	email: string | null,
+	display_name: string | null,
+	interval_minutes: number,
+	syncing: boolean,
+	last_sync_at: number | null,
+	last_error: string | null,
+	last_report: JiraSyncReport | null,
+	projects: JiraProject_Serialize[],
+	statuses: JiraStatusMapping_Serialize[],
+};
+
+/**  What one sync did. */
+export type JiraSyncReport = {
+	/**  New tasks made from issues. */
+	imported: number,
+	/**  Tasks changed by edits made in Jira. */
+	pulled: number,
+	/**  Issues changed by edits made here. */
+	pushed: number,
+	/**  Tasks found linked by their key and followed again (another device, a reconnect). */
+	relinked: number,
+	/**  What could not be done, e.g. a status with no transition to it. */
+	warnings: string[],
+};
+
+/**  Sent when a sync starts and ends, and after a settings change. */
+export type JiraSynced = JiraSynced_Serialize | JiraSynced_Deserialize;
+
+/**  Sent when a sync starts and ends, and after a settings change. */
+export type JiraSynced_Deserialize = JiraStatus_Deserialize;
+
+/**  Sent when a sync starts and ends, and after a settings change. */
+export type JiraSynced_Serialize = JiraStatus_Serialize;
+
 export type JobState = 
 /**  Waiting for another transcription, a recording or the compression to finish. */
 "queued" | "running" | "failed";
@@ -3019,6 +3198,8 @@ export type NewTask_Deserialize = {
 	tag_ids?: string[],
 	/**  A member of the team space (ADR 033); only on team tasks. */
 	assignee_id?: string | null,
+	/**  The Jira issue it comes from (ADR 049). */
+	jira_key?: string | null,
 };
 
 /**  Fields for a new task. Only `title` is required; the rest have defaults. */
@@ -3045,6 +3226,8 @@ export type NewTask_Serialize = {
 	tag_ids: string[],
 	/**  A member of the team space (ADR 033); only on team tasks. */
 	assignee_id: string | null,
+	/**  The Jira issue it comes from (ADR 049). */
+	jira_key: string | null,
 };
 
 export type NewTimeBlock = NewTimeBlock_Serialize | NewTimeBlock_Deserialize;
@@ -4070,33 +4253,37 @@ export type Task = Task_Serialize | Task_Deserialize;
 
 export type TaskChange = TaskChange_Serialize | TaskChange_Deserialize;
 
-export type TaskChange_Deserialize = ({ dependency_ids: string[] }) & { assignee_id?: never; description?: never; due_date?: never; due_skip_calendar?: never; epic_id?: never; estimate_min?: never; owner?: never; plan_skip_calendar?: never; priority?: never; project_id?: never; rank?: never; status_id?: never; title?: never; today_on?: never } | 
+export type TaskChange_Deserialize = ({ dependency_ids: string[] }) & { assignee_id?: never; description?: never; due_date?: never; due_skip_calendar?: never; epic_id?: never; estimate_min?: never; jira_key?: never; owner?: never; plan_skip_calendar?: never; priority?: never; project_id?: never; rank?: never; status_id?: never; title?: never; today_on?: never } | 
 /**  Adopting an agent task: `agent` → `me`. */
-({ owner: TaskOwner }) & { assignee_id?: never; dependency_ids?: never; description?: never; due_date?: never; due_skip_calendar?: never; epic_id?: never; estimate_min?: never; plan_skip_calendar?: never; priority?: never; project_id?: never; rank?: never; status_id?: never; title?: never; today_on?: never } | ({ title: string }) & { assignee_id?: never; dependency_ids?: never; description?: never; due_date?: never; due_skip_calendar?: never; epic_id?: never; estimate_min?: never; owner?: never; plan_skip_calendar?: never; priority?: never; project_id?: never; rank?: never; status_id?: never; today_on?: never } | ({ description: string }) & { assignee_id?: never; dependency_ids?: never; due_date?: never; due_skip_calendar?: never; epic_id?: never; estimate_min?: never; owner?: never; plan_skip_calendar?: never; priority?: never; project_id?: never; rank?: never; status_id?: never; title?: never; today_on?: never } | ({ priority: Priority }) & { assignee_id?: never; dependency_ids?: never; description?: never; due_date?: never; due_skip_calendar?: never; epic_id?: never; estimate_min?: never; owner?: never; plan_skip_calendar?: never; project_id?: never; rank?: never; status_id?: never; title?: never; today_on?: never } | ({ due_date?: string | null }) & { assignee_id?: never; dependency_ids?: never; description?: never; due_skip_calendar?: never; epic_id?: never; estimate_min?: never; owner?: never; plan_skip_calendar?: never; priority?: never; project_id?: never; rank?: never; status_id?: never; title?: never; today_on?: never } | ({ today_on?: string | null }) & { assignee_id?: never; dependency_ids?: never; description?: never; due_date?: never; due_skip_calendar?: never; epic_id?: never; estimate_min?: never; owner?: never; plan_skip_calendar?: never; priority?: never; project_id?: never; rank?: never; status_id?: never; title?: never } | 
+({ owner: TaskOwner }) & { assignee_id?: never; dependency_ids?: never; description?: never; due_date?: never; due_skip_calendar?: never; epic_id?: never; estimate_min?: never; jira_key?: never; plan_skip_calendar?: never; priority?: never; project_id?: never; rank?: never; status_id?: never; title?: never; today_on?: never } | ({ title: string }) & { assignee_id?: never; dependency_ids?: never; description?: never; due_date?: never; due_skip_calendar?: never; epic_id?: never; estimate_min?: never; jira_key?: never; owner?: never; plan_skip_calendar?: never; priority?: never; project_id?: never; rank?: never; status_id?: never; today_on?: never } | ({ description: string }) & { assignee_id?: never; dependency_ids?: never; due_date?: never; due_skip_calendar?: never; epic_id?: never; estimate_min?: never; jira_key?: never; owner?: never; plan_skip_calendar?: never; priority?: never; project_id?: never; rank?: never; status_id?: never; title?: never; today_on?: never } | ({ priority: Priority }) & { assignee_id?: never; dependency_ids?: never; description?: never; due_date?: never; due_skip_calendar?: never; epic_id?: never; estimate_min?: never; jira_key?: never; owner?: never; plan_skip_calendar?: never; project_id?: never; rank?: never; status_id?: never; title?: never; today_on?: never } | ({ due_date?: string | null }) & { assignee_id?: never; dependency_ids?: never; description?: never; due_skip_calendar?: never; epic_id?: never; estimate_min?: never; jira_key?: never; owner?: never; plan_skip_calendar?: never; priority?: never; project_id?: never; rank?: never; status_id?: never; title?: never; today_on?: never } | ({ today_on?: string | null }) & { assignee_id?: never; dependency_ids?: never; description?: never; due_date?: never; due_skip_calendar?: never; epic_id?: never; estimate_min?: never; jira_key?: never; owner?: never; plan_skip_calendar?: never; priority?: never; project_id?: never; rank?: never; status_id?: never; title?: never } | 
 /**  Keeps the day plan out of the connected calendar, or sends it (ADR 044). */
-({ plan_skip_calendar: boolean }) & { assignee_id?: never; dependency_ids?: never; description?: never; due_date?: never; due_skip_calendar?: never; epic_id?: never; estimate_min?: never; owner?: never; priority?: never; project_id?: never; rank?: never; status_id?: never; title?: never; today_on?: never } | 
+({ plan_skip_calendar: boolean }) & { assignee_id?: never; dependency_ids?: never; description?: never; due_date?: never; due_skip_calendar?: never; epic_id?: never; estimate_min?: never; jira_key?: never; owner?: never; priority?: never; project_id?: never; rank?: never; status_id?: never; title?: never; today_on?: never } | 
 /**  Keeps the due date out of the connected calendar, or sends it. */
-({ due_skip_calendar: boolean }) & { assignee_id?: never; dependency_ids?: never; description?: never; due_date?: never; epic_id?: never; estimate_min?: never; owner?: never; plan_skip_calendar?: never; priority?: never; project_id?: never; rank?: never; status_id?: never; title?: never; today_on?: never } | ({ estimate_min?: number | null }) & { assignee_id?: never; dependency_ids?: never; description?: never; due_date?: never; due_skip_calendar?: never; epic_id?: never; owner?: never; plan_skip_calendar?: never; priority?: never; project_id?: never; rank?: never; status_id?: never; title?: never; today_on?: never } | 
+({ due_skip_calendar: boolean }) & { assignee_id?: never; dependency_ids?: never; description?: never; due_date?: never; epic_id?: never; estimate_min?: never; jira_key?: never; owner?: never; plan_skip_calendar?: never; priority?: never; project_id?: never; rank?: never; status_id?: never; title?: never; today_on?: never } | 
+/**  Links the task to a Jira issue, or unlinks it (ADR 049). The issue stays in Jira. */
+({ jira_key?: string | null }) & { assignee_id?: never; dependency_ids?: never; description?: never; due_date?: never; due_skip_calendar?: never; epic_id?: never; estimate_min?: never; owner?: never; plan_skip_calendar?: never; priority?: never; project_id?: never; rank?: never; status_id?: never; title?: never; today_on?: never } | ({ estimate_min?: number | null }) & { assignee_id?: never; dependency_ids?: never; description?: never; due_date?: never; due_skip_calendar?: never; epic_id?: never; jira_key?: never; owner?: never; plan_skip_calendar?: never; priority?: never; project_id?: never; rank?: never; status_id?: never; title?: never; today_on?: never } | 
 /**  A live member of the team space, or `None` (ADR 033). */
-({ assignee_id?: string | null }) & { dependency_ids?: never; description?: never; due_date?: never; due_skip_calendar?: never; epic_id?: never; estimate_min?: never; owner?: never; plan_skip_calendar?: never; priority?: never; project_id?: never; rank?: never; status_id?: never; title?: never; today_on?: never } | 
+({ assignee_id?: string | null }) & { dependency_ids?: never; description?: never; due_date?: never; due_skip_calendar?: never; epic_id?: never; estimate_min?: never; jira_key?: never; owner?: never; plan_skip_calendar?: never; priority?: never; project_id?: never; rank?: never; status_id?: never; title?: never; today_on?: never } | 
 /**  Subtasks that shared the old project follow. */
-({ project_id?: string | null }) & { assignee_id?: never; dependency_ids?: never; description?: never; due_date?: never; due_skip_calendar?: never; epic_id?: never; estimate_min?: never; owner?: never; plan_skip_calendar?: never; priority?: never; rank?: never; status_id?: never; title?: never; today_on?: never } | 
+({ project_id?: string | null }) & { assignee_id?: never; dependency_ids?: never; description?: never; due_date?: never; due_skip_calendar?: never; epic_id?: never; estimate_min?: never; jira_key?: never; owner?: never; plan_skip_calendar?: never; priority?: never; rank?: never; status_id?: never; title?: never; today_on?: never } | 
 /**  Subtasks that shared the old epic follow. */
-({ epic_id?: string | null }) & { assignee_id?: never; dependency_ids?: never; description?: never; due_date?: never; due_skip_calendar?: never; estimate_min?: never; owner?: never; plan_skip_calendar?: never; priority?: never; project_id?: never; rank?: never; status_id?: never; title?: never; today_on?: never } | ({ status_id: string }) & { assignee_id?: never; dependency_ids?: never; description?: never; due_date?: never; due_skip_calendar?: never; epic_id?: never; estimate_min?: never; owner?: never; plan_skip_calendar?: never; priority?: never; project_id?: never; rank?: never; title?: never; today_on?: never } | ({ rank: string }) & { assignee_id?: never; dependency_ids?: never; description?: never; due_date?: never; due_skip_calendar?: never; epic_id?: never; estimate_min?: never; owner?: never; plan_skip_calendar?: never; priority?: never; project_id?: never; status_id?: never; title?: never; today_on?: never };
+({ epic_id?: string | null }) & { assignee_id?: never; dependency_ids?: never; description?: never; due_date?: never; due_skip_calendar?: never; estimate_min?: never; jira_key?: never; owner?: never; plan_skip_calendar?: never; priority?: never; project_id?: never; rank?: never; status_id?: never; title?: never; today_on?: never } | ({ status_id: string }) & { assignee_id?: never; dependency_ids?: never; description?: never; due_date?: never; due_skip_calendar?: never; epic_id?: never; estimate_min?: never; jira_key?: never; owner?: never; plan_skip_calendar?: never; priority?: never; project_id?: never; rank?: never; title?: never; today_on?: never } | ({ rank: string }) & { assignee_id?: never; dependency_ids?: never; description?: never; due_date?: never; due_skip_calendar?: never; epic_id?: never; estimate_min?: never; jira_key?: never; owner?: never; plan_skip_calendar?: never; priority?: never; project_id?: never; status_id?: never; title?: never; today_on?: never };
 
-export type TaskChange_Serialize = ({ dependency_ids: string[] }) & { assignee_id?: never; description?: never; due_date?: never; due_skip_calendar?: never; epic_id?: never; estimate_min?: never; owner?: never; plan_skip_calendar?: never; priority?: never; project_id?: never; rank?: never; status_id?: never; title?: never; today_on?: never } | 
+export type TaskChange_Serialize = ({ dependency_ids: string[] }) & { assignee_id?: never; description?: never; due_date?: never; due_skip_calendar?: never; epic_id?: never; estimate_min?: never; jira_key?: never; owner?: never; plan_skip_calendar?: never; priority?: never; project_id?: never; rank?: never; status_id?: never; title?: never; today_on?: never } | 
 /**  Adopting an agent task: `agent` → `me`. */
-({ owner: TaskOwner }) & { assignee_id?: never; dependency_ids?: never; description?: never; due_date?: never; due_skip_calendar?: never; epic_id?: never; estimate_min?: never; plan_skip_calendar?: never; priority?: never; project_id?: never; rank?: never; status_id?: never; title?: never; today_on?: never } | ({ title: string }) & { assignee_id?: never; dependency_ids?: never; description?: never; due_date?: never; due_skip_calendar?: never; epic_id?: never; estimate_min?: never; owner?: never; plan_skip_calendar?: never; priority?: never; project_id?: never; rank?: never; status_id?: never; today_on?: never } | ({ description: string }) & { assignee_id?: never; dependency_ids?: never; due_date?: never; due_skip_calendar?: never; epic_id?: never; estimate_min?: never; owner?: never; plan_skip_calendar?: never; priority?: never; project_id?: never; rank?: never; status_id?: never; title?: never; today_on?: never } | ({ priority: Priority }) & { assignee_id?: never; dependency_ids?: never; description?: never; due_date?: never; due_skip_calendar?: never; epic_id?: never; estimate_min?: never; owner?: never; plan_skip_calendar?: never; project_id?: never; rank?: never; status_id?: never; title?: never; today_on?: never } | ({ due_date: string | null }) & { assignee_id?: never; dependency_ids?: never; description?: never; due_skip_calendar?: never; epic_id?: never; estimate_min?: never; owner?: never; plan_skip_calendar?: never; priority?: never; project_id?: never; rank?: never; status_id?: never; title?: never; today_on?: never } | ({ today_on: string | null }) & { assignee_id?: never; dependency_ids?: never; description?: never; due_date?: never; due_skip_calendar?: never; epic_id?: never; estimate_min?: never; owner?: never; plan_skip_calendar?: never; priority?: never; project_id?: never; rank?: never; status_id?: never; title?: never } | 
+({ owner: TaskOwner }) & { assignee_id?: never; dependency_ids?: never; description?: never; due_date?: never; due_skip_calendar?: never; epic_id?: never; estimate_min?: never; jira_key?: never; plan_skip_calendar?: never; priority?: never; project_id?: never; rank?: never; status_id?: never; title?: never; today_on?: never } | ({ title: string }) & { assignee_id?: never; dependency_ids?: never; description?: never; due_date?: never; due_skip_calendar?: never; epic_id?: never; estimate_min?: never; jira_key?: never; owner?: never; plan_skip_calendar?: never; priority?: never; project_id?: never; rank?: never; status_id?: never; today_on?: never } | ({ description: string }) & { assignee_id?: never; dependency_ids?: never; due_date?: never; due_skip_calendar?: never; epic_id?: never; estimate_min?: never; jira_key?: never; owner?: never; plan_skip_calendar?: never; priority?: never; project_id?: never; rank?: never; status_id?: never; title?: never; today_on?: never } | ({ priority: Priority }) & { assignee_id?: never; dependency_ids?: never; description?: never; due_date?: never; due_skip_calendar?: never; epic_id?: never; estimate_min?: never; jira_key?: never; owner?: never; plan_skip_calendar?: never; project_id?: never; rank?: never; status_id?: never; title?: never; today_on?: never } | ({ due_date: string | null }) & { assignee_id?: never; dependency_ids?: never; description?: never; due_skip_calendar?: never; epic_id?: never; estimate_min?: never; jira_key?: never; owner?: never; plan_skip_calendar?: never; priority?: never; project_id?: never; rank?: never; status_id?: never; title?: never; today_on?: never } | ({ today_on: string | null }) & { assignee_id?: never; dependency_ids?: never; description?: never; due_date?: never; due_skip_calendar?: never; epic_id?: never; estimate_min?: never; jira_key?: never; owner?: never; plan_skip_calendar?: never; priority?: never; project_id?: never; rank?: never; status_id?: never; title?: never } | 
 /**  Keeps the day plan out of the connected calendar, or sends it (ADR 044). */
-({ plan_skip_calendar: boolean }) & { assignee_id?: never; dependency_ids?: never; description?: never; due_date?: never; due_skip_calendar?: never; epic_id?: never; estimate_min?: never; owner?: never; priority?: never; project_id?: never; rank?: never; status_id?: never; title?: never; today_on?: never } | 
+({ plan_skip_calendar: boolean }) & { assignee_id?: never; dependency_ids?: never; description?: never; due_date?: never; due_skip_calendar?: never; epic_id?: never; estimate_min?: never; jira_key?: never; owner?: never; priority?: never; project_id?: never; rank?: never; status_id?: never; title?: never; today_on?: never } | 
 /**  Keeps the due date out of the connected calendar, or sends it. */
-({ due_skip_calendar: boolean }) & { assignee_id?: never; dependency_ids?: never; description?: never; due_date?: never; epic_id?: never; estimate_min?: never; owner?: never; plan_skip_calendar?: never; priority?: never; project_id?: never; rank?: never; status_id?: never; title?: never; today_on?: never } | ({ estimate_min: number | null }) & { assignee_id?: never; dependency_ids?: never; description?: never; due_date?: never; due_skip_calendar?: never; epic_id?: never; owner?: never; plan_skip_calendar?: never; priority?: never; project_id?: never; rank?: never; status_id?: never; title?: never; today_on?: never } | 
+({ due_skip_calendar: boolean }) & { assignee_id?: never; dependency_ids?: never; description?: never; due_date?: never; epic_id?: never; estimate_min?: never; jira_key?: never; owner?: never; plan_skip_calendar?: never; priority?: never; project_id?: never; rank?: never; status_id?: never; title?: never; today_on?: never } | 
+/**  Links the task to a Jira issue, or unlinks it (ADR 049). The issue stays in Jira. */
+({ jira_key: string | null }) & { assignee_id?: never; dependency_ids?: never; description?: never; due_date?: never; due_skip_calendar?: never; epic_id?: never; estimate_min?: never; owner?: never; plan_skip_calendar?: never; priority?: never; project_id?: never; rank?: never; status_id?: never; title?: never; today_on?: never } | ({ estimate_min: number | null }) & { assignee_id?: never; dependency_ids?: never; description?: never; due_date?: never; due_skip_calendar?: never; epic_id?: never; jira_key?: never; owner?: never; plan_skip_calendar?: never; priority?: never; project_id?: never; rank?: never; status_id?: never; title?: never; today_on?: never } | 
 /**  A live member of the team space, or `None` (ADR 033). */
-({ assignee_id: string | null }) & { dependency_ids?: never; description?: never; due_date?: never; due_skip_calendar?: never; epic_id?: never; estimate_min?: never; owner?: never; plan_skip_calendar?: never; priority?: never; project_id?: never; rank?: never; status_id?: never; title?: never; today_on?: never } | 
+({ assignee_id: string | null }) & { dependency_ids?: never; description?: never; due_date?: never; due_skip_calendar?: never; epic_id?: never; estimate_min?: never; jira_key?: never; owner?: never; plan_skip_calendar?: never; priority?: never; project_id?: never; rank?: never; status_id?: never; title?: never; today_on?: never } | 
 /**  Subtasks that shared the old project follow. */
-({ project_id: string | null }) & { assignee_id?: never; dependency_ids?: never; description?: never; due_date?: never; due_skip_calendar?: never; epic_id?: never; estimate_min?: never; owner?: never; plan_skip_calendar?: never; priority?: never; rank?: never; status_id?: never; title?: never; today_on?: never } | 
+({ project_id: string | null }) & { assignee_id?: never; dependency_ids?: never; description?: never; due_date?: never; due_skip_calendar?: never; epic_id?: never; estimate_min?: never; jira_key?: never; owner?: never; plan_skip_calendar?: never; priority?: never; rank?: never; status_id?: never; title?: never; today_on?: never } | 
 /**  Subtasks that shared the old epic follow. */
-({ epic_id: string | null }) & { assignee_id?: never; dependency_ids?: never; description?: never; due_date?: never; due_skip_calendar?: never; estimate_min?: never; owner?: never; plan_skip_calendar?: never; priority?: never; project_id?: never; rank?: never; status_id?: never; title?: never; today_on?: never } | ({ status_id: string }) & { assignee_id?: never; dependency_ids?: never; description?: never; due_date?: never; due_skip_calendar?: never; epic_id?: never; estimate_min?: never; owner?: never; plan_skip_calendar?: never; priority?: never; project_id?: never; rank?: never; title?: never; today_on?: never } | ({ rank: string }) & { assignee_id?: never; dependency_ids?: never; description?: never; due_date?: never; due_skip_calendar?: never; epic_id?: never; estimate_min?: never; owner?: never; plan_skip_calendar?: never; priority?: never; project_id?: never; status_id?: never; title?: never; today_on?: never };
+({ epic_id: string | null }) & { assignee_id?: never; dependency_ids?: never; description?: never; due_date?: never; due_skip_calendar?: never; estimate_min?: never; jira_key?: never; owner?: never; plan_skip_calendar?: never; priority?: never; project_id?: never; rank?: never; status_id?: never; title?: never; today_on?: never } | ({ status_id: string }) & { assignee_id?: never; dependency_ids?: never; description?: never; due_date?: never; due_skip_calendar?: never; epic_id?: never; estimate_min?: never; jira_key?: never; owner?: never; plan_skip_calendar?: never; priority?: never; project_id?: never; rank?: never; title?: never; today_on?: never } | ({ rank: string }) & { assignee_id?: never; dependency_ids?: never; description?: never; due_date?: never; due_skip_calendar?: never; epic_id?: never; estimate_min?: never; jira_key?: never; owner?: never; plan_skip_calendar?: never; priority?: never; project_id?: never; status_id?: never; title?: never; today_on?: never };
 
 /**
  *  Who a task is for. Agent tasks are an agent's own bookkeeping (docs/adr/017): hidden
@@ -4138,6 +4325,8 @@ export type Task_Deserialize = {
 	plan_skip_calendar?: boolean,
 	/**  Its due date is kept out of the connected calendar (ADR 044). */
 	due_skip_calendar?: boolean,
+	/**  The Jira issue this task is linked to, e.g. `DATA-123` (ADR 049). */
+	jira_key?: string | null,
 };
 
 /**  A unit of work. A task with `parent_id` set is a subtask. */
@@ -4174,6 +4363,8 @@ export type Task_Serialize = {
 	plan_skip_calendar?: boolean,
 	/**  Its due date is kept out of the connected calendar (ADR 044). */
 	due_skip_calendar?: boolean,
+	/**  The Jira issue this task is linked to, e.g. `DATA-123` (ADR 049). */
+	jira_key?: string,
 };
 
 /**  The team a server runs (ADR 033). */

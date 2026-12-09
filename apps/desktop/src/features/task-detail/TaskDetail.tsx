@@ -31,6 +31,7 @@ import { adoptTask, deleteTask, setParent, toggleDone, updateTask } from "../../
 import { useStoreState, useTaskStore } from "../../store/context";
 import { SessionsPanel } from "../agents/SessionsPanel";
 import { BoardsSection } from "../boards/BoardsSection";
+import { JiraLink } from "../jira/JiraLink";
 import { TaskNotes } from "../notes/TaskNotes";
 import { ProjectMark } from "../organize/ProjectMark";
 import { MeetingsSection } from "../scribe/MeetingsSection";
@@ -569,6 +570,7 @@ export function TaskDetail({
         >
           <Maximize2 size={13} /> Open
         </button>
+        <JiraLink task={task} />
         <CopyIdButton taskId={task.id} />
         <IconButton
           label="Delete (Ctrl+Z to undo)"
@@ -668,6 +670,7 @@ export function TaskPage({
           </>
         )}
         <span className="flex-1" />
+        <JiraLink task={task} />
         <CopyIdButton taskId={task.id} />
         <IconButton
           label="Delete (Ctrl+Z to undo)"

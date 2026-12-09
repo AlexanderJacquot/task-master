@@ -17,6 +17,7 @@ mod error;
 mod events;
 mod files;
 mod history;
+pub mod jira;
 mod live;
 mod model;
 mod notes;

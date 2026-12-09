@@ -25,7 +25,9 @@ The full plan is in docs/plan.md. Architecture decisions are in docs/adr/.
   board reads `board_elements`, `board_changes`, `boards_showing` and `search_boards` (ADR 043),
   the moves to the team `share_project` and `share_board` (ADR 033, ADR 043), board share
   links on the sync server (`share_links`, `create_share_link`, `revoke_share_link`;
-  ADR 046), and the live
+  ADR 046), Jira Cloud sync (`jira_status`, `jira_connect`, `jira_disconnect`,
+  `jira_refresh_projects`, `jira_set_project`, `jira_set_status`, `jira_set_interval`,
+  `jira_sync_now`, `jira_issue_types`, `jira_send_task`, event `JiraSynced`; ADR 049), and the live
   layer of the open team board (`live_join`, `live_send`, `live_leave`, event `live-update`;
   nothing of it is stored; ADR 043).
 - apps/desktop/src/bindings.ts is generated. Never edit it by hand.

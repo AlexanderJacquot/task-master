@@ -10,6 +10,7 @@
 pub mod caldav;
 pub mod google;
 pub mod ical;
+pub mod jira;
 
 use std::fmt;
 use std::io::{BufRead, BufReader};

@@ -190,6 +190,7 @@ impl Entity {
                 "reporter_id",
                 "plan_skip_calendar",
                 "due_skip_calendar",
+                "jira_key",
                 "id",
                 "project_id",
                 "epic_id",

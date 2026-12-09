@@ -53,6 +53,25 @@ pub struct CaldavConfig {
     pub runner: taskmaster_core::calendar::CalendarRunner,
 }
 
+/// The Jira Cloud site this device syncs with (ADR 049). The API token is in the OS
+/// keychain ([`crate::keychain`]), never in this file.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct JiraConfig {
+    /// e.g. `https://acme.atlassian.net`.
+    pub site: String,
+    /// The Atlassian account's email (Basic auth with the token).
+    pub email: String,
+    #[serde(default)]
+    pub display_name: String,
+    /// Minutes between syncs; 0 syncs only on "Sync now".
+    #[serde(default = "default_jira_minutes")]
+    pub interval_minutes: u32,
+}
+
+pub fn default_jira_minutes() -> u32 {
+    15
+}
+
 /// The sync server this device syncs with (ADR 015, docs/server.md).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SyncAccount {
@@ -270,6 +289,9 @@ pub struct AppConfig {
     pub caldav: Option<CaldavConfig>,
     #[serde(default)]
     pub sync: Option<SyncAccount>,
+    /// Jira Cloud (ADR 049).
+    #[serde(default)]
+    pub jira: Option<JiraConfig>,
 }
 
 impl AppConfig {
@@ -530,6 +552,12 @@ mod tests {
                 token: Some("tm_abc".into()),
                 device_name: "Laptop".into(),
                 joined: true,
+            }),
+            jira: Some(JiraConfig {
+                site: "https://acme.atlassian.net".into(),
+                email: "me@acme.com".into(),
+                display_name: "Me".into(),
+                interval_minutes: 30,
             }),
         };
         config.save(&path).unwrap();

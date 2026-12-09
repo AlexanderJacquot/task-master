@@ -194,6 +194,9 @@ pub struct Task {
     /// Its due date is kept out of the connected calendar (ADR 044).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub due_skip_calendar: bool,
+    /// The Jira issue this task is linked to, e.g. `DATA-123` (ADR 049).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub jira_key: Option<String>,
 }
 
 /// Where work lives. One level of nesting: areas contain projects.
