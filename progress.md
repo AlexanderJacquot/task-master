@@ -34,6 +34,13 @@ the server enforces them on team pushes, the live relay, the remote MCP and shar
 Existing users become admins on upgrade. Three open questions at the end of the ADR.
 **Waiting for the user's review; nothing built.**
 
+**Fix: roadmap bars showed through the selected epic's name** (2026-12-09, branch
+`fix/roadmap-sticky-selected`). The sticky name cell of the selected row swapped its opaque
+`bg-raised` for `bg-selected`, which is translucent in every theme, so bars and the grid
+scrolling under it showed through (reported on Windows). The tint is now a background image
+over the opaque fill. Checked: biome, tsc, roadmap Vitest, the generated CSS rule. **Not
+looked at** in the running app.
+
 **Fix: quick-capture timer revived stopped timers** (2026-12-07, PR #18, branch `fix/capture-timer-revives-stopped`).
 The capture window lives hidden all session and nothing in it subscribes to the timers, so
 its cached list never refreshed; Alt+Enter wrote that stale list back plus the new timer,
