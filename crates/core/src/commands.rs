@@ -426,6 +426,9 @@ pub struct NewTask {
     /// A member of the team space (ADR 033); only on team tasks.
     #[serde(default)]
     pub assignee_id: Option<Id>,
+    /// The Jira issue it comes from (ADR 049).
+    #[serde(default)]
+    pub jira_key: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -444,6 +447,8 @@ pub enum TaskChange {
     PlanSkipCalendar(bool),
     /// Keeps the due date out of the connected calendar, or sends it.
     DueSkipCalendar(bool),
+    /// Links the task to a Jira issue, or unlinks it (ADR 049). The issue stays in Jira.
+    JiraKey(Option<String>),
     EstimateMin(Option<i64>),
     /// A live member of the team space, or `None` (ADR 033).
     AssigneeId(Option<Id>),
@@ -881,6 +886,10 @@ fn create_task(b: &mut Batch<'_, '_>, n: NewTask) -> Result<()> {
     if let Some(member) = n.assignee_id {
         row["assignee_id"] = json!(member);
     }
+    if let Some(key) = &n.jira_key {
+        check_jira_key(key)?;
+        row["jira_key"] = json!(key);
+    }
     if let Some(author) = b.author.clone() {
         row["reporter_id"] = json!(author);
     }
@@ -943,6 +952,12 @@ fn update_task(b: &mut Batch<'_, '_>, id: &str, changes: Vec<TaskChange>) -> Res
             }
             TaskChange::PlanSkipCalendar(skip) => ("plan_skip_calendar", json!(i64::from(skip))),
             TaskChange::DueSkipCalendar(skip) => ("due_skip_calendar", json!(i64::from(skip))),
+            TaskChange::JiraKey(key) => {
+                if let Some(k) = &key {
+                    check_jira_key(k)?;
+                }
+                ("jira_key", json!(key))
+            }
             TaskChange::EstimateMin(m) => {
                 check_estimate(m)?;
                 ("estimate_min", json!(m))
@@ -2645,6 +2660,23 @@ pub(crate) fn client_id(id: Option<Id>) -> Result<Id> {
             Ok(id)
         }
         None => Ok(new_id()),
+    }
+}
+
+/// A Jira issue key: a project key (a letter, then letters, digits or `_`) and a number.
+pub(crate) fn check_jira_key(key: &str) -> Result<()> {
+    let valid = key.split_once('-').is_some_and(|(project, number)| {
+        project.starts_with(|c: char| c.is_ascii_uppercase())
+            && project
+                .chars()
+                .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')
+            && !number.is_empty()
+            && number.chars().all(|c| c.is_ascii_digit())
+    });
+    if valid {
+        Ok(())
+    } else {
+        Err(Error::invalid(format!("'{key}' is not a Jira issue key")))
     }
 }
 

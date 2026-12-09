@@ -1240,6 +1240,8 @@ impl SharePlan {
                         .filter_map(|id| self.tags.get(id).map(|(team_id, ..)| team_id.clone()))
                         .collect(),
                     assignee_id: None,
+                    // Shown on the team's copy; Jira sync keeps to the personal space.
+                    jira_key: t.jira_key.clone(),
                 },
             });
         }

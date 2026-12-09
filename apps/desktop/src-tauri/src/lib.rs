@@ -10,6 +10,7 @@ mod calendar_sync;
 mod config;
 mod google;
 mod image_size;
+mod jira_sync;
 mod keychain;
 mod live;
 mod relaunch;
@@ -70,6 +71,7 @@ struct AppState {
     config: Mutex<AppConfig>,
     backup: Mutex<BackupStatus>,
     calendar: calendar_sync::CalendarRuntime,
+    jira: jira_sync::JiraRuntime,
     sync: server_sync::SyncRuntime,
     live: live::LiveRuntime,
 }
@@ -921,6 +923,16 @@ fn specta_builder() -> Builder<tauri::Wry> {
             calendar_sync::set_calendar_shown,
             calendar_sync::calendar_sync_now,
             calendar_sync::calendar_events,
+            jira_sync::jira_status,
+            jira_sync::jira_connect,
+            jira_sync::jira_disconnect,
+            jira_sync::jira_refresh_projects,
+            jira_sync::jira_set_project,
+            jira_sync::jira_set_status,
+            jira_sync::jira_set_interval,
+            jira_sync::jira_sync_now,
+            jira_sync::jira_issue_types,
+            jira_sync::jira_send_task,
             server_sync::sync_status,
             server_sync::sync_connect,
             server_sync::sync_set_token,
@@ -976,6 +988,7 @@ fn specta_builder() -> Builder<tauri::Wry> {
             StoreChanged,
             CaptureOpened,
             calendar_sync::CalendarSynced,
+            jira_sync::JiraSynced,
             server_sync::SyncChanged,
             live::LiveUpdate,
             agents::AgentActivity,
@@ -1056,6 +1069,11 @@ pub fn run() {
             }
 
             let config_path = app.path().app_config_dir()?.join(CONFIG_FILE);
+            // Debug builds can keep their settings apart as well (with `TASK_MASTER_DB`, a
+            // test profile that never touches the installed app's sync, calendar or Jira).
+            #[cfg(debug_assertions)]
+            let config_path: PathBuf =
+                std::env::var_os("TASK_MASTER_CONFIG").map_or(config_path, Into::into);
             let config = AppConfig::load(&config_path);
             let data_dir = match &config.data_dir {
                 Some(dir) => dir.clone(),
@@ -1075,6 +1093,7 @@ pub fn run() {
             let changes = store.subscribe();
             let handle = app.handle().clone();
             let (calendar, kicks) = calendar_sync::CalendarRuntime::new();
+            let (jira, jira_kicks) = jira_sync::JiraRuntime::new();
             let (sync, sync_kicks) = server_sync::SyncRuntime::new();
             std::thread::Builder::new()
                 .name("store-events".into())
@@ -1083,6 +1102,8 @@ pub fn run() {
                         // Local edits go to the sync server soon (ADR 015).
                         if let Some(state) = handle.try_state::<AppState>() {
                             state.sync.local_change();
+                            // Linked tasks go to Jira soon (ADR 049).
+                            state.jira.local_change(&changed.entities);
                         }
                         // Pushed items changed: sync the calendar soon.
                         if calendar_sync::CalendarRuntime::wants(&changed.entities)
@@ -1105,6 +1126,7 @@ pub fn run() {
                 config: Mutex::new(config),
                 backup: Mutex::new(BackupStatus::default()),
                 calendar,
+                jira,
                 sync,
                 live: live::LiveRuntime::default(),
             });
@@ -1162,6 +1184,12 @@ pub fn run() {
             std::thread::Builder::new()
                 .name("calendar-sync".into())
                 .spawn(move || calendar_sync::run(handle, kicks))?;
+
+            // Jira sync (ADR 049): idle until a site is connected.
+            let handle = app.handle().clone();
+            std::thread::Builder::new()
+                .name("jira-sync".into())
+                .spawn(move || jira_sync::run(handle, jira_kicks))?;
 
             // Daily backups and remote uploads, every 15 minutes from shortly after start.
             let handle = app.handle().clone();

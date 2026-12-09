@@ -271,6 +271,7 @@ export function applyTaskChanges(
       next.plan_skip_calendar = change.plan_skip_calendar;
     else if ("due_skip_calendar" in change && change.due_skip_calendar !== undefined)
       next.due_skip_calendar = change.due_skip_calendar;
+    else if ("jira_key" in change) next.jira_key = change.jira_key ?? undefined;
     else if ("assignee_id" in change) next.assignee_id = change.assignee_id ?? undefined;
     else if ("estimate_min" in change) next.estimate_min = change.estimate_min ?? null;
     else if ("project_id" in change) next.project_id = change.project_id ?? null;

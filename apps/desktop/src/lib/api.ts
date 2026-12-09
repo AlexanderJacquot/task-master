@@ -26,6 +26,9 @@ import type {
   CommandError,
   EventRange,
   GitInfo,
+  JiraIssueType,
+  JiraProjectChoice,
+  JiraStatus,
   JoinMode,
   LiveUpdate,
   McpSetup,
@@ -103,6 +106,8 @@ export interface Api {
   files?: FilesApi;
   /** The calendar connection (ADR 014); absent in tests that do not need it. */
   calendar?: CalendarApi;
+  /** Jira Cloud (ADR 049); absent in tests that do not need it. */
+  jira?: JiraApi;
   /** The sync server (ADR 015); absent in tests that do not need it. */
   sync?: SyncApi;
   /** Claude Code sessions (ADR 017); absent in tests that do not need it. */
@@ -293,6 +298,44 @@ export const tauriCalendar: CalendarApi = {
 };
 
 /**
+ * Jira Cloud (ADR 049): the site and its API token, which projects come in and where, how
+ * Jira statuses map to ours, the sync interval, and "Send to Jira" on a task.
+ */
+export interface JiraApi {
+  status(): Promise<JiraStatus>;
+  /** Checks the token and keeps it in the OS keychain. An empty token keeps the stored one. */
+  connect(site: string, email: string, token: string): Promise<JiraStatus>;
+  disconnect(): Promise<JiraStatus>;
+  refreshProjects(): Promise<JiraStatus>;
+  setProject(id: string, choice: JiraProjectChoice): Promise<JiraStatus>;
+  /** Maps a Jira status to one of ours; `null` is automatic. */
+  setStatus(jiraStatusId: string, statusId: string | null): Promise<JiraStatus>;
+  /** Minutes between syncs; 0 syncs only on demand. */
+  setInterval(minutes: number): Promise<JiraStatus>;
+  syncNow(): Promise<JiraStatus>;
+  issueTypes(projectKey: string): Promise<JiraIssueType[]>;
+  /** Creates an issue from the task and links them; resolves to the issue's key. */
+  sendTask(taskId: string, projectKey: string, issueTypeId: string): Promise<string>;
+  /** Called when a sync starts and ends, and after a settings change. */
+  onSynced(handler: (status: JiraStatus) => void): Promise<() => void>;
+}
+
+export const tauriJira: JiraApi = {
+  status: () => unwrap(commands.jiraStatus()),
+  connect: (site, email, token) => unwrap(commands.jiraConnect(site, email, token)),
+  disconnect: () => unwrap(commands.jiraDisconnect()),
+  refreshProjects: () => unwrap(commands.jiraRefreshProjects()),
+  setProject: (id, choice) => unwrap(commands.jiraSetProject(id, choice)),
+  setStatus: (jiraStatusId, statusId) => unwrap(commands.jiraSetStatus(jiraStatusId, statusId)),
+  setInterval: (minutes) => unwrap(commands.jiraSetInterval(minutes)),
+  syncNow: () => unwrap(commands.jiraSyncNow()),
+  issueTypes: (projectKey) => unwrap(commands.jiraIssueTypes(projectKey)),
+  sendTask: (taskId, projectKey, issueTypeId) =>
+    unwrap(commands.jiraSendTask(taskId, projectKey, issueTypeId)),
+  onSynced: (handler) => events.jiraSynced.listen((event) => handler(event.payload)),
+};
+
+/**
  * Attachment content and the OS around it (ADR 011). Storing content is not a data edit:
  * the attachment row is then created through `execute`.
  */
@@ -358,6 +401,7 @@ export const tauriApi: Api = {
   onChanged: (handler) => events.storeChanged.listen((event) => handler(event.payload)),
   files: tauriFiles,
   calendar: tauriCalendar,
+  jira: tauriJira,
   sync: tauriSync,
   agents: tauriAgents,
   live: tauriLive,

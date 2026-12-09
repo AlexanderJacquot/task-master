@@ -1,6 +1,6 @@
 //! Secrets in the OS keychain (ADR 037): macOS Keychain, Windows Credential Manager, the
-//! Secret Service on Linux (GNOME Keyring, KWallet). Used for the CalDAV password; there
-//! is no plain-text fallback.
+//! Secret Service on Linux (GNOME Keyring, KWallet). Used for the CalDAV password and the
+//! Jira API token (ADR 049); there is no plain-text fallback.
 
 const SERVICE: &str = "task-master";
 
@@ -11,6 +11,15 @@ pub fn caldav_entry(server_url: &str, username: &str) -> String {
         .and_then(|u| u.host_str().map(str::to_owned))
         .unwrap_or_else(|| server_url.trim().to_owned());
     format!("caldav:{}@{host}", username.trim())
+}
+
+/// The keychain entry name of a Jira API token: `jira:<email>@<host>`.
+pub fn jira_entry(site: &str, email: &str) -> String {
+    let host = url::Url::parse(site)
+        .ok()
+        .and_then(|u| u.host_str().map(str::to_owned))
+        .unwrap_or_else(|| site.trim().to_owned());
+    format!("jira:{}@{host}", email.trim())
 }
 
 fn entry(name: &str) -> Result<keyring::Entry, String> {
@@ -58,6 +67,10 @@ mod tests {
         assert_eq!(
             super::caldav_entry("https://cloud.example.org/remote.php/dav", "alice"),
             "caldav:alice@cloud.example.org"
+        );
+        assert_eq!(
+            super::jira_entry("https://acme.atlassian.net", "me@acme.com"),
+            "jira:me@acme.com@acme.atlassian.net"
         );
     }
 }

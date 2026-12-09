@@ -4,6 +4,39 @@ Running log for task-master. Read at the start of every session; update at the e
 
 ## Current milestone
 
+**Jira Cloud sync, ADR 049 proposed and built** (2026-12-09, branch `feat/jira-sync`, off
+`main` at 0.38.1; committed on the branch, not merged nor released). Decided with the user: Jira Cloud
+with an API token; per Jira project, issues assigned to me or all; tasks go to Jira only
+through "Send to Jira" on a task; field-by-field merge where Jira wins a tie; a sync interval.
+The link is the task's own `jira_key` (migration 27, synced and undoable), so where a task
+sits here never moves its issue and no device imports an issue twice; each ticked Jira
+project names where its new issues land. Mirror tables (`jira_projects`, `jira_statuses`,
+`jira_links` with each side's base, `jira_state`) stay outside `ops`. Engine
+`crates/core/src/jira.rs`, REST v3 client and ADF ↔ markdown in `crates/client/src/jira/`,
+thread and 10 commands in `src-tauri/src/jira_sync.rs`, token in the keychain. UI: Settings →
+Jira (connect, interval, projects with scope and destination, status mapping, warnings), and
+on the task header a key chip (open in Jira, copy, unlink) or "Send to Jira".
+After review: the new base is the task as Jira's changes left it, under the same lock (an
+edit made mid-sync is sent next time); Send to Jira links before moving the status
+(best-effort, else the next sync sends it); a refused field no longer holds back the others
+(refused by name: reported once, taken as sent; refused for the issue, e.g. no permission:
+tried again); per-issue failures are warnings, `id in (…)` falls back to
+reading each issue, an issue gone from Jira unlinks its task; a scope change re-imports; a
+description holding what markdown cannot carry back is never sent; only edits to linked
+tasks call for a sync, and the interval keeps a fixed deadline (the loop itself is checked by
+reading only: no test harness); the Send to Jira project picker filters and lists at most 100. Settings → Jira ends with a
+"What syncs" table (field ↔ field, direction, notes). Tried by the user against a real Jira
+Cloud site in a dev profile: conclusive (a token from id.atlassian.com, not an organization
+API key from admin.atlassian.com, which Jira answers with 401). Debug builds read
+`TASK_MASTER_CONFIG` as well as `TASK_MASTER_DB`, so a test profile never touches the
+installed app's settings.
+Checked: clippy on the workspace, cargo test (41 suites; 23 engine tests against
+a fake Jira, 9 ADF/client tests), biome, tsc, Vitest (1,090, 9 Jira). **Not tried** against
+a real Jira site (the REST paths and shapes follow Atlassian's v3 docs as known; neither the
+docs nor the OpenAPI spec could be read to double-check), nor in the Tauri app. Migration 27 collides with ADR 048's plan for
+`members.role`: the one merged second takes 28. Schema 27: update the sync server with the
+desktops.
+
 **Release 0.38.1** (2026-12-07, on `main`, tag `v0.38.1`; notes `docs/releases/0.38.1.md`):
 PR #18 (quick capture no longer revives stopped timers), which was open on GitHub and
 missed v0.38.0. Schema 26, unchanged; no server change since 0.38.0.
@@ -3660,6 +3693,9 @@ Verified locally: all checks pass; the app creates and migrates its DB on first 
 3. Then Phase 2 (folder workspaces and the `tk` CLI on the same core and parser).
 
 ## Later
+
+- Jira (ADR 049, Later): Jira epics as epics here; comments; running the sync on the server
+  like the calendar; a mark on linked tasks in lists and boards; Server/Data Center.
 
 - The epic page's "Home project" picker also offers projects of the other space
   (personal/team), which the core should refuse (read from `spaces.rs` `route` and
