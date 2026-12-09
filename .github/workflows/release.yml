@@ -52,11 +52,11 @@ jobs:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       TAG: ${{ github.ref_name }}
       BODY: |
-        Fixes quick capture restarting timers you had stopped: starting a timer from the quick capture window now starts only that one. Also in 0.38: boards opened from a share link get a Frames panel, and a more compact quick capture window.
+        Two-way sync with Jira Cloud: connect in Settings → Jira with an API token, pick the Jira projects to sync, and send your own tasks to Jira from the task. Also fixes roadmap bars showing through the selected epic's name when scrolling.
 
-        Database schema 26, unchanged; 0.37 desktops and servers work with 0.38.1. The server has no change since 0.38.0. Server image: ghcr.io/alexanderjacquot/task-master-server:v0.38.1.
+        Database schema 27 (0.38 was at 26): update your sync server together with your desktops. Server image: ghcr.io/alexanderjacquot/task-master-server:v0.39.0.
 
-        Full release notes: https://github.com/AlexanderJacquot/task-master/blob/v0.38.1/docs/releases/0.38.1.md
+        Full release notes: https://github.com/AlexanderJacquot/task-master/blob/v0.39.0/docs/releases/0.39.0.md
 
         Installed apps (0.2.0 and later) pick this up from Settings → About.
         New install: Windows setup .exe, macOS .dmg; Linux .deb/.rpm, or the .AppImage elsewhere.

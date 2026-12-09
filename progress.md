@@ -4,8 +4,13 @@ Running log for task-master. Read at the start of every session; update at the e
 
 ## Current milestone
 
+**Release 0.39.0** (2026-12-09, on `main`, tag `v0.39.0`; notes `docs/releases/0.39.0.md`):
+PR #19 (Jira Cloud sync, ADR 049) and PR #20 (roadmap bars showing through the selected
+epic's name). **Schema 27** (migration `0027_jira.sql`): the sync server must be updated
+with the desktops. ADR 048 (team management, proposed, not built) now takes migration 28.
+
 **Jira Cloud sync, ADR 049 proposed and built** (2026-12-09, branch `feat/jira-sync`, off
-`main` at 0.38.1; committed on the branch, not merged nor released). Decided with the user: Jira Cloud
+`main` at 0.38.1; merged as PR #19, released in 0.39.0). Decided with the user: Jira Cloud
 with an API token; per Jira project, issues assigned to me or all; tasks go to Jira only
 through "Send to Jira" on a task; field-by-field merge where Jira wins a tie; a sync interval.
 The link is the task's own `jira_key` (migration 27, synced and undoable), so where a task
@@ -68,7 +73,7 @@ Existing users become admins on upgrade. Three open questions at the end of the 
 **Waiting for the user's review; nothing built.**
 
 **Fix: roadmap bars showed through the selected epic's name** (2026-12-09, branch
-`fix/roadmap-sticky-selected`). The sticky name cell of the selected row swapped its opaque
+`fix/roadmap-sticky-selected`, PR #20, released in 0.39.0). The sticky name cell of the selected row swapped its opaque
 `bg-raised` for `bg-selected`, which is translucent in every theme, so bars and the grid
 scrolling under it showed through (reported on Windows). The tint is now a background image
 over the opaque fill. Checked: biome, tsc, roadmap Vitest, the generated CSS rule. **Not
