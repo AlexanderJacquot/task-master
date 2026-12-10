@@ -83,7 +83,7 @@ type Response = ureq::http::Response<ureq::Body>;
 impl JiraCloud {
     /// `site` as [`normalize_site`] gives it.
     pub fn new(site: &str, email: &str, token: &str) -> Self {
-        let agent = ureq::Agent::config_builder()
+        let agent = crate::http_config()
             .http_status_as_error(false)
             .timeout_connect(Some(Duration::from_secs(10)))
             .timeout_global(Some(Duration::from_secs(60)))

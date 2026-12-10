@@ -99,7 +99,7 @@ fn put(remote: &RemoteBackup, key: &str, body: &[u8]) -> Result<(), String> {
     let url = bucket
         .put_object(Some(&credentials), key)
         .sign(Duration::from_secs(600));
-    let agent: ureq::Agent = ureq::Agent::config_builder()
+    let agent: ureq::Agent = taskmaster_client::http_config()
         .timeout_connect(Some(Duration::from_secs(10)))
         .timeout_global(Some(Duration::from_secs(120)))
         .build()
