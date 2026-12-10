@@ -43,8 +43,11 @@ const LIVE_SEND: Duration = Duration::from_secs(4);
 /// browser trusts it (docs/adr/050-system-trust-store.md).
 pub fn http_config() -> ureq::config::ConfigBuilder<ureq::typestate::AgentScope> {
     use ureq::tls::{RootCerts, TlsConfig};
-    ureq::Agent::config_builder()
-        .tls_config(TlsConfig::builder().root_certs(RootCerts::PlatformVerifier).build())
+    ureq::Agent::config_builder().tls_config(
+        TlsConfig::builder()
+            .root_certs(RootCerts::PlatformVerifier)
+            .build(),
+    )
 }
 
 /// What the stream of a team board's live layer says ([`Client::watch_live`]).
