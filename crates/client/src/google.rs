@@ -32,7 +32,7 @@ const SIGN_IN_TIMEOUT: Duration = Duration::from_secs(300);
 const KEY_PROPERTY: &str = "taskMasterKey";
 
 fn agent() -> ureq::Agent {
-    ureq::Agent::config_builder()
+    crate::http_config()
         .timeout_connect(Some(Duration::from_secs(10)))
         .timeout_global(Some(Duration::from_secs(60)))
         .http_status_as_error(false)

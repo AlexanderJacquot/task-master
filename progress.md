@@ -4,6 +4,16 @@ Running log for task-master. Read at the start of every session; update at the e
 
 ## Current milestone
 
+**System trust store for HTTPS, ADR 050** (2026-12-10, branch `feat/jira-sync`, merged to `main` after 0.39.0). On a
+company Windows machine Jira refused to connect (`invalid peer certificate: UnknownIssuer`):
+a TLS-inspecting proxy re-signs traffic with a company root that sits in the Windows store,
+which `ureq`'s built-in Mozilla roots never read. `taskmaster_client::http_config()`
+(ureq feature `platform-verifier`, `RootCerts::PlatformVerifier`) is now where every agent
+on the device starts: sync client, Jira, CalDAV, Google, backups, server sign-in discovery,
+plan usage, model downloads. The sync server keeps the built-in roots. Checked: clippy,
+cargo test, biome, Vitest (1,091); on macOS a public site connects and self-signed and
+untrusted-root certificates are still refused. **Not tried** on Windows behind the proxy.
+
 **Release 0.39.0** (2026-12-09, on `main`, tag `v0.39.0`; notes `docs/releases/0.39.0.md`):
 PR #19 (Jira Cloud sync, ADR 049) and PR #20 (roadmap bars showing through the selected
 epic's name). **Schema 27** (migration `0027_jira.sql`): the sync server must be updated

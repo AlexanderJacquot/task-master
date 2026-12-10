@@ -943,7 +943,7 @@ pub fn oidc_sign_in(
     client_id: &str,
     open: impl FnOnce(&str) -> Result<(), String>,
 ) -> Result<String, String> {
-    let agent: ureq::Agent = ureq::Agent::config_builder()
+    let agent: ureq::Agent = taskmaster_client::http_config()
         .timeout_global(Some(Duration::from_secs(30)))
         .http_status_as_error(false)
         .build()

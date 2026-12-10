@@ -37,6 +37,16 @@ const STREAM_LIFETIME: Duration = Duration::from_secs(10 * 60);
 /// A live frame that takes longer is not worth having.
 const LIVE_SEND: Duration = Duration::from_secs(4);
 
+/// The starting point of every HTTP agent on the device: certificates are checked
+/// against the operating system's trust store, not a list built into the binary, so a
+/// company root installed on the machine (a TLS-inspecting proxy) is trusted as the
+/// browser trusts it (docs/adr/050-system-trust-store.md).
+pub fn http_config() -> ureq::config::ConfigBuilder<ureq::typestate::AgentScope> {
+    use ureq::tls::{RootCerts, TlsConfig};
+    ureq::Agent::config_builder()
+        .tls_config(TlsConfig::builder().root_certs(RootCerts::PlatformVerifier).build())
+}
+
 /// What the stream of a team board's live layer says ([`Client::watch_live`]).
 #[derive(Debug, Clone, PartialEq)]
 pub enum LiveEvent {
@@ -105,19 +115,19 @@ pub struct Client {
 impl Client {
     /// `base_url` like `https://tasks.example.org` (a trailing slash is ignored).
     pub fn new(base_url: &str, token: Option<String>) -> Self {
-        let agent = ureq::Agent::config_builder()
+        let agent = http_config()
             .http_status_as_error(false)
             .timeout_connect(Some(Duration::from_secs(10)))
             .timeout_global(Some(Duration::from_secs(120)))
             .build()
             .into();
-        let stream = ureq::Agent::config_builder()
+        let stream = http_config()
             .http_status_as_error(false)
             .timeout_connect(Some(Duration::from_secs(10)))
             .timeout_global(Some(STREAM_LIFETIME))
             .build()
             .into();
-        let live = ureq::Agent::config_builder()
+        let live = http_config()
             .http_status_as_error(false)
             .timeout_global(Some(LIVE_SEND))
             .build()

@@ -164,7 +164,7 @@ pub fn fetch(settings: &AgentSettings) -> Result<PlanUsage, String> {
                 .into(),
         );
     }
-    let agent: ureq::Agent = ureq::Agent::config_builder()
+    let agent: ureq::Agent = taskmaster_client::http_config()
         .timeout_global(Some(Duration::from_secs(15)))
         .http_status_as_error(false)
         .build()
