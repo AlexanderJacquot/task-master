@@ -4,10 +4,15 @@ Running log for task-master. Read at the start of every session; update at the e
 
 ## Current milestone
 
-**System trust store for HTTPS, ADR 050** (2026-12-10, branch `feat/jira-sync`, merged to `main` after 0.39.0). On a
-company Windows machine Jira refused to connect (`invalid peer certificate: UnknownIssuer`):
-a TLS-inspecting proxy re-signs traffic with a company root that sits in the Windows store,
-which `ureq`'s built-in Mozilla roots never read. `taskmaster_client::http_config()`
+**Release 0.39.1** (2026-12-10, on `main`, tag `v0.39.1`; notes `docs/releases/0.39.1.md`):
+the system trust store for HTTPS (ADR 050), merged from `feat/jira-sync`. Schema 27,
+unchanged; no server change since 0.39.0.
+
+**System trust store for HTTPS, ADR 050** (2026-12-10, branch `feat/jira-sync`, released
+in 0.39.1). On a company Windows machine Jira refused to connect
+(`invalid peer certificate: UnknownIssuer`): a TLS-inspecting proxy re-signs traffic with
+a company root that sits in the Windows store, which `ureq`'s built-in Mozilla roots never
+read. `taskmaster_client::http_config()`
 (ureq feature `platform-verifier`, `RootCerts::PlatformVerifier`) is now where every agent
 on the device starts: sync client, Jira, CalDAV, Google, backups, server sign-in discovery,
 plan usage, model downloads. The sync server keeps the built-in roots. Checked: clippy,
