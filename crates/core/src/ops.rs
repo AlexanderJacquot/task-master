@@ -395,6 +395,7 @@ impl Entity {
                 "id",
                 "name",
                 "color",
+                "picture",
                 "created_at",
                 "updated_at",
                 "deleted_at",

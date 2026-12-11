@@ -6,6 +6,7 @@ const member = (id: string, name: string): Member => ({
   id,
   name,
   color: null,
+  picture: null,
   created_at: 0,
   updated_at: 0,
   deleted_at: null,

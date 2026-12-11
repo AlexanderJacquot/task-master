@@ -1,7 +1,7 @@
 # ADR 047: Member pictures
 
-Status: proposed (2026-12-04). Not built: written to review before any schema or server
-change. Follows ADR 033 (team spaces), ADR 011 (files by hash) and ADR 024 (OIDC sign-in).
+Status: accepted and built (2026-12-11, branch `feat/member-pictures`; proposed 2026-12-04).
+Follows ADR 033 (team spaces), ADR 011 (files by hash) and ADR 024 (OIDC sign-in).
 
 ## Context
 
@@ -40,7 +40,38 @@ Option 2 now; option 3's seeding later if wanted, since it needs only the server
   file is present, else the initials it shows today. Settings → Team: change or remove.
 - Removed members keep their picture hash; their blob stays, as attachments do.
 
-## Open questions
+## Decision
 
-- Should a picture be removable by anyone but its member (no roles exist yet, ADR 033)?
-- 128 px WebP is about 5–10 KB; is 64 KB the right ceiling?
+Option 2, built as proposed with these changes found while building it:
+
+- **The route takes the image, not a hash**: `PUT /team/members/me/picture` with the bytes
+  (`DELETE` removes it). The server stores them with the team's files and writes
+  `UpdateMember { picture }` in one call, so there is no window where a member names a
+  file the server lacks, and no second round trip. It answers the member as written.
+- **`execute` checks the value is a hash, not that the file is stored.** A device applies the
+  member op from the server before it downloads the file, so a "file stored" check in the
+  core would refuse every pulled picture. The server is the only writer and stores the file
+  first.
+- **WebP, PNG or JPEG.** WebKit (the macOS webview) does not encode WebP from a canvas, so
+  the app sends JPEG there. The server reads the magic bytes (`taskmaster_core::image_mime`);
+  an SVG is refused.
+- **Files**: a live member's picture counts as in use (`file_in_use`: never purged, never
+  dropped), and `missing_files` lists it, so sync downloads it as an attachment's. A new
+  device keeps the file it uploads, so its own picture shows at once.
+- **Serving**: `tm://localhost/member-picture/<hash>`, from the team store, only for a hash
+  a live member names. The avatar shows the initials underneath and while the file has not
+  arrived, and tries the picture again after 5 s, 15 s, 1 min and 5 min.
+- **Where**: Settings → Sync, under the team line (there is no Settings → Team): "Add a
+  picture…", "Change picture…", "Remove". The app takes the image's middle square.
+- **Migration 28** (`0028_member_picture.sql`). ADR 048's `members.role` moves to 29.
+- The OIDC claim (option 3) is left for later; nothing in this design stands in its way.
+- **Not on whiteboard cards**: a task card drawn on a board's canvas still shows initials
+  (`boards/engine/card.ts`). Board columns, list rows, the Assignee pill and the Team page
+  show the picture.
+
+## Open questions, answered
+
+- Only its member sets or removes a picture: the route is `me`, and no roles exist yet. With
+  ADR 048, an admin could remove one; that is for 048.
+- 64 KB stays the ceiling: 128 px at WebP 0.85 or JPEG 0.85 is well under it, and the app
+  lowers the quality before giving up.

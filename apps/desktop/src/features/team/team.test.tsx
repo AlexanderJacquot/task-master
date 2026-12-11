@@ -48,7 +48,15 @@ async function renderAt(path: string, team: Snapshot | null) {
   return { router };
 }
 
-const ada = { id: "a", name: "Ada", color: null, created_at: 0, updated_at: 0, deleted_at: null };
+const ada = {
+  id: "a",
+  name: "Ada",
+  color: null,
+  picture: null,
+  created_at: 0,
+  updated_at: 0,
+  deleted_at: null,
+};
 const teamSpace = snapshot({
   projects: [project({ id: "tp", name: "Platform" })],
   tasks: [

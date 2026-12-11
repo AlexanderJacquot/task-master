@@ -10,6 +10,7 @@ pub mod calendar;
 pub mod config;
 pub mod live;
 pub mod mcp;
+pub mod pictures;
 pub mod raster;
 pub mod roadmap;
 pub mod share;
@@ -479,6 +480,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .merge(share::routes(&state));
     if state.team.is_some() {
         app = app.merge(space_routes(&state, "/team", Space::Team));
+        app = app.merge(pictures::routes(&state));
         app = app.merge(
             live::routes().route_layer(axum::middleware::from_fn_with_state(
                 state.clone(),
@@ -491,7 +493,7 @@ pub fn router(state: Arc<AppState>) -> Router {
 
 /// Refuses a request without a `sync` token before its body is read. The handlers check
 /// again (cheap), so a route moved out of this group stays protected.
-async fn require_sync(
+pub(crate) async fn require_sync(
     State(state): State<Arc<AppState>>,
     request: axum::extract::Request,
     next: axum::middleware::Next,

@@ -165,6 +165,7 @@ describe("buildBoard", () => {
       id,
       name,
       color,
+      picture: null,
       created_at: 1,
       updated_at: 1,
       deleted_at: null,

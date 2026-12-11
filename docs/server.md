@@ -272,6 +272,12 @@ renames one (the app shows the new name), and `user remove <user>` takes them ou
 team: their tokens are revoked, and their app deletes its copy of the team space at its
 next sync. Tasks they made or were assigned keep naming them.
 
+Each member may set a picture in Settings → Sync (ADR 047): the app sends a 128 px square
+to `PUT /team/members/me/picture` (WebP, PNG or JPEG, at most 64 KB; `DELETE` removes it),
+and the server stores it with the team's files and writes it on their member. Teammates'
+apps pull it with their next sync and show it on the tasks assigned to them, offline too.
+A member sets only their own picture.
+
 What stays where:
 
 - `/data/spaces/team/` holds the team's database and attachments.

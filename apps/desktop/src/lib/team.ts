@@ -78,6 +78,7 @@ export function teamWork(
               id,
               name: "Former member",
               color: null,
+              picture: null,
               created_at: 0,
               updated_at: 0,
               deleted_at: null,

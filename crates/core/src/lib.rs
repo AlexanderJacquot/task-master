@@ -55,7 +55,8 @@ pub use dump::{EXPORT_FORMAT, ExportFile, ImportSummary};
 pub use error::{Error, Result};
 pub use events::{Changed, EntityRef};
 pub use files::{
-    FileEntry, FileStore, MAX_ATTACHMENT_BYTES, StoredFile, clean_file_name, is_hash, mime_for,
+    FileEntry, FileStore, MAX_ATTACHMENT_BYTES, MAX_PICTURE_BYTES, StoredFile, clean_file_name,
+    image_mime, is_hash, mime_for,
 };
 pub use live::{LIVE_MAX_BYTES, LIVE_MAX_RATE, LIVE_TIMEOUT_MS, LiveFrames, LivePeer, LivePost};
 pub use model::{
