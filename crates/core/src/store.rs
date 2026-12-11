@@ -227,6 +227,24 @@ impl Store {
         query::members(&self.conn)
     }
 
+    /// Where a member's picture is on disk (ADR 047): only a hash a live member names
+    /// resolves, never any other file of the store.
+    pub fn member_picture_path(&self, hash: &str) -> Result<std::path::PathBuf> {
+        let named: bool = self.conn.query_row(
+            "SELECT EXISTS (SELECT 1 FROM members WHERE picture = ?1 AND deleted_at IS NULL)",
+            [hash],
+            |r| r.get(0),
+        )?;
+        if !named {
+            return Err(Error::not_found("member picture", hash));
+        }
+        let path = self.files()?.path(hash)?;
+        if !path.is_file() {
+            return Err(Error::not_found("member picture file", hash));
+        }
+        Ok(path)
+    }
+
     /// Runs one command as an undoable batch.
     pub fn execute(&mut self, command: Command) -> Result<Changes> {
         self.execute_all(vec![command])
@@ -663,12 +681,14 @@ impl Store {
         Ok(path)
     }
 
-    /// Hashes named by live attachments whose content is missing (e.g. after importing
-    /// an export without its attachment folder).
+    /// Hashes named by live attachments and live members' pictures (ADR 047) whose content
+    /// is missing (e.g. after importing an export without its attachment folder).
     pub fn missing_files(&self) -> Result<Vec<String>> {
         let files = self.files()?;
         let mut stmt = self.conn.prepare(
-            "SELECT DISTINCT hash FROM attachments WHERE deleted_at IS NULL ORDER BY hash",
+            "SELECT hash FROM attachments WHERE deleted_at IS NULL \
+             UNION SELECT picture FROM members WHERE deleted_at IS NULL AND picture IS NOT NULL \
+             ORDER BY 1",
         )?;
         let hashes = stmt.query_map([], |r| r.get::<_, String>(0))?;
         let mut missing = Vec::new();
@@ -681,12 +701,14 @@ impl Store {
         Ok(missing)
     }
 
-    /// Whether a live attachment of a live task, meeting, note or board uses the content
-    /// with `hash`. A file only used by deleted attachments, or by attachments of deleted
-    /// tasks, meetings, notes and boards, can be purged.
+    /// Whether a live attachment of a live task, meeting, note or board, or a live
+    /// member's picture (ADR 047), uses the content with `hash`. A file only used by
+    /// deleted attachments, or by attachments of deleted tasks, meetings, notes and
+    /// boards, can be purged.
     pub fn file_in_use(&self, hash: &str) -> Result<bool> {
         Ok(self.conn.query_row(
-            "SELECT EXISTS (SELECT 1 FROM attachments a \
+            "SELECT EXISTS (SELECT 1 FROM members WHERE picture = ?1 AND deleted_at IS NULL) \
+             OR EXISTS (SELECT 1 FROM attachments a \
              LEFT JOIN tasks t ON t.id = a.task_id \
              LEFT JOIN meetings m ON m.id = a.meeting_id \
              LEFT JOIN notes n ON n.id = a.note_id \

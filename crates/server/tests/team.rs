@@ -344,6 +344,103 @@ fn team_attachments_move_through_the_team_routes() {
 }
 
 // ---------------------------------------------------------------------------------------
+// Member pictures (ADR 047)
+
+/// The first bytes of a WebP, then padding: the server reads only the magic bytes.
+fn webp(fill: u8) -> Vec<u8> {
+    let mut bytes = b"RIFF\x20\0\0\0WEBPVP8 ".to_vec();
+    bytes.extend(std::iter::repeat_n(fill, 64));
+    bytes
+}
+
+#[test]
+fn a_member_sets_their_picture_and_teammates_get_it() {
+    let t = team_server();
+    let ada = Client::new(&t.url, Some(t.ada.1.clone()));
+    let bob = Client::new(&t.url, Some(t.bob.1.clone()));
+    let member = ada.set_member_picture(&webp(1)).unwrap();
+    assert_eq!(member.id, t.ada.0);
+    let hash = member.picture.expect("a picture");
+
+    // Bob's device pulls the member and downloads the file, so it shows offline.
+    let bob_team = team_device(&t.bob.0);
+    let report = sync(&bob.team(), &bob_team).unwrap();
+    assert_eq!(report.files_down, 1);
+    {
+        let store = bob_team.lock().unwrap();
+        let members = store.members().unwrap();
+        let on_bob = members.iter().find(|m| m.id == t.ada.0).unwrap();
+        assert_eq!(on_bob.picture.as_deref(), Some(hash.as_str()));
+        assert!(store.member_picture_path(&hash).is_ok());
+    }
+
+    // The server keeps the picture through a rename (its reconcile rewrites members),
+    // and while a member's picture names it, a purge leaves the file.
+    t.state.tokens.rename_user(&t.ada.0, "Ada L.").unwrap();
+    t.state.reconcile_members().unwrap();
+    let team = t.state.team.as_ref().unwrap();
+    let renamed = team.store().members().unwrap();
+    let ada_member = renamed.iter().find(|m| m.id == t.ada.0).unwrap();
+    assert_eq!(ada_member.name, "Ada L.");
+    assert_eq!(ada_member.picture.as_deref(), Some(hash.as_str()));
+    assert!(!ada.team().delete_blob(&hash).unwrap());
+    assert!(team.store().files().unwrap().contains(&hash));
+
+    // Removed: back to initials, and the file may be purged.
+    let member = ada.remove_member_picture().unwrap();
+    assert_eq!(member.picture, None);
+    sync(&bob.team(), &bob_team).unwrap();
+    let store = bob_team.lock().unwrap();
+    assert!(store.members().unwrap().iter().all(|m| m.picture.is_none()));
+    drop(store);
+    assert!(ada.team().delete_blob(&hash).unwrap());
+}
+
+#[test]
+fn a_picture_must_be_a_small_image_of_a_member() {
+    let t = team_server();
+    let ada = Client::new(&t.url, Some(t.ada.1.clone()));
+    let refused = |e| matches!(e, ClientError::Http(400, _));
+    assert!(refused(ada.set_member_picture(b"<svg/>").unwrap_err()));
+    let mut big = webp(0);
+    big.resize(64 * 1024 + 1, 0);
+    assert!(matches!(
+        ada.set_member_picture(&big).unwrap_err(),
+        ClientError::Http(413, _)
+    ));
+    // Far over the limit: the body limit refuses it before the handler (the server may
+    // close the connection while the client is still sending).
+    big.resize(1024 * 1024, 0);
+    assert!(ada.set_member_picture(&big).is_err());
+    // Nobody pushes a member op, a picture included.
+    let device = team_device(&t.ada.0);
+    {
+        let mut store = device.lock().unwrap();
+        store
+            .execute(Command::CreateMember {
+                member: NewMember {
+                    id: t.ada.0.clone(),
+                    name: "Ada".into(),
+                    color: None,
+                },
+            })
+            .unwrap();
+    }
+    assert!(sync(&ada.team(), &device).is_err());
+    // Without a token, or with one of no member, there is no picture to set.
+    assert!(matches!(
+        Client::new(&t.url, None).set_member_picture(&webp(2)),
+        Err(ClientError::Unauthorized(_))
+    ));
+    let stranger = t.state.tokens.add("ci", Scope::Sync).unwrap();
+    assert!(matches!(
+        Client::new(&t.url, Some(stranger)).set_member_picture(&webp(2)),
+        Err(ClientError::Unauthorized(_))
+    ));
+    assert!(ada.set_member_picture(&webp(3)).is_ok());
+}
+
+// ---------------------------------------------------------------------------------------
 // Boards (ADR 043, W5)
 
 fn run(device: &Mutex<Store>, command: Command) -> Changes {

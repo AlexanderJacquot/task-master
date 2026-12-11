@@ -4,6 +4,28 @@ Running log for task-master. Read at the start of every session; update at the e
 
 ## Current milestone
 
+**Member pictures, ADR 047 accepted and built** (2026-12-11, branch `feat/member-pictures`,
+worktree `.claude/worktrees/member-pictures`, off `main` at 0.39.1; task `01a24122`).
+**Schema 28** (migration `0028_member_picture.sql`, `members.picture`, a file hash): the sync
+server must be updated with the desktops. ADR 048's `members.role` moves to migration 29.
+Started by an agent session on the task, so ADR 047 was taken as approved; its open questions
+were answered in the ADR (only the member sets their picture; 64 KB). Core: `Member.picture`,
+`MemberChange::Picture` (a hash or none); a live member's picture counts as in use (never
+purged) and as wanted by sync (`missing_files`); `Store::member_picture_path` serves only a
+hash a live member names; `image_mime` reads WebP/PNG/JPEG magic bytes. Server:
+`PUT /team/members/me/picture` takes the image (at most 64 KB), stores it with the team's
+files and writes the member; `DELETE` removes it (`crates/server/src/pictures.rs`). Client
+`set_member_picture` / `remove_member_picture`. Desktop: IPC `set_member_picture` (sends,
+keeps the file here, then runs a team round), `tm://localhost/member-picture/<hash>`;
+`MemberAvatar` draws the picture over the initials and falls back to them (retry after 5 s,
+15 s, 1 min, 5 min while the file has not arrived); Settings → Sync, under the team line:
+add, change, remove (`MemberPicture.tsx`, the image's middle square at 128 px, WebP or JPEG
+where WebKit cannot encode WebP, `lib/picture.ts`). Not done: whiteboard canvas cards keep
+initials (`boards/engine/card.ts`). Settings → Files names a picture's file "Picture of <name>" and does not count it as unused. Checked: fmt, clippy on the workspace, cargo test (42
+suites, 645 passed; 5 core and 2 server tests for pictures), biome, tsc, Vitest (1,098).
+**Not tried** in the Tauri app, against a real server, or with WebKit's canvas encoding
+(the picture pipeline is only covered up to the canvas in jsdom).
+
 **Release 0.39.1** (2026-12-10, on `main`, tag `v0.39.1`; notes `docs/releases/0.39.1.md`):
 the system trust store for HTTPS (ADR 050), merged from `feat/jira-sync`. Schema 27,
 unchanged; no server change since 0.39.0.

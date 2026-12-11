@@ -326,6 +326,22 @@ impl Client {
         self.post_json("/share/links", new)
     }
 
+    /// `PUT /team/members/me/picture` (ADR 047): sets the signed-in member's picture to
+    /// `bytes` (a WebP, PNG or JPEG of at most 64 KB). The member op and the file reach this
+    /// device with the next sync of the team space.
+    pub fn set_member_picture(&self, bytes: &[u8]) -> Result<taskmaster_core::Member> {
+        let req = self
+            .auth(self.agent.put(self.url("/team/members/me/picture")))
+            .header("content-type", "application/octet-stream");
+        Self::read_json(self.check(req.send(bytes))?)
+    }
+
+    /// `DELETE /team/members/me/picture`: the member shows their initials again.
+    pub fn remove_member_picture(&self) -> Result<taskmaster_core::Member> {
+        let req = self.auth(self.agent.delete(self.url("/team/members/me/picture")));
+        Self::read_json(self.check(req.call())?)
+    }
+
     /// Revokes a share link: it stops opening at once, and open pages stop following.
     pub fn revoke_share_link(&self, id: &str) -> Result<()> {
         let req = self.auth(self.agent.delete(self.url(&format!("/share/links/{id}"))));

@@ -349,6 +349,8 @@ pub struct NewMember {
 pub enum MemberChange {
     Name(String),
     Color(Option<String>),
+    /// The hash of a picture the server holds (ADR 047); `None` removes it.
+    Picture(Option<String>),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -2803,6 +2805,7 @@ fn create_member(b: &mut Batch<'_, '_>, n: NewMember) -> Result<()> {
             json!({
                 "name": name,
                 "color": n.color,
+                "picture": null,
                 "created_at": now,
                 "updated_at": now,
                 "deleted_at": null,
@@ -2826,6 +2829,16 @@ fn update_member(b: &mut Batch<'_, '_>, id: &str, changes: Vec<MemberChange>) ->
             MemberChange::Color(color) => {
                 if color != member.color {
                     patch.insert("color".into(), json!(color));
+                }
+            }
+            MemberChange::Picture(picture) => {
+                if let Some(hash) = &picture
+                    && !files::is_hash(hash)
+                {
+                    return Err(Error::invalid(format!("'{hash}' is not a file hash")));
+                }
+                if picture != member.picture {
+                    patch.insert("picture".into(), json!(picture));
                 }
             }
         }

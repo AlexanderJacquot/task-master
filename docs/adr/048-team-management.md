@@ -47,7 +47,7 @@ the last one.
 
 - `server.sqlite`: `users` gains `role TEXT NOT NULL DEFAULT 'member'`
   (`admin | member | viewer`). The server is the authority; every check below reads it.
-- The team space: the `members` entity gains `role` (migration 27, a plain column, `member`
+- The team space: the `members` entity gains `role` (migration 29: 27 went to Jira, ADR 049, and 28 to member pictures, ADR 047; a plain column, `member`
   for existing rows), written by `reconcile_members` like the name and color, so every
   device knows everyone's role offline. Clients still may not push member ops.
 - `/info` gains `team.me.role`, so the desktop knows its own rights before the first pull.
@@ -193,7 +193,7 @@ New IPC commands, on the injected `SyncApi` like the share-link ones (ADR 046):
 1. **M1 Server**: `users.role`, `invites`, admin routes, `/team/join`, push and live
    checks, CLI; end-to-end tests in `crates/server` (viewer refused, last admin kept,
    invite redeemed once, expired invite refused).
-2. **M2 Core**: migration 27 (`members.role`), `reconcile_members` writes it; tests on
+2. **M2 Core**: migration 29 (`members.role`), `reconcile_members` writes it; tests on
    in-memory SQLite; bindings regenerated.
 3. **M3 Desktop**: Settings → Team (people, invites, add a device), Settings → Sync "Join
    with an invite link", read-only team UI for viewers; Vitest component tests.

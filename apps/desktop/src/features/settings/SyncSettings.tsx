@@ -8,6 +8,7 @@ import { formatAgo } from "../../lib/dates";
 import { settingsApi } from "../../lib/settingsApi";
 import type { ConfigView, JoinMode, SyncStatus } from "../../lib/types";
 import { useApi } from "../../store/context";
+import { MemberPicture } from "./MemberPicture";
 import { frequencyOptions, Section } from "./SettingsPage";
 
 /** Loaded once this device syncs: most never share a board by link. */
@@ -160,6 +161,7 @@ export function SyncSettings() {
                 )}
               </p>
             )}
+            {status.team?.me && status.joined && <MemberPicture me={status.team.me} />}
 
             {needsCredentials && (
               <>

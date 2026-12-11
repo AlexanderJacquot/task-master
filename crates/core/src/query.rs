@@ -610,13 +610,14 @@ fn member_row(r: &Row<'_>) -> rusqlite::Result<crate::model::Member> {
         id: r.get(0)?,
         name: r.get(1)?,
         color: r.get(2)?,
-        created_at: r.get(3)?,
-        updated_at: r.get(4)?,
-        deleted_at: r.get(5)?,
+        picture: r.get(3)?,
+        created_at: r.get(4)?,
+        updated_at: r.get(5)?,
+        deleted_at: r.get(6)?,
     })
 }
 
-const MEMBER_COLS: &str = "id, name, color, created_at, updated_at, deleted_at";
+const MEMBER_COLS: &str = "id, name, color, picture, created_at, updated_at, deleted_at";
 const COMMENT_COLS: &str = "c.id, c.task_id, c.body, c.author_id, c.created_at, c.updated_at, \
     c.deleted_at";
 

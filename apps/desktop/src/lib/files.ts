@@ -2,13 +2,16 @@
 // attachment folder, the sync server's, and the attachments that use each file.
 
 import type { BlobList, StoredFileInfo } from "../bindings";
-import type { Attachment, Board, Meeting, Note, Task } from "./types";
+import type { Attachment, Board, Meeting, Member, Note, Task } from "./types";
 
 export type FileRow = {
   hash: string;
   size: number;
-  /** The first attachment's name, or the hash's start for a file nothing uses. */
+  /** The first attachment's name, a member's picture, or the hash's start for a file
+   * nothing uses. */
   name: string;
+  /** A team member's picture (ADR 047): in use, though no attachment holds it. */
+  picture: boolean;
   /** Live attachments of live tasks, meetings, notes and boards using it (several when the same file was
    * attached twice). */
   attachments: Attachment[];
@@ -39,7 +42,14 @@ export type FilesInput = {
   meetings?: Record<string, Meeting>;
   notes?: Record<string, Note>;
   boards?: Record<string, Board>;
+  /** Live members of the team space, whose pictures are in use. */
+  members?: Record<string, Member>;
 };
+
+/** Whether nothing uses the file: no live attachment and no member's picture. */
+export function isUnused(row: FileRow): boolean {
+  return row.attachments.length === 0 && !row.picture;
+}
 
 export function fileRows({
   local,
@@ -49,7 +59,10 @@ export function fileRows({
   meetings = {},
   notes = {},
   boards = {},
+  members = {},
 }: FilesInput): FileRow[] {
+  const pictureOf = new Map<string, string>();
+  for (const m of Object.values(members)) if (m.picture) pictureOf.set(m.picture, m.name);
   const localBy = new Map(local.map((f) => [f.hash, f]));
   const serverBy = new Map((server?.files ?? []).map((f) => [f.hash, f]));
   const purged = new Set(server?.purged ?? []);
@@ -82,12 +95,16 @@ export function fileRows({
     const mine = localBy.get(hash);
     const theirs = serverBy.get(hash);
     // Purged and unused: the tombstone means it is on its way out everywhere.
-    if (!used.length && purged.has(hash) && !mine) continue;
+    const pictured = pictureOf.get(hash);
+    if (!used.length && pictured === undefined && purged.has(hash) && !mine) continue;
     const first = used[0];
     rows.push({
       hash,
       size: mine?.size ?? theirs?.size ?? first?.size ?? 0,
-      name: first?.name ?? `Unused file ${hash.slice(0, 8)}`,
+      name:
+        first?.name ??
+        (pictured !== undefined ? `Picture of ${pictured}` : `Unused file ${hash.slice(0, 8)}`),
+      picture: pictured !== undefined,
       attachments: used,
       task: first?.task_id ? (tasks[first.task_id] ?? null) : null,
       meeting: first?.meeting_id ? (meetings[first.meeting_id] ?? null) : null,
@@ -118,7 +135,7 @@ const DAY = 24 * 3600 * 1000;
 export function filterFiles(rows: FileRow[], filter: FileFilter, now: number): FileRow[] {
   return rows.filter(
     (r) =>
-      (!filter.unusedOnly || r.attachments.length === 0) &&
+      (!filter.unusedOnly || isUnused(r)) &&
       (!filter.olderThanDays || r.addedAt < now - filter.olderThanDays * DAY) &&
       (!filter.largerThan || r.size > filter.largerThan),
   );
@@ -137,7 +154,7 @@ export type FileTotals = {
   device: number;
   /** `null` when the server's files are unknown. */
   server: number | null;
-  /** Content no live attachment uses, on this device or the server. */
+  /** Content no live attachment or member's picture uses, on this device or the server. */
   unused: number;
   unusedCount: number;
 };
@@ -148,7 +165,7 @@ export function fileTotals(rows: FileRow[], server: BlobList | null): FileTotals
   let unusedCount = 0;
   for (const r of rows) {
     if (r.onDevice) device += r.size;
-    if (!r.attachments.length) {
+    if (isUnused(r)) {
       unused += r.size;
       unusedCount += 1;
     }

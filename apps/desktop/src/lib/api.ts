@@ -32,6 +32,7 @@ import type {
   JoinMode,
   LiveUpdate,
   McpSetup,
+  Member,
   NoteHit,
   Notice,
   PlanUsage,
@@ -233,6 +234,11 @@ export interface SyncApi {
   /** Makes a link; its token and URL come back this once. */
   createShareLink(link: NewShareLink): Promise<IssuedShareLink>;
   revokeShareLink(id: string): Promise<null>;
+  /**
+   * Sets the signed-in member's picture (ADR 047): the image's bytes, or `null` to remove
+   * it. The server writes the member; the team round that follows brings it here.
+   */
+  setMemberPicture?(bytes: Uint8Array | null): Promise<Member>;
 }
 
 export const tauriSync: SyncApi = {
@@ -247,6 +253,7 @@ export const tauriSync: SyncApi = {
   shareLinks: (boardId) => unwrap(commands.shareLinks(boardId)),
   createShareLink: (link) => unwrap(commands.createShareLink(link)),
   revokeShareLink: (id) => unwrap(commands.revokeShareLink(id)),
+  setMemberPicture: (bytes) => unwrap(commands.setMemberPicture(bytes ? Array.from(bytes) : null)),
 };
 
 /**
@@ -354,6 +361,8 @@ export interface FilesApi {
   pickFiles(): Promise<string[]>;
   /** URL the webview loads the attachment from. */
   url(id: string): string;
+  /** URL of a team member's picture, by its hash (ADR 047); 404 until its file arrives. */
+  pictureUrl?(hash: string): string;
 }
 
 export const tauriFiles: FilesApi = {
@@ -377,6 +386,7 @@ export const tauriFiles: FilesApi = {
     return Array.isArray(picked) ? picked : [picked];
   },
   url: (id) => convertFileSrc(id, "tm"),
+  pictureUrl: (hash) => convertFileSrc(`member-picture/${hash}`, "tm"),
 };
 
 export const tauriApi: Api = {

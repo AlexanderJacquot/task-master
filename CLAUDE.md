@@ -13,7 +13,8 @@ The full plan is in docs/plan.md. Architecture decisions are in docs/adr/.
   task_activity, parse_capture), settings/backup/export/import commands (ADR 007), and
   attachment content in/out (store_file, store_data, open/save_attachment, open_url,
   files_overview, purge_files; the `tm:` protocol serves files by attachment id; ADR 011,
-  ADR 023), and agent sessions, which run a
+  ADR 023), team member pictures (`set_member_picture` asks the server to set or remove
+  one; `tm://localhost/member-picture/<hash>` serves it; ADR 047), and agent sessions, which run a
   process the core cannot own (agent_start/send/cancel/open_terminal/open_desktop/live, agent_brief,
   agent_notes, agent settings, Claude plan usage, project folders and their git state; ADR 017;
   scan_terminal_sessions reads Claude Code's transcripts, ADR 028),
