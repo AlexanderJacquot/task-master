@@ -93,9 +93,6 @@ jobs:
           - platform: macos-latest
             args: --target aarch64-apple-darwin
             target: aarch64-apple-darwin
-          - platform: macos-latest
-            args: --target x86_64-apple-darwin
-            target: x86_64-apple-darwin
     runs-on: ${{ matrix.platform }}
     env:
       # Windows code signing (ADR 036): on once the SignPath project is approved and its
