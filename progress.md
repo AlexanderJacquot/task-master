@@ -4,6 +4,26 @@ Running log for task-master. Read at the start of every session; update at the e
 
 ## Current milestone
 
+**Jira refusing descriptions, fixed in the converter** (2026-12-10, branch `fix/jira-adf-normalize`, off `main` at 0.39.1).
+Jira refused a whole description when the markdown nested what ADF does not allow, mostly
+dashed lines: a rule in a list item or quote (`- item\n\n  ---`, `1. ---`, `> ---`), a
+heading there (`- # x`, an underlined `Title\n---` in an item), a quote in a quote, a list
+item opening on a nested list (`- - x`, `- ` then `  - sub`), a task list in a quote, and
+`**`code`**` (ADF's `code` mark takes only `link`). `adf::from_markdown` now ends with a
+`normalize` pass that rewrites the tree into what ADF allows where each block sits, keeping
+the text: a nested rule becomes the text `———` (`---` would read back as a rule), a nested
+heading bold text, a nested quote its content, a quoted task list bullets with `[ ]`/`[x]`.
+It also adds a paragraph before a list item's nested list, gives each mark once (`code` keeps
+only `link`), drops empty text and control characters, and makes every `localId` unique.
+Parser fixes: `Title\n---` / `Title\n===` are headings, as the editor preview shows them;
+`- - -` inside a list is a rule; `- [ ] ---` keeps its text. Summaries are sent on one line,
+at most 255 characters. Tests: 42 awkward inputs checked against a validator written from the
+ADF schema and for a stable round trip. The same outputs were also checked against Atlassian's
+published JSON schema (`@atlaskit/adf-schema` full.json, outside the repo): all valid; the old
+outputs fail it. **Not tried** against a real Jira site. A description Jira refused before is
+not sent again until the task's description is edited (a field refused by name is taken as sent).
+Checked: fmt, clippy on the workspace, cargo test (41 suites, 642 passed); no frontend change.
+
 **Release 0.39.1** (2026-12-10, on `main`, tag `v0.39.1`; notes `docs/releases/0.39.1.md`):
 the system trust store for HTTPS (ADR 050), merged from `feat/jira-sync`. Schema 27,
 unchanged; no server change since 0.39.0.
