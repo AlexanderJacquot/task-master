@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { BlobList, StoredFileInfo } from "../bindings";
 import { attachment, board, meeting, note, task } from "../test/fixtures";
-import { fileRows, fileTotals, filterFiles, sortFiles } from "./files";
+import { fileRows, fileTotals, filterFiles, isUnused, NO_FILTER, sortFiles } from "./files";
 
 const A = "a".repeat(64);
 const B = "b".repeat(64);
@@ -61,6 +61,26 @@ describe("files overview", () => {
       ["sketch.png", "Plans", 1],
     ]);
     expect(fileRows(input)[0]?.attachments).toEqual([]);
+  });
+
+  it("names a member's picture, which is not unused", () => {
+    const ada = {
+      id: "m1",
+      name: "Ada",
+      color: null,
+      picture: A,
+      created_at: 1,
+      updated_at: 1,
+      deleted_at: null,
+    };
+    const input = { local: [local(A, 10, 1)], server: null, attachments: [], tasks: {} };
+    const rows = fileRows({ ...input, members: { m1: ada } });
+    expect(rows.map((r) => [r.name, r.picture, isUnused(r)])).toEqual([
+      ["Picture of Ada", true, false],
+    ]);
+    expect(fileTotals(rows, null).unusedCount).toBe(0);
+    expect(filterFiles(rows, { ...NO_FILTER, unusedOnly: true }, 0)).toEqual([]);
+    expect(isUnused(fileRows(input)[0] as (typeof rows)[0])).toBe(true);
   });
 
   it("joins duplicate attachments with device and server content, including missing content", () => {

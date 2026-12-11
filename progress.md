@@ -21,8 +21,8 @@ keeps the file here, then runs a team round), `tm://localhost/member-picture/<ha
 15 s, 1 min, 5 min while the file has not arrived); Settings → Sync, under the team line:
 add, change, remove (`MemberPicture.tsx`, the image's middle square at 128 px, WebP or JPEG
 where WebKit cannot encode WebP, `lib/picture.ts`). Not done: whiteboard canvas cards keep
-initials (`boards/engine/card.ts`). Checked: fmt, clippy on the workspace, cargo test (42
-suites, 645 passed; 5 core and 2 server tests for pictures), biome, tsc, Vitest (1,097).
+initials (`boards/engine/card.ts`). Settings → Files names a picture's file "Picture of <name>" and does not count it as unused. Checked: fmt, clippy on the workspace, cargo test (42
+suites, 645 passed; 5 core and 2 server tests for pictures), biome, tsc, Vitest (1,098).
 **Not tried** in the Tauri app, against a real server, or with WebKit's canvas encoding
 (the picture pipeline is only covered up to the canvas in jsdom).
 

@@ -376,8 +376,13 @@ fn a_member_sets_their_picture_and_teammates_get_it() {
 
     // The server keeps the picture through a rename (its reconcile rewrites members),
     // and while a member's picture names it, a purge leaves the file.
+    t.state.tokens.rename_user(&t.ada.0, "Ada L.").unwrap();
     t.state.reconcile_members().unwrap();
     let team = t.state.team.as_ref().unwrap();
+    let renamed = team.store().members().unwrap();
+    let ada_member = renamed.iter().find(|m| m.id == t.ada.0).unwrap();
+    assert_eq!(ada_member.name, "Ada L.");
+    assert_eq!(ada_member.picture.as_deref(), Some(hash.as_str()));
     assert!(!ada.team().delete_blob(&hash).unwrap());
     assert!(team.store().files().unwrap().contains(&hash));
 
