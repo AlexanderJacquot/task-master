@@ -6,6 +6,11 @@
 //! strong, emphasis, strike, code and links. Jira-only nodes come out as readable text:
 //! mentions as `@Name`, cards as their URL, panels as quotes, media as nothing. The merge
 //! stores each side's own form (`jira_links.base`), so a lossy round trip never loops.
+//!
+//! Markdown nests what ADF refuses (a rule or heading in a list item or quote, a list item
+//! opening on a nested list, `**`code`**`), and Jira then refuses the whole description.
+//! [`from_markdown`] therefore ends by rewriting the document into what ADF allows where
+//! each block sits, keeping the text (see `normalize`).
 
 use serde_json::{Map, Value, json};
 
@@ -327,14 +332,252 @@ fn escape(text: &str) -> String {
 // ---------------------------------------------------------------------------------------
 // markdown → ADF
 
-/// An ADF document for a markdown description; `None` for an empty one.
+/// An ADF document for a markdown description; `None` for an empty one. Always one Jira
+/// accepts: markdown nests what ADF does not (see [`normalize`]).
 pub fn from_markdown(markdown: &str) -> Option<Value> {
     let lines: Vec<&str> = markdown.lines().collect();
-    let content = parse_blocks(&lines);
+    let content = normalize(&parse_blocks(&lines));
     if content.is_empty() {
         return None;
     }
     Some(json!({ "type": "doc", "version": 1, "content": content }))
+}
+
+// ---------------------------------------------------------------------------------------
+// What Jira accepts
+
+/// The container blocks sit in. Jira refuses a whole description when one block sits
+/// where ADF's schema does not allow it, and markdown allows nearly anything anywhere.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Within {
+    Doc,
+    /// A list item: paragraphs, lists, task lists and code, starting with a paragraph or code.
+    ListItem,
+    /// A quote: paragraphs, bullet and numbered lists, and code.
+    Quote,
+}
+
+/// Rewrites parsed blocks into what ADF allows where they sit, keeping their text: a rule
+/// in a list item or quote becomes the text `———`, a heading there bold text, a quote in a
+/// quote or list item its content, a task list in a quote a bullet list with `[ ]` / `[x]`.
+/// Marks Jira refuses together are dropped (`code` takes only `link`; no mark twice), empty
+/// text and control characters go, and every `localId` is unique.
+fn normalize(blocks: &[Value]) -> Vec<Value> {
+    let mut ids = 0;
+    normalize_blocks(blocks, Within::Doc, &mut ids)
+}
+
+fn normalize_blocks(blocks: &[Value], within: Within, ids: &mut u32) -> Vec<Value> {
+    let mut out = Vec::new();
+    for block in blocks {
+        match block.get("type").and_then(Value::as_str).unwrap_or("") {
+            "paragraph" => {
+                let inline = clean_inline(children(block), None);
+                if !inline.is_empty() {
+                    out.push(json!({ "type": "paragraph", "content": inline }));
+                }
+            }
+            "heading" if within == Within::Doc => {
+                let mut node = json!({ "type": "heading", "attrs": block["attrs"].clone() });
+                let inline = clean_inline(children(block), None);
+                if !inline.is_empty() {
+                    node["content"] = Value::Array(inline);
+                }
+                out.push(node);
+            }
+            "heading" => {
+                let inline = clean_inline(children(block), Some(&json!({ "type": "strong" })));
+                if !inline.is_empty() {
+                    out.push(json!({ "type": "paragraph", "content": inline }));
+                }
+            }
+            "rule" if within == Within::Doc => out.push(json!({ "type": "rule" })),
+            // Text markdown reads back as text (`- ---` would be a rule of its own).
+            "rule" => out.push(json!({ "type": "paragraph", "content": [
+                { "type": "text", "text": "———" }
+            ]})),
+            "codeBlock" => {
+                let text: String = children(block)
+                    .iter()
+                    .filter_map(|t| t.get("text").and_then(Value::as_str))
+                    .collect::<String>()
+                    .chars()
+                    .filter(|c| !c.is_control() || matches!(c, '\n' | '\t'))
+                    .collect();
+                let mut node = json!({ "type": "codeBlock" });
+                if let Some(attrs) = block.get("attrs") {
+                    node["attrs"] = attrs.clone();
+                }
+                if !text.is_empty() {
+                    node["content"] = json!([{ "type": "text", "text": text }]);
+                }
+                out.push(node);
+            }
+            "blockquote" if within == Within::Doc => {
+                let content = normalize_blocks(children(block), Within::Quote, ids);
+                if !content.is_empty() {
+                    out.push(json!({ "type": "blockquote", "content": content }));
+                }
+            }
+            "blockquote" => out.extend(normalize_blocks(children(block), within, ids)),
+            "bulletList" | "orderedList" => {
+                let items: Vec<Value> = children(block)
+                    .iter()
+                    .map(|item| list_item_node(children(item), ids))
+                    .collect();
+                if !items.is_empty() {
+                    let mut node = json!({ "type": block["type"].clone(), "content": items });
+                    if let Some(attrs) = block.get("attrs") {
+                        node["attrs"] = attrs.clone();
+                    }
+                    out.push(node);
+                }
+            }
+            "taskList" if within == Within::Quote => {
+                let items: Vec<Value> = task_items(block)
+                    .into_iter()
+                    .map(|(done, inline)| {
+                        let mut content = vec![json!({
+                            "type": "text", "text": if done { "[x] " } else { "[ ] " }
+                        })];
+                        content.extend(inline);
+                        list_item_node(&[json!({ "type": "paragraph", "content": content })], ids)
+                    })
+                    .collect();
+                if !items.is_empty() {
+                    out.push(json!({ "type": "bulletList", "content": items }));
+                }
+            }
+            "taskList" => {
+                if let Some(node) = task_list_node(block, ids) {
+                    out.push(node);
+                }
+            }
+            // Nothing else is parsed; kept out rather than risk a refusal.
+            _ => out.extend(normalize_blocks(children(block), within, ids)),
+        }
+    }
+    out
+}
+
+/// A list item for these blocks: never empty, and starting with a paragraph or code.
+fn list_item_node(blocks: &[Value], ids: &mut u32) -> Value {
+    let mut content = normalize_blocks(blocks, Within::ListItem, ids);
+    let starts_ok = content.first().is_some_and(|b| {
+        matches!(
+            b.get("type").and_then(Value::as_str),
+            Some("paragraph" | "codeBlock")
+        )
+    });
+    if !starts_ok {
+        content.insert(0, json!({ "type": "paragraph", "content": [] }));
+    }
+    json!({ "type": "listItem", "content": content })
+}
+
+/// The items of a task list, nested ones included: done, and their inline content.
+fn task_items(list: &Value) -> Vec<(bool, Vec<Value>)> {
+    let mut out = Vec::new();
+    for item in children(list) {
+        if item.get("type").and_then(Value::as_str) == Some("taskList") {
+            out.extend(task_items(item));
+        } else {
+            let done = attr(item, "state").and_then(Value::as_str) == Some("DONE");
+            out.push((done, clean_inline(children(item), None)));
+        }
+    }
+    out
+}
+
+fn task_list_node(list: &Value, ids: &mut u32) -> Option<Value> {
+    *ids += 1;
+    let list_id = format!("tasks-{ids}");
+    let mut items = Vec::new();
+    for item in children(list) {
+        if item.get("type").and_then(Value::as_str) == Some("taskList") {
+            items.extend(task_list_node(item, ids));
+            continue;
+        }
+        *ids += 1;
+        let state = if attr(item, "state").and_then(Value::as_str) == Some("DONE") {
+            "DONE"
+        } else {
+            "TODO"
+        };
+        let mut node = json!({ "type": "taskItem", "attrs": { "localId": format!("task-{ids}"), "state": state } });
+        let inline = clean_inline(children(item), None);
+        if !inline.is_empty() {
+            node["content"] = Value::Array(inline);
+        }
+        items.push(node);
+    }
+    (!items.is_empty())
+        .then(|| json!({ "type": "taskList", "attrs": { "localId": list_id }, "content": items }))
+}
+
+/// Inline content as Jira takes it, with `extra` added to every text's marks.
+fn clean_inline(nodes: &[Value], extra: Option<&Value>) -> Vec<Value> {
+    let mut out = Vec::new();
+    for node in nodes {
+        match node.get("type").and_then(Value::as_str).unwrap_or("") {
+            "text" => {
+                let text: String = node
+                    .get("text")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .chars()
+                    .filter(|c| !c.is_control() || *c == '\t')
+                    .collect();
+                if text.is_empty() {
+                    continue;
+                }
+                let marks: Vec<Value> = node
+                    .get("marks")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                    .chain(extra)
+                    .cloned()
+                    .collect();
+                out.push(text_node(&text, &clean_marks(marks)));
+            }
+            "hardBreak" => out.push(json!({ "type": "hardBreak" })),
+            _ => out.extend(clean_inline(children(node), extra)),
+        }
+    }
+    // Line breaks around nothing (a line of control characters only) go too.
+    let is_break = |n: &Value| n.get("type").and_then(Value::as_str) == Some("hardBreak");
+    while out.first().is_some_and(is_break) {
+        out.remove(0);
+    }
+    while out.last().is_some_and(is_break) {
+        out.pop();
+    }
+    merge_texts(out)
+}
+
+/// Each mark once (the outermost); with `code`, only `link` besides.
+fn clean_marks(marks: Vec<Value>) -> Vec<Value> {
+    let kind = |m: &Value| {
+        m.get("type")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_owned()
+    };
+    let mut seen = Vec::new();
+    let mut out: Vec<Value> = marks
+        .into_iter()
+        .filter(|m| {
+            let k = kind(m);
+            let fresh = !seen.contains(&k);
+            seen.push(k);
+            fresh
+        })
+        .collect();
+    if out.iter().any(|m| kind(m) == "code") {
+        out.retain(|m| matches!(kind(m).as_str(), "code" | "link"));
+    }
+    out
 }
 
 fn indent_of(line: &str) -> usize {
@@ -347,6 +590,20 @@ fn is_rule(line: &str) -> bool {
         && (t.chars().all(|c| c == '-')
             || t.chars().all(|c| c == '*')
             || t.chars().all(|c| c == '_'))
+}
+
+/// A setext underline (`===` or `---`, nothing else on the line): the heading level it
+/// gives the paragraph above it.
+fn setext(line: &str) -> Option<u64> {
+    if indent_of(line) > 3 {
+        return None;
+    }
+    let t = line.trim();
+    let first = t.chars().next()?;
+    if !matches!(first, '=' | '-') || !t.chars().all(|c| c == first) {
+        return None;
+    }
+    Some(if first == '=' { 1 } else { 2 })
 }
 
 fn heading(line: &str) -> Option<(usize, &str)> {
@@ -476,9 +733,28 @@ fn parse_blocks(lines: &[&str]) -> Vec<Value> {
         // A paragraph: lines up to a blank one or another block; line breaks kept.
         let mut para = vec![line.trim()];
         i += 1;
-        while i < lines.len() && !lines[i].trim().is_empty() && !starts_block(lines[i]) {
+        while i < lines.len()
+            && !lines[i].trim().is_empty()
+            && setext(lines[i]).is_none()
+            && !starts_block(lines[i])
+        {
             para.push(lines[i].trim());
             i += 1;
+        }
+        // Underlined by `===` or `---`: a heading, as the editor's preview shows it.
+        if let Some(level) = lines.get(i).and_then(|l| setext(l)) {
+            let text: Vec<&str> = para
+                .iter()
+                .map(|l| l.strip_suffix('\\').unwrap_or(l).trim_end())
+                .collect();
+            let mut node = json!({ "type": "heading", "attrs": { "level": level } });
+            let inline = parse_inline(&text.join(" "));
+            if !inline.is_empty() {
+                node["content"] = Value::Array(inline);
+            }
+            out.push(node);
+            i += 1;
+            continue;
         }
         let mut content = Vec::new();
         for (n, l) in para.iter().enumerate() {
@@ -522,7 +798,8 @@ fn parse_list(lines: &[&str], start: usize, indent: usize) -> (Value, usize) {
                 _ => break,
             }
         }
-        if indent_of(line) < indent {
+        // `- - -` is a rule, not an item.
+        if indent_of(line) < indent || is_rule(line) {
             break;
         }
         let Some((o, t, text)) = list_item(line).filter(|_| indent_of(line) == indent) else {
@@ -567,11 +844,11 @@ fn parse_list(lines: &[&str], start: usize, indent: usize) -> (Value, usize) {
         let refs: Vec<&str> = body.iter().map(String::as_str).collect();
         let blocks = parse_blocks(&refs);
         let item = if kind == "taskList" {
+            // A task item holds one line of text: `- [ ] ---` is the text `---`.
             let inline: Vec<Value> = blocks
                 .first()
                 .filter(|b| b.get("type").and_then(Value::as_str) == Some("paragraph"))
-                .map(|b| children(b).to_vec())
-                .unwrap_or_default();
+                .map_or_else(|| parse_inline(text), |b| children(b).to_vec());
             let mut item = Map::new();
             item.insert("type".into(), json!("taskItem"));
             item.insert(
@@ -823,6 +1100,7 @@ mod tests {
     #[test]
     fn empty_is_none() {
         assert_eq!(from_markdown(""), None);
+        assert_eq!(from_markdown("\u{7}\n\u{0}"), None);
         assert_eq!(from_markdown("\n\n  \n"), None);
         assert_eq!(to_markdown(&Value::Null), "");
     }
@@ -876,6 +1154,182 @@ mod tests {
             "Ask @Ada about <https://x.atlassian.net/browse/DATA-1>\n\n> Heads up\n\n\
              | A | B |\n| --- | --- |\n| 1 | 2 |"
         );
+    }
+
+    /// What Jira's ADF schema refuses, written out from it apart from [`normalize`]: the
+    /// blocks each container takes, a list item's first block, mark combinations, empty
+    /// text, and `localId`s used twice. Returns the first problem.
+    fn refusal(doc: &Value) -> Option<String> {
+        fn kind(n: &Value) -> &str {
+            n.get("type").and_then(Value::as_str).unwrap_or("?")
+        }
+        fn check(n: &Value, ids: &mut Vec<String>) -> Result<(), String> {
+            let k = kind(n);
+            let allowed: &[&str] = match k {
+                "doc" => &[
+                    "paragraph",
+                    "heading",
+                    "bulletList",
+                    "orderedList",
+                    "taskList",
+                    "codeBlock",
+                    "blockquote",
+                    "rule",
+                ],
+                "listItem" => &[
+                    "paragraph",
+                    "bulletList",
+                    "orderedList",
+                    "taskList",
+                    "codeBlock",
+                ],
+                "blockquote" => &["paragraph", "bulletList", "orderedList", "codeBlock"],
+                "bulletList" | "orderedList" => &["listItem"],
+                "taskList" => &["taskItem", "taskList"],
+                "paragraph" | "heading" | "taskItem" => &["text", "hardBreak"],
+                "codeBlock" => &["text"],
+                "text" | "hardBreak" | "rule" => &[],
+                _ => return Err(format!("unknown node {k}")),
+            };
+            let content = children(n);
+            if let Some(bad) = content.iter().find(|c| !allowed.contains(&kind(c))) {
+                return Err(format!("{} in {k}", kind(bad)));
+            }
+            if matches!(
+                k,
+                "bulletList" | "orderedList" | "taskList" | "listItem" | "blockquote"
+            ) && content.is_empty()
+            {
+                return Err(format!("empty {k}"));
+            }
+            if k == "listItem" && !matches!(kind(&content[0]), "paragraph" | "codeBlock") {
+                return Err(format!("listItem starting with {}", kind(&content[0])));
+            }
+            if matches!(k, "taskList" | "taskItem") {
+                let id = attr(n, "localId").and_then(Value::as_str).unwrap_or("");
+                if id.is_empty() || ids.iter().any(|i| i == id) {
+                    return Err(format!("{k} localId {id:?} missing or used twice"));
+                }
+                ids.push(id.to_owned());
+            }
+            if k == "text" {
+                let text = n.get("text").and_then(Value::as_str).unwrap_or("");
+                if text.is_empty() {
+                    return Err("empty text".into());
+                }
+                let marks: Vec<&str> = n
+                    .get("marks")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                    .map(kind)
+                    .collect();
+                for (i, m) in marks.iter().enumerate() {
+                    if marks[..i].contains(m) {
+                        return Err(format!("mark {m} twice on {text:?}"));
+                    }
+                }
+                if marks.contains(&"code") && marks.iter().any(|m| !matches!(*m, "code" | "link")) {
+                    return Err(format!("code with {marks:?} on {text:?}"));
+                }
+            }
+            content.iter().try_for_each(|c| check(c, ids))
+        }
+        check(doc, &mut Vec::new()).err()
+    }
+
+    /// Markdown that nests what ADF does not, or marks Jira refuses together.
+    const AWKWARD: &[&str] = &[
+        "- item\n  ---",
+        "- item\n\n  ***\n\n  after",
+        "1. ---",
+        "* ---",
+        "+ - - -",
+        "- a\n- - -\n- b",
+        "- Title\n  -----",
+        "- Title\n  =====",
+        "> quote\n> ---",
+        "> Title\n> ---",
+        "> # Heading\n> text",
+        "> > nested\n> > twice",
+        "- > quoted in a list",
+        "- # heading in a list",
+        "- - nested first",
+        "- \n  - sub",
+        "1. \n   1. sub",
+        "- [ ] ---",
+        "- [ ] # not a heading",
+        "> - [ ] task\n> - [x] done",
+        "- [ ] one\n\n- [ ] two",
+        "- [ ] a\n\n---\n\n- [ ] b",
+        "- item\n  - [ ] sub task",
+        "**`code`**",
+        "~~*`code`*~~",
+        "[**`x`**](https://example.com)",
+        "**a **b** c**",
+        "[a [b](https://b.c)](https://a.b)",
+        "# **Bold** heading",
+        "Title\n---\nmore",
+        "Title\n===",
+        "Two\nlines\n---",
+        "Thanks\n-- \nAlex",
+        "---\ntitle: front matter\n---",
+        "| A | B |\n| --- | --- |\n| 1 | 2 |",
+        "a\u{0}b\u{7}c\rd",
+        "- \u{7}",
+        "```\nkeep\ttabs\u{0}\n```",
+        "> ```\n> code in a quote\n> ```",
+        "- ```\n  code first in an item\n  ```",
+        "> 1. ---\n> 2. # h",
+        "- a\n  > - [ ] deep\n  >   ---",
+    ];
+
+    #[test]
+    fn jira_takes_whatever_markdown_holds() {
+        for md in AWKWARD {
+            let doc = from_markdown(md).expect("not empty");
+            assert_eq!(refusal(&doc), None, "{md:?} → {doc}");
+        }
+    }
+
+    #[test]
+    fn what_jira_was_sent_reads_back_the_same() {
+        // Sent, read back from Jira and sent again: the same document, so a sync never
+        // changes the description back and forth.
+        for md in AWKWARD {
+            let doc = from_markdown(md).expect("not empty");
+            let again = from_markdown(&to_markdown(&doc)).expect("not empty");
+            assert_eq!(again, doc, "{md:?} → {}", to_markdown(&doc));
+        }
+    }
+
+    #[test]
+    fn nested_blocks_keep_their_text() {
+        let text = |md: &str| to_markdown(&from_markdown(md).unwrap());
+        assert_eq!(text("- item\n\n  ---"), "- item\n  \n  ———");
+        assert_eq!(text("- item\n  ---"), "- **item**");
+        assert_eq!(text("1. ---"), "1. ———");
+        assert_eq!(text("> quote\n>\n> ---"), "> quote\n>\n> ———");
+        assert_eq!(text("- # Heading"), "- **Heading**");
+        assert_eq!(text("> Title\n> ---"), "> **Title**");
+        assert_eq!(text("> > deep"), "> deep");
+        assert_eq!(
+            text("> - [ ] open\n> - [x] done"),
+            "> - \\[ \\] open\n> - \\[x\\] done"
+        );
+        assert_eq!(text("- [ ] ---"), "- [ ] ---");
+        assert_eq!(text("**`code`**"), "`code`");
+        assert_eq!(text("- \n  - sub"), "- \n  - sub");
+    }
+
+    #[test]
+    fn underlined_lines_are_headings() {
+        let text = |md: &str| to_markdown(&from_markdown(md).unwrap());
+        assert_eq!(text("Title\n---\nmore"), "## Title\n\nmore");
+        assert_eq!(text("Title\n==="), "# Title");
+        assert_eq!(text("Two\nlines\n--"), "## Two lines");
+        assert_eq!(text("Before\n\n---\n\nAfter"), "Before\n\n---\n\nAfter");
+        assert_eq!(text("- a\n- - -\n- b"), "- a\n\n---\n\n- b");
     }
 
     #[test]

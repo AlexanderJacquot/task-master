@@ -346,6 +346,21 @@ fn description_value(markdown: &str) -> Value {
     adf::from_markdown(markdown).unwrap_or(Value::Null)
 }
 
+/// A title as Jira takes a summary: one line (control characters, line breaks included,
+/// become spaces) of at most 255 characters.
+fn summary_value(title: &str) -> String {
+    let line: String = title
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    line.trim()
+        .chars()
+        .take(255)
+        .collect::<String>()
+        .trim_end()
+        .to_owned()
+}
+
 /// Whether Jira's refusal names one of these fields (not on the screen, a bad value).
 fn names_field(message: &str, fields: &[&str]) -> bool {
     let lower = message.to_ascii_lowercase();
@@ -472,7 +487,7 @@ impl JiraProvider for JiraCloud {
         let mut fields = Map::new();
         fields.insert("project".into(), json!({ "key": new.project_key }));
         fields.insert("issuetype".into(), json!({ "id": new.issue_type_id }));
-        fields.insert("summary".into(), json!(new.summary));
+        fields.insert("summary".into(), json!(summary_value(&new.summary)));
         if let Some(doc) = adf::from_markdown(&new.description) {
             fields.insert("description".into(), doc);
         }
@@ -514,7 +529,7 @@ impl JiraProvider for JiraCloud {
                 project_key: new.project_key.clone(),
                 key,
                 hierarchy_level: 0,
-                summary: new.summary.clone(),
+                summary: summary_value(&new.summary),
                 description: new.description.clone(),
                 description_lossy: false,
                 status: JiraStatus {
@@ -534,7 +549,7 @@ impl JiraProvider for JiraCloud {
     fn update(&mut self, id: &str, fields: &IssueFields) -> JiraResult<()> {
         let mut body = Map::new();
         if let Some(s) = &fields.summary {
-            body.insert("summary".into(), json!(s));
+            body.insert("summary".into(), json!(summary_value(s)));
         }
         if let Some(d) = &fields.description {
             body.insert("description".into(), description_value(d));
@@ -595,6 +610,13 @@ impl JiraProvider for JiraCloud {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn summaries_are_one_line_jira_takes() {
+        assert_eq!(summary_value("Load it"), "Load it");
+        assert_eq!(summary_value("  Load\nit\r\n now\t"), "Load it   now");
+        assert_eq!(summary_value(&"é".repeat(300)).chars().count(), 255);
+    }
 
     #[test]
     fn sites_are_normalized() {
