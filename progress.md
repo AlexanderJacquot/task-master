@@ -4,6 +4,14 @@ Running log for task-master. Read at the start of every session; update at the e
 
 ## Current milestone
 
+**No Intel Mac build, ADR 051** (2026-12-11, branch `chore/drop-intel-mac`, off `main` at
+0.39.1). The release builds macOS for Apple silicon only: the `x86_64-apple-darwin` matrix
+entry, CI's Intel `cargo check` and target, devenv's Intel target and the `darwin-x86_64`
+updater keys are gone (`updater-json.mjs` no longer requires it; a stray `_x64` bundle is
+ignored, test added). README and docs/release.md updated. **The next release's notes must
+say 0.39.1 is the last version for Intel Macs**: their update check will report an error,
+since `latest.json` has no entry for them.
+
 **Release 0.39.1** (2026-12-10, on `main`, tag `v0.39.1`; notes `docs/releases/0.39.1.md`):
 the system trust store for HTTPS (ADR 050), merged from `feat/jira-sync`. Schema 27,
 unchanged; no server change since 0.39.0.

@@ -92,7 +92,7 @@ Download the installer for your system from the
 | System     | File                                                                                 |
 | ---------- | ------------------------------------------------------------------------------------ |
 | Windows    | `…_x64-setup.exe` or `…_x64_en-US.msi`                                               |
-| macOS      | `…_aarch64.dmg` (Apple silicon) or `…_x64.dmg` (Intel)                               |
+| macOS      | `…_aarch64.dmg` (Apple silicon; Intel Macs stay on 0.39.1)                           |
 | Linux      | `.AppImage` (any distribution), `.deb` (Debian, Ubuntu) or `.rpm` (Fedora, openSUSE) |
 | Arch Linux | `yay -S task-master-bin` (or `paru`)                                                 |
 
