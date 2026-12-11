@@ -4,6 +4,13 @@ Running log for task-master. Read at the start of every session; update at the e
 
 ## Current milestone
 
+**Cmd+K jumps to every part of the app** (2026-12-11, branch `feat/cmdk-jump-to-apps`).
+The palette's Views now also list Lineage, Scribe, Agents, Team overview (with a team),
+Notes and Boards. Notes and Boards have no page of their own, so they open the note / board
+edited last (omitted when there is none). Note and board items match "notes" / "boards";
+"New note" no longer does, so "notes" + Enter jumps instead of writing a note. Checked:
+biome, tsc, Vitest (1,092). No Rust changed.
+
 **Release 0.39.1** (2026-12-10, on `main`, tag `v0.39.1`; notes `docs/releases/0.39.1.md`):
 the system trust store for HTTPS (ADR 050), merged from `feat/jira-sync`. Schema 27,
 unchanged; no server change since 0.39.0.

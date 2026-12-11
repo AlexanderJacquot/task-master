@@ -21,9 +21,19 @@ function clip(text: string, max = 56): string {
   return text.length > max ? `${text.slice(0, max - 1).trimEnd()}…` : text;
 }
 
+/** The item edited last, or undefined when there is none. */
+function latest<T extends { updated_at: number }>(items: T[]): T | undefined {
+  return items.reduce<T | undefined>(
+    (a, b) => (a && a.updated_at >= b.updated_at ? a : b),
+    undefined,
+  );
+}
+
 /**
- * Ctrl+K: jump to any view, project, epic, tag, task (full-text search over titles and
- * descriptions), note (titles and bodies), meeting or transcript line, or run an action. Arrow keys move, Enter runs, Escape closes.
+ * Ctrl+K (Cmd+K): jump to any view or part of the app (Scribe, Roadmap, Notes, Boards,
+ * Agents...), project, epic, tag, task (full-text search over titles and descriptions),
+ * note (titles and bodies), board, meeting or transcript line, or run an action. Arrow keys
+ * move, Enter runs, Escape closes.
  */
 export function CommandPalette({
   open,
@@ -52,6 +62,7 @@ export function CommandPalette({
   const [noteHits, setNoteHits] = useState<NoteHit[]>([]);
   const boards = useStoreState((s) => s.boards);
   const boardFolders = useStoreState((s) => s.board_folders);
+  const team = useStoreState((s) => s.team !== null);
   const [boardHits, setBoardHits] = useState<BoardHit[]>([]);
   const [active, setActive] = useState(0);
   const listRef = useRef<HTMLUListElement>(null);
@@ -126,7 +137,7 @@ export function CommandPalette({
         key: "action:note",
         group: "Actions",
         label: "New note",
-        keywords: "write page markdown notes",
+        keywords: "write page markdown",
         run: () => {
           close();
           void newNote();
@@ -181,11 +192,32 @@ export function CommandPalette({
       },
       { key: "view:all", group: "Views", label: "All tasks", hint: "g a", run: () => go("/all") },
       {
+        key: "view:lineage",
+        group: "Views",
+        label: "Lineage",
+        keywords: "dependencies prerequisites blocked graph",
+        run: () => go("/lineage"),
+      },
+      {
         key: "view:roadmap",
         group: "Views",
         label: "Roadmap",
         keywords: "gantt timeline plan schedule milestones",
         run: () => go("/roadmap"),
+      },
+      {
+        key: "view:scribe",
+        group: "Views",
+        label: "Scribe",
+        keywords: "meetings record recording transcribe transcripts",
+        run: () => go("/scribe"),
+      },
+      {
+        key: "view:agents",
+        group: "Views",
+        label: "Agents",
+        keywords: "claude sessions ai",
+        run: () => go("/agents"),
       },
       {
         key: "view:metrics",
@@ -203,6 +235,39 @@ export function CommandPalette({
         run: () => go("/settings"),
       },
     ];
+    // Notes and Boards have no page of their own (their trees live in the sidebar): going
+    // to them opens the one edited last.
+    const lastNote = latest(Object.values(notes));
+    if (lastNote) {
+      list.push({
+        key: "view:notes",
+        group: "Views",
+        label: "Notes",
+        hint: "last edited",
+        keywords: "pages markdown write",
+        run: () => go("/note/$noteId", { noteId: lastNote.id }),
+      });
+    }
+    const lastBoard = latest(Object.values(boards).filter((b) => !b.is_template));
+    if (lastBoard) {
+      list.push({
+        key: "view:boards",
+        group: "Views",
+        label: "Boards",
+        hint: "last edited",
+        keywords: "whiteboards canvas draw sketch",
+        run: () => go("/board/$boardId", { boardId: lastBoard.id }),
+      });
+    }
+    if (team) {
+      list.push({
+        key: "view:team",
+        group: "Views",
+        label: "Team overview",
+        keywords: "members shared",
+        run: () => go("/team"),
+      });
+    }
     for (const v of Object.values(views)) {
       list.push({
         key: `view:${v.id}`,
@@ -270,6 +335,7 @@ export function CommandPalette({
         group: "Notes",
         label: noteTitle(n),
         hint: snippet && snippet !== n.title ? clip(snippet) : folderName(n.folder_id),
+        keywords: "notes",
         run: () => go("/note/$noteId", { noteId: n.id }),
       });
     }
@@ -280,6 +346,7 @@ export function CommandPalette({
         group: "Notes",
         label: noteTitle(n),
         hint: folderName(n.folder_id),
+        keywords: "notes",
         run: () => go("/note/$noteId", { noteId: n.id }),
       });
     }
@@ -305,7 +372,7 @@ export function CommandPalette({
           b.folder_id && boardFolders[b.folder_id]
             ? folderPath(boardFolders, b.folder_id)
             : undefined,
-        keywords: "whiteboard",
+        keywords: "boards whiteboard",
         run: () => go("/board/$boardId", { boardId: b.id }),
       });
     }
@@ -347,6 +414,7 @@ export function CommandPalette({
     boards,
     boardFolders,
     boardHits,
+    team,
     newNote,
     store,
     openTask,
@@ -402,7 +470,7 @@ export function CommandPalette({
                 results[current]?.run();
               }
             }}
-            placeholder="Jump to a view, project, epic, tag, task or note… or run an action"
+            placeholder="Jump to a view, app, project, epic, tag, task or note… or run an action"
             aria-label="Command"
             className="w-full border-b border-line bg-transparent px-5 py-4 text-[17px] text-ink placeholder:text-ink-3 focus:outline-none"
           />
