@@ -561,6 +561,9 @@ fn serve_attachment(app: &AppHandle, request: &Request<Vec<u8>>) -> Response<Vec
     let Some(state) = app.try_state::<AppState>() else {
         return empty(StatusCode::SERVICE_UNAVAILABLE);
     };
+    if let Some(hash) = id.strip_prefix("member-picture/") {
+        return serve_member_picture(&state, hash);
+    }
     let found = with_attachment_store(&state, id, |s| {
         Ok((s.attachment(id)?, s.attachment_path(id)?))
     });
@@ -583,6 +586,38 @@ fn serve_attachment(app: &AppHandle, request: &Request<Vec<u8>>) -> Response<Vec
     }
     response
         .header(header::CONTENT_TYPE, attachment.mime)
+        .body(body)
+        .unwrap_or_else(|_| empty(StatusCode::INTERNAL_SERVER_ERROR))
+}
+
+/// A team member's picture (ADR 047): `tm://localhost/member-picture/<hash>`. Only a hash
+/// a live member of the team space names resolves; 404 until its file has arrived.
+fn serve_member_picture(state: &AppState, hash: &str) -> Response<Vec<u8>> {
+    let empty = |status: StatusCode| {
+        Response::builder()
+            .status(status)
+            .body(Vec::new())
+            .unwrap_or_default()
+    };
+    let path = match state.team.lock() {
+        Ok(team) => team.as_ref().map(|t| t.member_picture_path(hash)),
+        Err(_) => return empty(StatusCode::INTERNAL_SERVER_ERROR),
+    };
+    let Some(Ok(path)) = path else {
+        return empty(StatusCode::NOT_FOUND);
+    };
+    let Ok(body) = std::fs::read(&path) else {
+        return empty(StatusCode::NOT_FOUND);
+    };
+    let Some(mime) = taskmaster_core::image_mime(&body) else {
+        return empty(StatusCode::NOT_FOUND);
+    };
+    Response::builder()
+        .status(StatusCode::OK)
+        .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff")
+        // A hash always names the same content.
+        .header(header::CACHE_CONTROL, "max-age=31536000, immutable")
+        .header(header::CONTENT_TYPE, mime)
         .body(body)
         .unwrap_or_else(|_| empty(StatusCode::INTERNAL_SERVER_ERROR))
 }
@@ -943,6 +978,7 @@ fn specta_builder() -> Builder<tauri::Wry> {
             server_sync::purge_files,
             server_sync::share_links,
             server_sync::create_share_link,
+            server_sync::set_member_picture,
             server_sync::revoke_share_link,
             server_sync::sync_disconnect,
             live::live_join,

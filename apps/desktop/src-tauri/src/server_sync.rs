@@ -1396,6 +1396,43 @@ fn link_url(issued: &mut taskmaster_core::IssuedShareLink, server: &str) {
     }
 }
 
+/// Sets this member's picture to `bytes` (the UI sends a 128×128 WebP), or removes it with
+/// `None` (ADR 047). The server writes the member; the round that follows brings the
+/// change here. The file is kept here first, so the picture shows as soon as it does.
+#[tauri::command(async)]
+#[specta::specta]
+pub fn set_member_picture(
+    app: AppHandle,
+    bytes: Option<Vec<u8>>,
+) -> CommandResult<taskmaster_core::Member> {
+    let state = app.state::<AppState>();
+    let account = account(&state)
+        .filter(|a| a.joined)
+        .ok_or_else(|| invalid("pictures live on your team's server: connect to one first"))?;
+    if lock(&state.team).is_none() {
+        return Err(invalid("only a member of a team has a picture"));
+    }
+    let client = client_for(&account);
+    let member = match &bytes {
+        Some(bytes) => {
+            if let Some(team) = lock(&state.team).as_ref() {
+                team.files().and_then(|f| f.put_bytes(bytes))?;
+            }
+            client.set_member_picture(bytes)
+        }
+        None => client.remove_member_picture(),
+    }
+    .map_err(|e| match e {
+        taskmaster_client::Error::Http(404 | 405, _) => {
+            invalid("the server is older than this app: update it to set a picture")
+        }
+        e => sync_error(&e),
+    })?;
+    let _round = lock(&state.sync.round);
+    sync_team_space(&app, &client).map_err(internal)?;
+    Ok(member)
+}
+
 /// The links of `board_id`, or of every board this device's token reaches; newest first.
 #[tauri::command(async)]
 #[specta::specta]

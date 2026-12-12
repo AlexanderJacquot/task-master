@@ -474,7 +474,14 @@ describe("sharing to the team", () => {
 
 describe("who else is on a board", () => {
   const ours = board({ title: "Ours" });
-  const bob = { id: "bob", name: "Bob Stone", color: null, created_at: 1, updated_at: 1 };
+  const bob = {
+    id: "bob",
+    name: "Bob Stone",
+    color: null,
+    picture: null,
+    created_at: 1,
+    updated_at: 1,
+  };
   const team = async () => snapshot({ boards: [ours], members: [{ ...bob, deleted_at: null }] });
 
   function fakeLive() {
@@ -548,6 +555,7 @@ describe("comments on a board", () => {
     id,
     name,
     color: null,
+    picture: null,
     created_at: 1,
     updated_at: 1,
     deleted_at: null,

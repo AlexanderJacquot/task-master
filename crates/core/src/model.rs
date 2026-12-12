@@ -592,6 +592,8 @@ pub struct Member {
     pub id: Id,
     pub name: String,
     pub color: Option<String>,
+    /// The hash of their picture, a file of the team space (ADR 047); `None`: initials.
+    pub picture: Option<String>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
     pub deleted_at: Option<Timestamp>,

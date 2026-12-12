@@ -20,6 +20,7 @@ import {
   fileRows,
   fileTotals,
   filterFiles,
+  isUnused,
   NO_FILTER,
   sortFiles,
 } from "../../lib/files";
@@ -236,6 +237,7 @@ export function FilesSettings() {
   const filesApi = useApi().files;
   const navigate = useNavigate();
   const attachments = useStoreState((s) => s.attachments);
+  const members = useStoreState((s) => s.members);
   const tasks = useStoreState((s) => s.tasks);
   const meetings = useStoreState((s) => s.meetings);
   const notes = useStoreState((s) => s.notes);
@@ -279,9 +281,10 @@ export function FilesSettings() {
             meetings,
             notes,
             boards,
+            members,
           })
         : [],
-    [overview, server, attachments, tasks, meetings, notes, boards],
+    [overview, server, attachments, tasks, meetings, notes, boards, members],
   );
   const shown = useMemo(
     () => sortFiles(filterFiles(rows, filter, Date.now()), sort),
@@ -338,9 +341,9 @@ export function FilesSettings() {
     }
   }
 
-  const unusedHashes = rows.filter((r) => !r.attachments.length).map((r) => r.hash);
+  const unusedHashes = rows.filter(isUnused).map((r) => r.hash);
   const confirmRows = (confirm ?? []).flatMap((h) => byHash.get(h) ?? []);
-  const confirmUsed = confirmRows.filter((r) => r.attachments.length).length;
+  const confirmUsed = confirmRows.filter((r) => !isUnused(r)).length;
   const confirmInDescription = confirmRows.filter((r) => r.inDescription).length;
 
   return (

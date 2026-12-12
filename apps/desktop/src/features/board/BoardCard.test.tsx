@@ -94,6 +94,7 @@ it("shows the assignee's initials, and a removed member as a former one", () => 
         id: "m1",
         name: "Ada Lovelace",
         color: null,
+        picture: null,
         created_at: 1,
         updated_at: 1,
         deleted_at: null,

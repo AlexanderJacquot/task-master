@@ -55,6 +55,23 @@ pub fn is_hash(value: &str) -> bool {
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
+/// The largest member picture (ADR 047). A 128 px WebP is about 5–10 KB.
+pub const MAX_PICTURE_BYTES: usize = 64 * 1024;
+
+/// What an image is, read from its first bytes: WebP, PNG or JPEG; `None` for anything
+/// else (an SVG included). Member pictures (ADR 047) are only these.
+pub fn image_mime(bytes: &[u8]) -> Option<&'static str> {
+    if bytes.len() >= 12 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        Some("image/webp")
+    } else if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        Some("image/png")
+    } else if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        Some("image/jpeg")
+    } else {
+        None
+    }
+}
+
 fn hex(bytes: &[u8]) -> String {
     use std::fmt::Write as _;
     bytes.iter().fold(String::with_capacity(64), |mut out, b| {
@@ -377,6 +394,19 @@ mod tests {
         f.set_len(MAX_ATTACHMENT_BYTES as u64 + 1).unwrap();
         let err = store.put_file(&big).unwrap_err();
         assert!(err.to_string().contains("limited to 50 MB"), "{err}");
+    }
+
+    #[test]
+    fn knows_pictures_by_their_first_bytes() {
+        assert_eq!(image_mime(b"RIFF\x10\0\0\0WEBPVP8 "), Some("image/webp"));
+        assert_eq!(image_mime(b"\x89PNG\r\n\x1a\n...."), Some("image/png"));
+        assert_eq!(image_mime(&[0xFF, 0xD8, 0xFF, 0xE0]), Some("image/jpeg"));
+        assert_eq!(
+            image_mime(b"<svg xmlns='http://www.w3.org/2000/svg'/>"),
+            None
+        );
+        assert_eq!(image_mime(b"RIFF"), None);
+        assert_eq!(image_mime(b""), None);
     }
 
     #[test]

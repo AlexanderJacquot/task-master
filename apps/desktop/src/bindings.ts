@@ -201,6 +201,12 @@ export const commands = {
 	 *  syncs first and asks again.
 	 */
 	createShareLink: (link: NewShareLink_Deserialize) => typedError<IssuedShareLink_Serialize, CommandError>(__TAURI_INVOKE("create_share_link", { link })),
+	/**
+	 *  Sets this member's picture to `bytes` (the UI sends a 128×128 WebP), or removes it with
+	 *  `None` (ADR 047). The server writes the member; the round that follows brings the
+	 *  change here. The file is kept here first, so the picture shows as soon as it does.
+	 */
+	setMemberPicture: (bytes: number[] | null) => typedError<Member_Serialize, CommandError>(__TAURI_INVOKE("set_member_picture", { bytes })),
 	/**  Revokes a link: it stops opening at once, and pages showing it stop following. */
 	revokeShareLink: (id: string) => typedError<null, CommandError>(__TAURI_INVOKE("revoke_share_link", { id })),
 	/**
@@ -2608,9 +2614,13 @@ export type Member = Member_Serialize | Member_Deserialize;
 
 export type MemberChange = MemberChange_Serialize | MemberChange_Deserialize;
 
-export type MemberChange_Deserialize = ({ name: string }) & { color?: never } | ({ color?: string | null }) & { name?: never };
+export type MemberChange_Deserialize = ({ name: string }) & { color?: never; picture?: never } | ({ color?: string | null }) & { name?: never; picture?: never } | 
+/**  The hash of a picture the server holds (ADR 047); `None` removes it. */
+({ picture?: string | null }) & { color?: never; name?: never };
 
-export type MemberChange_Serialize = ({ name: string }) & { color?: never } | ({ color: string | null }) & { name?: never };
+export type MemberChange_Serialize = ({ name: string }) & { color?: never; picture?: never } | ({ color: string | null }) & { name?: never; picture?: never } | 
+/**  The hash of a picture the server holds (ADR 047); `None` removes it. */
+({ picture: string | null }) & { color?: never; name?: never };
 
 /**
  *  A person in the team space (ADR 033): written by the server from its users, so names
@@ -2620,6 +2630,8 @@ export type Member_Deserialize = {
 	id: string,
 	name: string,
 	color?: string | null,
+	/**  The hash of their picture, a file of the team space (ADR 047); `None`: initials. */
+	picture?: string | null,
 	created_at: number,
 	updated_at: number,
 	deleted_at?: number | null,
@@ -2633,6 +2645,8 @@ export type Member_Serialize = {
 	id: string,
 	name: string,
 	color: string | null,
+	/**  The hash of their picture, a file of the team space (ADR 047); `None`: initials. */
+	picture: string | null,
 	created_at: number,
 	updated_at: number,
 	deleted_at: number | null,
