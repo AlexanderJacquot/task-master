@@ -232,6 +232,40 @@ describe("notes", () => {
     await waitFor(() => expect(router.state.location.pathname).toBe(`/note/${plan.id}`));
   });
 
+  it("jumps to the parts of the app from the command palette", async () => {
+    const older = note({ title: "Old plan", updated_at: 1_000 });
+    const newer = note({ title: "Fresh ideas", updated_at: 2_000 });
+    const { router } = await renderApp("/inbox", { notes: [newer, older] });
+    await screen.findByRole("heading", { name: "Inbox" });
+    const jump = async (query: string) => {
+      fireEvent.keyDown(window, { key: "k", metaKey: true });
+      const input = await screen.findByRole("textbox", { name: "Command" });
+      fireEvent.change(input, { target: { value: query } });
+      fireEvent.keyDown(input, { key: "Enter" });
+    };
+
+    // Notes has no page: it opens the note edited last, not a new one.
+    await jump("notes");
+    await waitFor(() => expect(router.state.location.pathname).toBe(`/note/${newer.id}`));
+
+    await jump("lineage");
+    await waitFor(() => expect(router.state.location.pathname).toBe("/lineage"));
+    expect(await screen.findByRole("heading", { name: "Lineage" })).toBeTruthy();
+
+    // The other pages need more of the core than this fake has: check they come first.
+    for (const name of ["Scribe", "Roadmap", "Agents", "Boards"]) {
+      fireEvent.keyDown(window, { key: "k", metaKey: true });
+      const input = await screen.findByRole("textbox", { name: "Command" });
+      fireEvent.change(input, { target: { value: name.toLowerCase() } });
+      const results = screen.getByRole("list", { name: "Results" });
+      // No board yet: nothing to open.
+      if (name === "Boards") expect(within(results).queryByText("Boards")).toBeNull();
+      else expect(within(results).getAllByRole("button")[0]?.textContent).toBe(name);
+      fireEvent.keyDown(input, { key: "Escape" });
+      await waitFor(() => expect(screen.queryByRole("textbox", { name: "Command" })).toBeNull());
+    }
+  });
+
   it("writes a note from the command palette", async () => {
     const { router, executed } = await renderApp("/inbox");
     await screen.findByRole("heading", { name: "Inbox" });

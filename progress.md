@@ -4,6 +4,13 @@ Running log for task-master. Read at the start of every session; update at the e
 
 ## Current milestone
 
+**Cmd+K jumps to every part of the app** (2026-12-11, branch `feat/cmdk-jump-to-apps`).
+The palette's Views now also list Lineage, Scribe, Agents, Team overview (with a team),
+Notes and Boards. Notes and Boards have no page of their own, so they open the note / board
+edited last (omitted when there is none). Note and board items match "notes" / "boards";
+"New note" no longer does, so "notes" + Enter jumps instead of writing a note. Checked:
+biome, tsc, Vitest (1,092). No Rust changed.
+
 **Jira refusing descriptions, fixed in the converter** (2026-12-10, branch `fix/jira-adf-normalize`, off `main` at 0.39.1).
 Jira refused a whole description when the markdown nested what ADF does not allow, mostly
 dashed lines: a rule in a list item or quote (`- item\n\n  ---`, `1. ---`, `> ---`), a
