@@ -4,8 +4,17 @@ Running log for task-master. Read at the start of every session; update at the e
 
 ## Current milestone
 
+**Release 0.40.0** (2026-12-12, on `main`, tag `v0.40.0`; notes `docs/releases/0.40.0.md`):
+PR #21 (no Intel Mac build, ADR 051), PR #22 (Cmd+K jumps to every part of the app), PR #23
+(Jira descriptions normalized to valid ADF) and PR #24 (member pictures, ADR 047).
+**Schema 28** (migration `0028_member_picture.sql`): the sync server must be updated with
+the desktops. First release without `darwin-x86_64`: Intel Macs stay on 0.39.1, and the
+notes say so. Left out, not in any PR: `p2-ios-ui` (iPhone app), and uncommitted WIP in the
+worktrees `capture-windows-frame` (Windows system frame for quick capture) and
+`today-from-calendar` (two helpers in `lib/calendar.ts`, unused).
+
 **No Intel Mac build, ADR 051** (2026-12-11, branch `chore/drop-intel-mac`, off `main` at
-0.39.1). The release builds macOS for Apple silicon only: the `x86_64-apple-darwin` matrix
+0.39.1; PR #21, released in 0.40.0). The release builds macOS for Apple silicon only: the `x86_64-apple-darwin` matrix
 entry, CI's Intel `cargo check` and target, devenv's Intel target and the `darwin-x86_64`
 updater keys are gone (`updater-json.mjs` no longer requires it; a stray `_x64` bundle is
 ignored, test added). README and docs/release.md updated. **The next release's notes must
@@ -13,7 +22,8 @@ say 0.39.1 is the last version for Intel Macs**: their update check will report 
 since `latest.json` has no entry for them.
 
 **Member pictures, ADR 047 accepted and built** (2026-12-11, branch `feat/member-pictures`,
-worktree `.claude/worktrees/member-pictures`, off `main` at 0.39.1; task `01a24122`).
+worktree `.claude/worktrees/member-pictures`, off `main` at 0.39.1; task `01a24122`; PR #24,
+released in 0.40.0).
 **Schema 28** (migration `0028_member_picture.sql`, `members.picture`, a file hash): the sync
 server must be updated with the desktops. ADR 048's `members.role` moves to migration 29.
 Started by an agent session on the task, so ADR 047 was taken as approved; its open questions
@@ -34,14 +44,15 @@ suites, 645 passed; 5 core and 2 server tests for pictures), biome, tsc, Vitest 
 **Not tried** in the Tauri app, against a real server, or with WebKit's canvas encoding
 (the picture pipeline is only covered up to the canvas in jsdom).
 
-**Cmd+K jumps to every part of the app** (2026-12-11, branch `feat/cmdk-jump-to-apps`).
+**Cmd+K jumps to every part of the app** (2026-12-11, branch `feat/cmdk-jump-to-apps`,
+PR #22, released in 0.40.0).
 The palette's Views now also list Lineage, Scribe, Agents, Team overview (with a team),
 Notes and Boards. Notes and Boards have no page of their own, so they open the note / board
 edited last (omitted when there is none). Note and board items match "notes" / "boards";
 "New note" no longer does, so "notes" + Enter jumps instead of writing a note. Checked:
 biome, tsc, Vitest (1,092). No Rust changed.
 
-**Jira refusing descriptions, fixed in the converter** (2026-12-10, branch `fix/jira-adf-normalize`, off `main` at 0.39.1).
+**Jira refusing descriptions, fixed in the converter** (2026-12-10, branch `fix/jira-adf-normalize`, off `main` at 0.39.1; PR #23, released in 0.40.0).
 Jira refused a whole description when the markdown nested what ADF does not allow, mostly
 dashed lines: a rule in a list item or quote (`- item\n\n  ---`, `1. ---`, `> ---`), a
 heading there (`- # x`, an underlined `Title\n---` in an item), a quote in a quote, a list

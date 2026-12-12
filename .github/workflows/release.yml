@@ -52,14 +52,16 @@ jobs:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       TAG: ${{ github.ref_name }}
       BODY: |
-        Fixes "invalid peer certificate: UnknownIssuer" on company networks that inspect HTTPS: the app now trusts the certificates your operating system trusts, as your browser does, for Jira, sync and every other connection. Also in 0.39: two-way sync with Jira Cloud.
+        Team members can show a profile picture on the tasks assigned to them (set yours in Settings → Sync). Cmd+K now jumps to Lineage, Scribe, Agents, Notes, Boards and Team. Jira no longer refuses descriptions holding markdown it cannot nest, such as a dashed line inside a list.
 
-        Database schema 27, unchanged; 0.39.0 desktops and servers work with 0.39.1. The server has no change since 0.39.0. Server image: ghcr.io/alexanderjacquot/task-master-server:v0.39.1.
+        Database schema 28 (0.39 was at 27): update your sync server together with your desktops. Server image: ghcr.io/alexanderjacquot/task-master-server:v0.40.0.
 
-        Full release notes: https://github.com/AlexanderJacquot/task-master/blob/v0.39.1/docs/releases/0.39.1.md
+        Intel Macs stay on 0.39.1: macOS is now built for Apple silicon only, and an Intel Mac's update check reports an error instead of "up to date".
+
+        Full release notes: https://github.com/AlexanderJacquot/task-master/blob/v0.40.0/docs/releases/0.40.0.md
 
         Installed apps (0.2.0 and later) pick this up from Settings → About.
-        New install: Windows setup .exe, macOS .dmg; Linux .deb/.rpm, or the .AppImage elsewhere.
+        New install: Windows setup .exe, macOS .dmg (Apple silicon); Linux .deb/.rpm, or the .AppImage elsewhere.
     steps:
       - name: Create or reuse the draft release
         id: draft
