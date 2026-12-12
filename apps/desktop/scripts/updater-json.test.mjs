@@ -63,8 +63,6 @@ describe("updaterJson", () => {
     expect(Object.keys(json.platforms).sort()).toEqual([
       "darwin-aarch64",
       "darwin-aarch64-app",
-      "darwin-x86_64",
-      "darwin-x86_64-app",
       "linux-x86_64",
       "linux-x86_64-appimage",
       "linux-x86_64-deb",
@@ -80,6 +78,12 @@ describe("updaterJson", () => {
     expect(json.platforms["windows-x86_64"].url).toBe("https://api.github.com/assets/4");
     expect(json.platforms["linux-x86_64"].url).toBe("https://api.github.com/assets/2");
     expect(missingPlatforms(json)).toEqual([]);
+  });
+
+  it("serves no Intel Mac entry, even when an x64 bundle is in the release", () => {
+    const json = updaterJson(release, signed(UPDATE_FILES), "now");
+    expect(json.platforms["darwin-x86_64"]).toBeUndefined();
+    expect(json.platforms["darwin-x86_64-app"]).toBeUndefined();
   });
 
   it("leaves out update files without a signature and reports the OS as missing", () => {

@@ -4,6 +4,14 @@ Running log for task-master. Read at the start of every session; update at the e
 
 ## Current milestone
 
+**No Intel Mac build, ADR 051** (2026-12-11, branch `chore/drop-intel-mac`, off `main` at
+0.39.1). The release builds macOS for Apple silicon only: the `x86_64-apple-darwin` matrix
+entry, CI's Intel `cargo check` and target, devenv's Intel target and the `darwin-x86_64`
+updater keys are gone (`updater-json.mjs` no longer requires it; a stray `_x64` bundle is
+ignored, test added). README and docs/release.md updated. **The next release's notes must
+say 0.39.1 is the last version for Intel Macs**: their update check will report an error,
+since `latest.json` has no entry for them.
+
 **Member pictures, ADR 047 accepted and built** (2026-12-11, branch `feat/member-pictures`,
 worktree `.claude/worktrees/member-pictures`, off `main` at 0.39.1; task `01a24122`).
 **Schema 28** (migration `0028_member_picture.sql`, `members.picture`, a file hash): the sync

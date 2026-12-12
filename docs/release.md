@@ -96,7 +96,8 @@ together with their desktops.
    start it by hand: `gh workflow run release.yml -R AlexanderJacquot/task-master --ref
    v0.39.1`. Do not do both: two runs publish to the same release.
 4. On GitHub, the *release* workflow builds Linux (.deb, .AppImage, .rpm), Windows
-   (.msi, setup .exe; approve its two SignPath requests, see below) and macOS (arm64 and x86_64 .dmg), plus signed update bundles and
+   (.msi, setup .exe; approve its two SignPath requests, see below) and macOS (Apple
+   silicon .dmg only, ADR 051), plus signed update bundles and
    `latest.json` in a draft release (about 30–40 minutes on a cold cache). The final
    `updater-json` job checks the signed versions and every required platform, then
    **publishes** it once all builds and signature checks pass.
@@ -111,9 +112,9 @@ together with their desktops.
 5. Installed apps see it within six hours, or at once from Settings → About →
    Check for updates. After the builds, the `updater-json` job writes `latest.json` again
    from the release's signed update files: the build jobs overwrite each other's entries
-   when they finish together (v0.31.0). It fails if `windows-x86_64`, `darwin-aarch64`,
-   `darwin-x86_64` or `linux-x86_64` is still missing; re-run the failed build job, then
-   `updater-json`.
+   when they finish together (v0.31.0). It fails if `windows-x86_64`, `darwin-aarch64`
+   or `linux-x86_64` is still missing (no Intel Mac build after 0.39.1, ADR 051); re-run
+   the failed build job, then `updater-json`.
 
 **Windows signing (ADR 036).** Once SignPath is set up (setup step 5), the Windows job
 sends two signing requests, the executables and then the installers. Each waits for your

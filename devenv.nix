@@ -37,7 +37,6 @@ in
     # headers (which whisper.cpp's CMake picks) clang 21 rejects them, linking misses
     # macOS 15 Metal symbols, and for iOS it adds a macOS minimum version clang refuses.
     "aarch64-apple-darwin"
-    "x86_64-apple-darwin"
     "aarch64-apple-ios"
     "aarch64-apple-ios-sim"
   ]) // lib.optionalAttrs pkgs.stdenv.isLinux {
@@ -54,10 +53,10 @@ in
     channel = "stable";
     version = "1.99.1";
     components = [ "rustc" "cargo" "clippy" "rustfmt" "rust-analyzer" "rust-src" ];
-    # macOS: both desktop architectures, plus iPhone and the iOS simulator for crates/mobile.
+    # macOS: Apple silicon (no Intel build after 0.39.1, ADR 051), plus iPhone and the iOS
+    # simulator for crates/mobile.
     targets = lib.optionals pkgs.stdenv.isDarwin [
       "aarch64-apple-darwin"
-      "x86_64-apple-darwin"
       "aarch64-apple-ios"
       "aarch64-apple-ios-sim"
     ];

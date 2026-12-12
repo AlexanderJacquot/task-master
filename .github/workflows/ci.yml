@@ -112,7 +112,6 @@ jobs:
         shell: bash
         run: |
           rustup show active-toolchain || rustup toolchain install
-          if [ "$RUNNER_OS" = macOS ]; then rustup target add x86_64-apple-darwin; fi
 
       # v2: caches from before MACOSX_DEPLOYMENT_TARGET recompile sherpa-onnx-sys without
       # its build script, whose downloaded libraries rust-cache does not keep.
@@ -152,8 +151,3 @@ jobs:
       - name: Rust build (MCP server, Windows)
         if: runner.os == 'Windows'
         run: cargo build -p taskmaster-mcp --locked
-
-      # The Intel release is cross-built on this Arm runner: build its native code too.
-      - name: Rust check (desktop, Intel macOS)
-        if: runner.os == 'macOS'
-        run: cargo check -p taskmaster-desktop --locked --target x86_64-apple-darwin

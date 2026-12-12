@@ -18,7 +18,6 @@ import { fileURLToPath } from "node:url";
 /** Platform keys the updater looks up, and the update file that serves each one. */
 const PLATFORMS = [
   { pattern: /_aarch64\.app\.tar\.gz$/, keys: ["darwin-aarch64", "darwin-aarch64-app"] },
-  { pattern: /_x64\.app\.tar\.gz$/, keys: ["darwin-x86_64", "darwin-x86_64-app"] },
   { pattern: /\.AppImage$/, keys: ["linux-x86_64", "linux-x86_64-appimage"] },
   { pattern: /\.deb$/, keys: ["linux-x86_64-deb"] },
   { pattern: /\.rpm$/, keys: ["linux-x86_64-rpm"] },
@@ -27,8 +26,11 @@ const PLATFORMS = [
   { pattern: /\.msi$/, keys: ["windows-x86_64-msi"] },
 ];
 
-/** One entry per OS the release must serve; a release without one of them is broken. */
-export const REQUIRED = ["darwin-aarch64", "darwin-x86_64", "linux-x86_64", "windows-x86_64"];
+/**
+ * One entry per OS the release must serve; a release without one of them is broken.
+ * Intel Macs are not built after 0.39.1 (ADR 051): no `darwin-x86_64` entry.
+ */
+export const REQUIRED = ["darwin-aarch64", "linux-x86_64", "windows-x86_64"];
 
 /**
  * The latest.json for a release. `release` is the GitHub API release object; `signatures`
