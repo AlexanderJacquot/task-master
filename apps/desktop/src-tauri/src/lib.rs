@@ -886,11 +886,52 @@ fn default_data_dir(app: &AppHandle) -> tauri::Result<PathBuf> {
 /// their pills so as not to need more.
 const CAPTURE_SIZE: (f64, f64) = (660.0, 220.0);
 
+/// Top-left (physical pixels) that centres a window of `size` in `work_area`, given as
+/// `(x, y, width, height)`.
+fn centered_in(work_area: (i32, i32, u32, u32), size: (u32, u32)) -> (i32, i32) {
+    let (x, y, width, height) = work_area;
+    (
+        x + (width as i32 - size.0 as i32) / 2,
+        y + (height as i32 - size.1 as i32) / 2,
+    )
+}
+
+/// Centres the capture window on the screen the pointer is on. Tauri's `center()` is
+/// `NSWindow.center` on macOS, which Apple defines as slightly above the middle (so the
+/// box sat high), and on the screen the window was last on rather than the one in use.
+/// Falls back to `center()` when the pointer or its screen can't be read.
+fn center_capture(app: &AppHandle, window: &tauri::WebviewWindow) {
+    let monitor = app
+        .cursor_position()
+        .ok()
+        .and_then(|p| app.monitor_from_point(p.x, p.y).ok().flatten());
+    let Some(monitor) = monitor else {
+        let _ = window.center();
+        return;
+    };
+    let scale = monitor.scale_factor();
+    let size = (
+        (CAPTURE_SIZE.0 * scale).round() as u32,
+        (CAPTURE_SIZE.1 * scale).round() as u32,
+    );
+    let area = monitor.work_area();
+    let (x, y) = centered_in(
+        (
+            area.position.x,
+            area.position.y,
+            area.size.width,
+            area.size.height,
+        ),
+        size,
+    );
+    let _ = window.set_position(tauri::PhysicalPosition::new(x, y));
+}
+
 fn show_capture(app: &AppHandle) {
     if let Some(window) = app.get_webview_window(CAPTURE_WINDOW) {
         let _ = window.set_resizable(false);
         let _ = window.set_size(tauri::LogicalSize::new(CAPTURE_SIZE.0, CAPTURE_SIZE.1));
-        let _ = window.center();
+        center_capture(app, &window);
         let _ = window.show();
         // On macOS the window is a non-activating panel (`taskmaster_macos_panel`): `show`
         // already makes it key, and `set_focus` would activate the app, which pulls the
@@ -1268,6 +1309,20 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn capture_is_centred_in_the_work_area_of_its_screen() {
+        // A 1320x440 window (660x220 at 2x) on a 3024x1964 screen with a 75 px menu bar.
+        assert_eq!(
+            super::centered_in((0, 75, 3024, 1889), (1320, 440)),
+            (852, 799)
+        );
+        // A second screen to the left has negative coordinates.
+        assert_eq!(
+            super::centered_in((-1920, 0, 1920, 1080), (660, 220)),
+            (-1290, 430)
+        );
+    }
+
     #[test]
     fn only_the_apps_page_may_read_images_back() {
         let ours = |o: &'static str| super::is_app(&super::HeaderValue::from_static(o));
