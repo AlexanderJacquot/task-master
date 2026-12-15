@@ -13,6 +13,13 @@ notes say so. Left out, not in any PR: `p2-ios-ui` (iPhone app), and uncommitted
 worktrees `capture-windows-frame` (Windows system frame for quick capture) and
 `today-from-calendar` (two helpers in `lib/calendar.ts`, unused).
 
+**Fix: quick capture sat high on the screen** (2026-12-15, branch `fix/capture-center`, off `main`).
+`show_capture` used tauri's `window.center()`, which on macOS is `NSWindow.center`: slightly above
+the middle by definition, and on the screen the window was last on. It now places the window with
+`center_capture` (`src-tauri/src/lib.rs`): exact centre of the work area of the screen under the
+pointer, falling back to `center()`. Maths in `centered_in`, with a test. Not checked by eye on
+a real macOS/Windows/Linux desktop (only `cargo test`/`clippy` of the desktop crate).
+
 **No Intel Mac build, ADR 051** (2026-12-11, branch `chore/drop-intel-mac`, off `main` at
 0.39.1; PR #21, released in 0.40.0). The release builds macOS for Apple silicon only: the `x86_64-apple-darwin` matrix
 entry, CI's Intel `cargo check` and target, devenv's Intel target and the `darwin-x86_64`
