@@ -16,8 +16,9 @@ The full plan is in docs/plan.md. Architecture decisions are in docs/adr/.
   ADR 023), team member pictures (`set_member_picture` asks the server to set or remove
   one; `tm://localhost/member-picture/<hash>` serves it; ADR 047), and agent sessions, which run a
   process the core cannot own (agent_start/send/cancel/open_terminal/open_desktop/live, agent_brief,
-  agent_notes, agent settings, Claude plan usage, project folders and their git state; ADR 017;
-  scan_terminal_sessions reads Claude Code's transcripts, ADR 028),
+  agent_notes, agent settings, Claude/Antigravity plan and quota usage, project folders and
+  their git state; ADR 017, ADR 052; scan_terminal_sessions reads Claude Code's transcripts,
+  ADR 028),
   and meeting recording and transcription on the device (scribe_*: status, devices,
   settings, start/stop, audio, recover, purge, usage, models, download/delete model,
   process/cancel; `tm://localhost/meeting-audio/…` plays it; ADR 025, ADR 026), plus the

@@ -29,6 +29,7 @@ fn new_session(task_id: &str) -> NewAgentSession {
     NewAgentSession {
         id: None,
         task_id: task_id.into(),
+        provider: AgentProvider::Claude,
         claude_session_id: new_id(),
         folder: "/home/alex/Code/task-master".into(),
         runtime: AgentRuntime::Wsl,
@@ -126,6 +127,7 @@ fn a_session_runs_ends_and_resumes_outside_the_undo_history() {
     let undo_before = s.can_undo();
 
     let session = start(&mut s, &task.id);
+    assert_eq!(session.provider, AgentProvider::Claude);
     assert_eq!(session.state, SessionState::Running);
     assert_eq!(session.device_id, s.device_id());
     assert_eq!(session.prompt, "Keep it small.");
@@ -701,4 +703,34 @@ fn an_agent_writing_elsewhere_keeps_the_users_undo_history() {
     assert!(!desktop.can_undo(), "undo would revert the agent's edit");
     drop((desktop, mcp));
     let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn antigravity_sessions_record_their_provider_and_sync() {
+    let (mut a, mut b, mut server) = (store(), store(), store());
+    let task = add_task(&mut a, titled("Try Antigravity"));
+    let mut input = new_session(&task.id);
+    input.provider = AgentProvider::Antigravity;
+    input.model = Some("Gemini 4 Neon (High)".into());
+    let created = a
+        .execute_without_undo(vec![Command::CreateAgentSession { session: input }])
+        .unwrap()
+        .agent_sessions
+        .remove(0);
+    assert_eq!(created.provider, AgentProvider::Antigravity);
+    assert_eq!(created.model.as_deref(), Some("Gemini 4 Neon (High)"));
+
+    // Leading '-' or control characters are still rejected as model names.
+    let mut bad = new_session(&task.id);
+    bad.model = Some("--flag".into());
+    assert!(
+        invalid(a.execute_without_undo(vec![Command::CreateAgentSession { session: bad }]))
+            .contains("model")
+    );
+
+    sync(&mut a, &mut server);
+    sync(&mut b, &mut server);
+    let synced = b.agent_session(&created.id).unwrap();
+    assert_eq!(synced.provider, AgentProvider::Antigravity);
+    assert_eq!(synced.model.as_deref(), Some("Gemini 4 Neon (High)"));
 }

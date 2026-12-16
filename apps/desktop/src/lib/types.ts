@@ -4,6 +4,7 @@ export type {
   Activity_Serialize as Activity,
   AgentActivity_Serialize as AgentActivity,
   AgentNote_Serialize as AgentNote,
+  AgentProvider,
   AgentRuntime,
   AgentSession_Serialize as AgentSession,
   AgentSettings_Serialize as AgentSettings,

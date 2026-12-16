@@ -212,8 +212,9 @@ function SessionCard({ session, expanded }: { session: AgentSession; expanded: b
       {inDesktop && (
         <p role="status" className="flex items-center gap-1.5 text-accent">
           <Bot size={13} className="shrink-0" aria-hidden />
-          Opened in the Claude desktop app: send the prompt there, and click In desktop app to go
-          back to it. It ends when the agent records its summary, or when you mark it done.
+          {session.provider === "antigravity"
+            ? "Opened in the Antigravity app: send the prompt there. It ends when the agent records its summary, or when you mark it done."
+            : "Opened in the Claude desktop app: send the prompt there, and click In desktop app to go back to it. It ends when the agent records its summary, or when you mark it done."}
         </p>
       )}
 
@@ -250,6 +251,7 @@ function SessionCard({ session, expanded }: { session: AgentSession; expanded: b
             </ul>
           )}
           <p className="text-[11px] text-ink-3">
+            {session.provider === "antigravity" && "Antigravity · "}
             {mode && `${mode} · `}
             {session.turns !== null && `${session.turns} turns · `}
             {session.runtime === "wsl" ? "WSL" : "native"}

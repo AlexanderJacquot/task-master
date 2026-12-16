@@ -4,7 +4,7 @@
 
 use std::path::PathBuf;
 
-use taskmaster_core::AgentRuntime;
+use taskmaster_core::{AgentProvider, AgentRuntime};
 
 use crate::config::AgentSettings;
 
@@ -97,6 +97,69 @@ pub fn claude_command(settings: &AgentSettings, run: &Run<'_>) -> Launch {
         &settings.claude_path,
         claude,
     )
+}
+
+/// `agy -p --output-format stream-json` for Antigravity (ADR 052). The prompt goes on stdin.
+pub fn antigravity_command(
+    settings: &AgentSettings,
+    runtime: AgentRuntime,
+    run: &Run<'_>,
+) -> Launch {
+    let mut agy = vec![
+        "-p".to_owned(),
+        "--output-format".into(),
+        "stream-json".into(),
+    ];
+    if run.resume {
+        agy.extend(["--resume".into(), run.claude_session_id.to_owned()]);
+    }
+    match run.permission_mode {
+        "acceptEdits" => agy.extend(["--mode".into(), "accept-edits".into()]),
+        "plan" => agy.extend(["--mode".into(), "plan".into()]),
+        "bypassPermissions" => agy.push("--dangerously-skip-permissions".into()),
+        _ => {}
+    }
+    if run.permission_mode != "bypassPermissions" && !run.claude_settings.is_empty() {
+        agy.extend(["--settings".into(), run.claude_settings.to_owned()]);
+    }
+    if let Some(model) = run
+        .model
+        .or(settings.default_model(AgentProvider::Antigravity))
+    {
+        agy.extend(["--model".into(), model.to_owned()]);
+    }
+    in_runtime(
+        settings,
+        runtime,
+        run.folder,
+        settings.cli_path(AgentProvider::Antigravity),
+        agy,
+    )
+}
+
+/// `agy usage --json` in the configured runtime, for Antigravity quota on the Agents page.
+pub fn antigravity_usage_command(settings: &AgentSettings, agy_path: &str) -> Launch {
+    match settings.runtime {
+        AgentRuntime::Native => Launch {
+            program: agy_path.to_owned(),
+            args: vec!["usage".into(), "--json".into()],
+            cwd: None,
+        },
+        AgentRuntime::Wsl => {
+            let mut args = wsl_prefix(settings);
+            args.extend([
+                "--exec".into(),
+                agy_path.to_owned(),
+                "usage".into(),
+                "--json".into(),
+            ]);
+            Launch {
+                program: "wsl.exe".into(),
+                args,
+                cwd: None,
+            }
+        }
+    }
 }
 
 /// `program args…` run in `folder` by the runtime: directly, or through `wsl.exe --exec`
@@ -236,11 +299,37 @@ pub fn resume_args(settings: &AgentSettings, resume: &Resume<'_>) -> Vec<String>
     args
 }
 
-/// `[cd <folder> && ][echo $$ > <pid file> && ]exec <claude> <args>` for a POSIX shell,
-/// every word quoted. `exec` keeps the shell's pid, so the pid file names claude itself
+/// `agy` arguments that continue an Antigravity session interactively in a terminal.
+pub fn antigravity_resume_args(settings: &AgentSettings, resume: &Resume<'_>) -> Vec<String> {
+    let mut args = vec!["--resume".to_owned(), resume.claude_session_id.to_owned()];
+    match resume.permission_mode {
+        "acceptEdits" => args.extend(["--mode".into(), "accept-edits".into()]),
+        "plan" => args.extend(["--mode".into(), "plan".into()]),
+        "bypassPermissions" => args.push("--dangerously-skip-permissions".into()),
+        _ => {}
+    }
+    if resume.permission_mode != "bypassPermissions"
+        && let Some(file) = resume.claude_settings
+    {
+        args.extend(["--settings".into(), file.to_owned()]);
+    }
+    if let Some(model) = resume
+        .model
+        .or(settings.default_model(AgentProvider::Antigravity))
+    {
+        args.extend(["--model".into(), model.to_owned()]);
+    }
+    if resume.interrupted {
+        args.extend(["-i".into(), CONTINUE_PROMPT.into()]);
+    }
+    args
+}
+
+/// `[cd <folder> && ][echo $$ > <pid file> && ]exec <cli> <args>` for a POSIX shell,
+/// every word quoted. `exec` keeps the shell's pid, so the pid file names the agent itself
 /// (the app stops it once the session is done; see `agents::watch_terminal`).
 fn resume_script(
-    settings: &AgentSettings,
+    cli_path: &str,
     folder: Option<&str>,
     resume: &[String],
     pid_file: Option<&str>,
@@ -252,7 +341,7 @@ fn resume_script(
     if let Some(pid_file) = pid_file {
         script.push_str(&format!("echo $$ > {} && ", sh_quote(pid_file)));
     }
-    script.push_str(&format!("exec {}", sh_quote(&settings.claude_path)));
+    script.push_str(&format!("exec {}", sh_quote(cli_path)));
     for arg in resume {
         script.push(' ');
         script.push_str(&sh_quote(arg));
@@ -260,10 +349,11 @@ fn resume_script(
     script
 }
 
-/// `claude <resume>` inside WSL in `folder`: through `sh -c` when it records its pid,
+/// `<cli> <resume>` inside WSL in `folder`: through `sh -c` when it records its pid,
 /// directly (`--exec`, no shell) otherwise.
 fn wsl_resume(
     settings: &AgentSettings,
+    cli_path: &str,
     folder: &str,
     resume: &[String],
     pid_file: Option<&str>,
@@ -271,24 +361,15 @@ fn wsl_resume(
     let runtime = AgentRuntime::Wsl;
     match pid_file {
         Some(_) => {
-            let script = resume_script(settings, None, resume, pid_file);
+            let script = resume_script(cli_path, None, resume, pid_file);
             in_runtime(settings, runtime, folder, "sh", vec!["-c".into(), script])
         }
-        None => in_runtime(
-            settings,
-            runtime,
-            folder,
-            &settings.claude_path,
-            resume.to_vec(),
-        ),
+        None => in_runtime(settings, runtime, folder, cli_path, resume.to_vec()),
     }
 }
 
-/// A visible terminal running `claude <resume>` (see [`resume_args`]) in the session's
-/// folder, so the user can take over the conversation. On Linux, `default_terminal` is the
-/// command prefix to use when the settings name none (`$TERMINAL`, else a detected one).
-/// With `pid_file` (as the runtime sees it), claude's pid is written there first; native
-/// Windows cannot (no shell runs claude), so callers pass `None` for it.
+/// A visible terminal running `claude <resume>` (see [`terminal_command_for`]).
+#[allow(dead_code)]
 pub fn terminal_command(
     settings: &AgentSettings,
     runtime: AgentRuntime,
@@ -298,6 +379,35 @@ pub fn terminal_command(
     os: Os,
     default_terminal: Option<&str>,
 ) -> Launch {
+    terminal_command_for(
+        settings,
+        AgentProvider::Claude,
+        runtime,
+        folder,
+        resume,
+        pid_file,
+        os,
+        default_terminal,
+    )
+}
+
+/// A visible terminal running the provider's CLI with `resume` in the session's folder, so
+/// the user can take over the conversation. On Linux, `default_terminal` is the command
+/// prefix to use when the settings name none (`$TERMINAL`, else a detected one). With
+/// `pid_file` (as the runtime sees it), the agent's pid is written there first; native
+/// Windows cannot (no shell runs the agent), so callers pass `None` for it.
+#[allow(clippy::too_many_arguments)]
+pub fn terminal_command_for(
+    settings: &AgentSettings,
+    provider: AgentProvider,
+    runtime: AgentRuntime,
+    folder: &str,
+    resume: &[String],
+    pid_file: Option<&str>,
+    os: Os,
+    default_terminal: Option<&str>,
+) -> Launch {
+    let cli_path = settings.cli_path(provider);
     let resume = resume.to_vec();
     match os {
         Os::Windows => {
@@ -305,12 +415,12 @@ pub fn terminal_command(
             let mut args = Vec::new();
             match runtime {
                 AgentRuntime::Wsl => {
-                    let inner = wsl_resume(settings, folder, &resume, pid_file);
+                    let inner = wsl_resume(settings, cli_path, folder, &resume, pid_file);
                     args.push(inner.program);
                     args.extend(inner.args);
                 }
                 AgentRuntime::Native => {
-                    args.extend(["-d".into(), folder.to_owned(), settings.claude_path.clone()]);
+                    args.extend(["-d".into(), folder.to_owned(), cli_path.to_owned()]);
                     args.extend(resume);
                 }
             }
@@ -321,7 +431,7 @@ pub fn terminal_command(
             }
         }
         Os::Mac => {
-            let script = resume_script(settings, Some(folder), &resume, pid_file);
+            let script = resume_script(cli_path, Some(folder), &resume, pid_file);
             Launch {
                 program: "osascript".into(),
                 args: vec![
@@ -345,7 +455,7 @@ pub fn terminal_command(
             let mut parts = prefix.split_whitespace().map(str::to_owned);
             let program = parts.next().unwrap_or_else(|| "x-terminal-emulator".into());
             let mut args: Vec<String> = parts.collect();
-            let script = resume_script(settings, Some(folder), &resume, pid_file);
+            let script = resume_script(cli_path, Some(folder), &resume, pid_file);
             args.extend(["sh".into(), "-c".into(), script]);
             Launch {
                 program,
@@ -359,7 +469,8 @@ pub fn terminal_command(
 /// Starts the line that ends a run log (`agents/<id>/run.log`).
 pub const RUN_END_PREFIX: &str = "=== Run ended";
 
-/// Windows without Windows Terminal: a console window through `cmd /c start`.
+/// Windows without Windows Terminal: a console window through `cmd /c start` for Claude.
+#[allow(dead_code)]
 pub fn windows_console_fallback(
     settings: &AgentSettings,
     runtime: AgentRuntime,
@@ -367,16 +478,36 @@ pub fn windows_console_fallback(
     resume: &[String],
     pid_file: Option<&str>,
 ) -> Launch {
+    windows_console_fallback_for(
+        settings,
+        AgentProvider::Claude,
+        runtime,
+        folder,
+        resume,
+        pid_file,
+    )
+}
+
+/// Windows without Windows Terminal: a console window through `cmd /c start`.
+pub fn windows_console_fallback_for(
+    settings: &AgentSettings,
+    provider: AgentProvider,
+    runtime: AgentRuntime,
+    folder: &str,
+    resume: &[String],
+    pid_file: Option<&str>,
+) -> Launch {
+    let cli_path = settings.cli_path(provider);
     let resume = resume.to_vec();
     let mut args = vec!["/c".to_owned(), "start".into(), String::new()];
     match runtime {
         AgentRuntime::Wsl => {
-            let inner = wsl_resume(settings, folder, &resume, pid_file);
+            let inner = wsl_resume(settings, cli_path, folder, &resume, pid_file);
             args.push(inner.program);
             args.extend(inner.args);
         }
         AgentRuntime::Native => {
-            args.extend(["/D".into(), folder.to_owned(), settings.claude_path.clone()]);
+            args.extend(["/D".into(), folder.to_owned(), cli_path.to_owned()]);
             args.extend(resume);
         }
     }
@@ -450,16 +581,34 @@ fn in_unix<const N: usize>(
     }
 }
 
-/// Finds `claude` through the user's login shell, which sets up the PATH a GUI app (or
-/// `wsl.exe --exec`) does not get. Prints the path on its last line.
+/// Default bare executable name for `provider`.
+pub fn default_binary(provider: AgentProvider) -> &'static str {
+    match provider {
+        AgentProvider::Claude => "claude",
+        AgentProvider::Antigravity => "agy",
+    }
+}
+
+/// Finds `claude` through the user's login shell (see [`lookup_command_for`]).
+#[allow(dead_code)]
 pub fn lookup_command(settings: &AgentSettings, os: Os) -> Launch {
+    lookup_command_for(settings, AgentProvider::Claude, os)
+}
+
+/// Finds `provider`'s CLI (`claude` or `agy`) through the user's login shell, which sets
+/// up the PATH a GUI app (or `wsl.exe --exec`) does not get. Prints the path on its last
+/// line.
+pub fn lookup_command_for(settings: &AgentSettings, provider: AgentProvider, os: Os) -> Launch {
+    let bin = default_binary(provider);
     // `wsl.exe --exec` may not set $SHELL: fall back to the user's login shell from
     // passwd, so a PATH set only in ~/.zshrc (say) is still found.
-    let lookup = r#"s=${SHELL:-$(getent passwd "$(id -un)" 2>/dev/null | cut -d: -f7)}; exec "${s:-/bin/sh}" -lic 'command -v claude'"#;
+    let lookup = format!(
+        r#"s=${{SHELL:-$(getent passwd "$(id -un)" 2>/dev/null | cut -d: -f7)}}; exec "${{s:-/bin/sh}}" -lic 'command -v {bin}'"#
+    );
     match (settings.runtime, os) {
         (AgentRuntime::Wsl, _) => {
             let mut args = wsl_prefix(settings);
-            args.extend(["--exec".into(), "sh".into(), "-c".into(), lookup.into()]);
+            args.extend(["--exec".into(), "sh".into(), "-c".into(), lookup]);
             Launch {
                 program: "wsl.exe".into(),
                 args,
@@ -468,23 +617,33 @@ pub fn lookup_command(settings: &AgentSettings, os: Os) -> Launch {
         }
         (AgentRuntime::Native, Os::Windows) => Launch {
             program: "where.exe".into(),
-            args: vec!["claude".into()],
+            args: vec![bin.into()],
             cwd: None,
         },
         (AgentRuntime::Native, _) => Launch {
             program: "sh".into(),
-            args: vec!["-c".into(), lookup.into()],
+            args: vec!["-c".into(), lookup],
             cwd: None,
         },
     }
 }
 
-/// Whether `claude_path` must be looked up before a WSL launch: `wsl.exe --exec` runs no
-/// shell, so the PATH a profile sets up (`~/.local/bin`, nvm, …) is missing and a bare
-/// `claude` fails inside the distribution (`execvpe(claude) failed`), where the app cannot
-/// catch it. Native launches retry on `NotFound` instead.
+/// Whether `claude_path` must be looked up before a WSL launch.
+#[allow(dead_code)]
 pub fn wsl_needs_lookup(settings: &AgentSettings, runtime: AgentRuntime) -> bool {
-    runtime == AgentRuntime::Wsl && !settings.claude_path.starts_with('/')
+    wsl_needs_lookup_for(settings, AgentProvider::Claude, runtime)
+}
+
+/// Whether `provider`'s configured CLI path must be looked up before a WSL launch:
+/// `wsl.exe --exec` runs no shell, so the PATH a profile sets up (`~/.local/bin`, nvm, …)
+/// is missing and a bare name fails inside the distribution, where the app cannot catch
+/// it. Native launches retry on `NotFound` instead.
+pub fn wsl_needs_lookup_for(
+    settings: &AgentSettings,
+    provider: AgentProvider,
+    runtime: AgentRuntime,
+) -> bool {
+    runtime == AgentRuntime::Wsl && !settings.cli_path(provider).starts_with('/')
 }
 
 /// `claude --version` in the runtime.
@@ -1188,5 +1347,102 @@ mod tests {
         );
         // Outside an AppImage, nothing changes.
         assert!(host_env([("PATH", "/usr/bin"), ("GTK_THEME", "Breeze")]).is_empty());
+    }
+
+    #[test]
+    fn antigravity_runs_and_resumes_with_agy_flags() {
+        let mut s = settings(AgentRuntime::Native);
+        s.antigravity_model = Some("flash".into());
+        let launch = antigravity_command(&s, AgentRuntime::Native, &run(false));
+        assert_eq!(launch.program, "agy");
+        assert_eq!(
+            launch.cwd,
+            Some(PathBuf::from("/home/alex/Code/my project"))
+        );
+        assert_eq!(
+            launch.args,
+            [
+                "-p",
+                "--output-format",
+                "stream-json",
+                "--mode",
+                "accept-edits",
+                "--settings",
+                "/data/agents/s1/settings.json",
+                "--model",
+                "flash",
+            ]
+        );
+
+        let mut bypass = run(true);
+        bypass.permission_mode = "bypassPermissions";
+        bypass.model = Some("pro");
+        let wsl_launch = antigravity_command(&s, AgentRuntime::Wsl, &bypass);
+        assert_eq!(wsl_launch.program, "wsl.exe");
+        assert_eq!(
+            wsl_launch.args,
+            [
+                "-d",
+                "Ubuntu",
+                "--cd",
+                "/home/alex/Code/my project",
+                "--exec",
+                "agy",
+                "-p",
+                "--output-format",
+                "stream-json",
+                "--resume",
+                "0199a000-0000-7000-8000-00000000abcd",
+                "--dangerously-skip-permissions",
+                "--model",
+                "pro",
+            ]
+        );
+
+        let resume = antigravity_resume_args(
+            &s,
+            &Resume {
+                claude_session_id: "0199a000-0000-7000-8000-00000000abcd",
+                mcp_config: None,
+                permission_mode: "plan",
+                claude_settings: Some("/data/agents/s1/settings.json"),
+                model: None,
+                interrupted: true,
+            },
+        );
+        assert_eq!(
+            resume,
+            [
+                "--resume",
+                "0199a000-0000-7000-8000-00000000abcd",
+                "--mode",
+                "plan",
+                "--settings",
+                "/data/agents/s1/settings.json",
+                "--model",
+                "flash",
+                "-i",
+                CONTINUE_PROMPT,
+            ]
+        );
+
+        let lookup = lookup_command_for(
+            &settings(AgentRuntime::Native),
+            AgentProvider::Antigravity,
+            Os::Linux,
+        );
+        assert!(lookup.args[1].contains("command -v agy"));
+        let usage = antigravity_usage_command(&settings(AgentRuntime::Wsl), "/usr/local/bin/agy");
+        assert_eq!(
+            usage.args,
+            [
+                "-d",
+                "Ubuntu",
+                "--exec",
+                "/usr/local/bin/agy",
+                "usage",
+                "--json"
+            ]
+        );
     }
 }

@@ -198,6 +198,7 @@ export function agentSession(overrides: Partial<AgentSession> = {}): AgentSessio
     id: `s${counter}`,
     task_id: "t0",
     device_id: "this-device",
+    provider: "claude",
     claude_session_id: `c${counter}`,
     folder: "/home/me/code/app",
     runtime: "native",

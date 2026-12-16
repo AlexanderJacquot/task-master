@@ -693,3 +693,54 @@ it("shows the release and branch of a project folder in a git repository, only t
   await waitFor(() => expect(second.agents.calls).toContain(`git ${other.id}`));
   expect(screen.queryByTestId("project-repo")).toBeNull();
 });
+
+it("opens a session in the Antigravity app on Linux and shows Antigravity quota on the Agents page", async () => {
+  vi.spyOn(navigator, "userAgent", "get").mockReturnValue(
+    "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15",
+  );
+  const t = task({ title: "Ship Antigravity integration" });
+  const { agents } = await renderAt(
+    `/task/${t.id}`,
+    { tasks: [t] },
+    { settings: { provider: "antigravity" } },
+  );
+
+  fireEvent.click(await screen.findByRole("button", { name: "Send to agent" }));
+  const dialog = await screen.findByRole("dialog");
+  fireEvent.click(within(dialog).getByRole("button", { name: "Browse…" }));
+  await pickOption("Run", "In the Antigravity app");
+  fireEvent.click(within(dialog).getByRole("button", { name: "Open in Antigravity" }));
+
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(agents.started[0]?.surface).toBe("desktop");
+  const card = await screen.findByTestId("session-card");
+  expect(within(card).getByText(/Opened in the Antigravity app/)).toBeTruthy();
+  // Antigravity desktop badge is informational (no continue-by-session-id deep link).
+  expect(within(card).queryByRole("button", { name: "In desktop app" })).toBeNull();
+  expect(within(card).getByText("In desktop app")).toBeTruthy();
+  cleanup();
+
+  await renderAt(
+    "/agents",
+    { tasks: [t] },
+    {
+      settings: { provider: "antigravity" },
+      planUsage: {
+        plan: "antigravity",
+        windows: [
+          {
+            kind: "gemini-models_five_hour",
+            label: "Gemini models · 5-hour",
+            percent: 25,
+            resets_at: null,
+          },
+        ],
+        fetched_at: Date.now(),
+      },
+    },
+  );
+  const quota = await screen.findByRole("region", { name: "Antigravity quota" });
+  expect(within(quota).getByText("Gemini models · 5-hour")).toBeTruthy();
+  expect(within(quota).getByText("25% used")).toBeTruthy();
+  vi.restoreAllMocks();
+});

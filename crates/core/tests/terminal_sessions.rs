@@ -178,6 +178,7 @@ fn the_apps_own_runs_and_removed_sessions_are_skipped() {
             session: NewAgentSession {
                 id: None,
                 task_id: task.id.clone(),
+                provider: AgentProvider::Claude,
                 claude_session_id: new_id(),
                 folder: "/work".into(),
                 runtime: AgentRuntime::Native,
@@ -301,6 +302,7 @@ fn desktop_session(s: &mut Store) -> AgentSession {
             session: NewAgentSession {
                 id: None,
                 task_id: task.id,
+                provider: AgentProvider::Claude,
                 claude_session_id: new_id(),
                 folder: "/work".into(),
                 runtime: AgentRuntime::Native,

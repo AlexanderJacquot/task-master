@@ -34,12 +34,15 @@ export function fakeAgents(
   const calls: string[] = [];
   const started: AgentStart[] = [];
   let settings: AgentSettings = {
+    provider: "claude",
     runtime: "native",
     wsl_distro: null,
     claude_path: "claude",
+    antigravity_path: "agy",
     terminal: null,
     permission_mode: "acceptEdits",
     model: null,
+    antigravity_model: null,
     started_status_id: null,
     done_status_id: null,
     directive: null,
@@ -55,6 +58,7 @@ export function fakeAgents(
       started.push(input);
       const session: AgentSession = agentSession({
         task_id: input.task_id,
+        provider: settings.provider,
         folder: input.folder,
         permission_mode: input.permission_mode ?? settings.permission_mode,
         model: input.model ?? null,
@@ -88,7 +92,10 @@ export function fakeAgents(
       settings = next;
       return settings;
     },
-    detect: async (s) => ({ path: `/usr/bin/${s.claude_path}`, version: "2.1.318" }),
+    detect: async (s) => ({
+      path: `/usr/bin/${s.provider === "antigravity" ? s.antigravity_path : s.claude_path}`,
+      version: s.provider === "antigravity" ? "1.5.32" : "2.1.318",
+    }),
     planUsage: async () => {
       calls.push("plan usage");
       if (opts.planUsage instanceof Error) throw opts.planUsage;
