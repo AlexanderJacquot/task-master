@@ -6,9 +6,10 @@ use rusqlite::{Connection, OptionalExtension, Row, params_from_iter, types::ToSq
 
 use crate::error::{Error, Result};
 use crate::model::{
-    AgentNote, AgentRuntime, AgentSession, Attachment, BlockOutcome, Epic, EpicState, Id, Meeting,
-    MeetingState, Priority, Project, ProjectFolder, SessionState, ShowAs, Snapshot, Status,
-    StatusCategory, Tag, Task, TaskOwner, TerminalSession, TimeBlock, TranscriptSegment, View,
+    AgentNote, AgentProvider, AgentRuntime, AgentSession, Attachment, BlockOutcome, Epic,
+    EpicState, Id, Meeting, MeetingState, Priority, Project, ProjectFolder, SessionState, ShowAs,
+    Snapshot, Status, StatusCategory, Tag, Task, TaskOwner, TerminalSession, TimeBlock,
+    TranscriptSegment, View,
 };
 
 const TASK_COLS: &str = "id, project_id, epic_id, parent_id, status_id, title, description, \
@@ -38,7 +39,7 @@ const TIME_BLOCK_COLS: &str =
 const SESSION_COLS: &str = "s.id, s.task_id, s.device_id, s.claude_session_id, s.folder, \
     s.runtime, s.permission_mode, s.prompt, s.state, s.started_at, s.ended_at, s.summary, \
     s.cost_usd_micros, s.turns, s.error, s.created_at, s.updated_at, s.deleted_at, s.model, \
-    s.duration_ms";
+    s.duration_ms, s.provider";
 
 const NOTE_COLS: &str =
     "n.id, n.session_id, n.task_id, n.body, n.created_at, n.updated_at, n.deleted_at";
@@ -302,10 +303,12 @@ fn time_block_row(r: &Row<'_>) -> rusqlite::Result<TimeBlock> {
 fn session_row(r: &Row<'_>) -> rusqlite::Result<AgentSession> {
     let runtime: String = r.get(5)?;
     let state: String = r.get(8)?;
+    let provider: String = r.get(20)?;
     Ok(AgentSession {
         id: r.get(0)?,
         task_id: r.get(1)?,
         device_id: r.get(2)?,
+        provider: AgentProvider::parse(&provider).ok_or_else(|| bad_value(20, provider))?,
         claude_session_id: r.get(3)?,
         folder: r.get(4)?,
         runtime: AgentRuntime::parse(&runtime).ok_or_else(|| bad_value(5, runtime))?,

@@ -251,8 +251,8 @@ export const commands = {
 	agentSettings: () => typedError<AgentSettings_Serialize, CommandError>(__TAURI_INVOKE("agent_settings")),
 	setAgentSettings: (settings: AgentSettings_Deserialize) => typedError<AgentSettings_Serialize, CommandError>(__TAURI_INVOKE("set_agent_settings", { settings })),
 	/**
-	 *  Checks Claude Code runs with these settings; when `claude` is not on the PATH the app
-	 *  gets, looks it up through the user's login shell.
+	 *  Checks the configured provider's CLI (`claude` or `agy`) runs with these settings;
+	 *  when it is not on the PATH the app gets, looks it up through the user's login shell.
 	 */
 	detectClaude: (settings: AgentSettings_Deserialize) => typedError<ClaudeCheck, CommandError>(__TAURI_INVOKE("detect_claude", { settings })),
 	/**
@@ -422,14 +422,21 @@ export type AgentNote_Serialize = {
 	deleted_at: number | null,
 };
 
-/**  How a device runs Claude Code. */
+/**  Which agent CLI/app runs a session (ADR 052). */
+export type AgentProvider = 
+/**  Claude Code (`claude`) and the Claude desktop app. */
+"claude" | 
+/**  Google Antigravity (`agy`) and the Antigravity desktop app. */
+"antigravity";
+
+/**  How a device runs an agent CLI. */
 export type AgentRuntime = 
 /**  Directly on this operating system (macOS, Linux, or a Windows install). */
 "native" | 
 /**  Inside a WSL distribution, from the Windows app. Folders are WSL paths. */
 "wsl";
 
-/**  A Claude Code run started from a task (docs/adr/017). */
+/**  An agent run started from a task (docs/adr/017, docs/adr/052). */
 export type AgentSession = AgentSession_Serialize | AgentSession_Deserialize;
 
 export type AgentSessionChange = AgentSessionChange_Serialize | AgentSessionChange_Deserialize;
@@ -448,13 +455,15 @@ export type AgentSessionChange_Serialize = ({ state: SessionState }) & { claude_
  */
 ({ claude_session_id: string }) & { cost_usd_micros?: never; duration_ms?: never; error?: never; state?: never; summary?: never; turns?: never };
 
-/**  A Claude Code run started from a task (docs/adr/017). */
+/**  An agent run started from a task (docs/adr/017, docs/adr/052). */
 export type AgentSession_Deserialize = {
 	id: string,
 	task_id: string,
 	/**  The device running it; only that device can update it. */
 	device_id: string,
-	/**  Claude Code's own session id (`--session-id`, then `--resume`). */
+	/**  Which agent CLI/app ran this session (`claude` or `antigravity`, ADR 052). */
+	provider?: AgentProvider,
+	/**  The agent's own conversation/session id (`--session-id` / `--resume`). */
 	claude_session_id: string,
 	/**  Working directory, as the runtime sees it. */
 	folder: string,
@@ -485,13 +494,15 @@ export type AgentSession_Deserialize = {
 	deleted_at?: number | null,
 };
 
-/**  A Claude Code run started from a task (docs/adr/017). */
+/**  An agent run started from a task (docs/adr/017, docs/adr/052). */
 export type AgentSession_Serialize = {
 	id: string,
 	task_id: string,
 	/**  The device running it; only that device can update it. */
 	device_id: string,
-	/**  Claude Code's own session id (`--session-id`, then `--resume`). */
+	/**  Which agent CLI/app ran this session (`claude` or `antigravity`, ADR 052). */
+	provider: AgentProvider,
+	/**  The agent's own conversation/session id (`--session-id` / `--resume`). */
 	claude_session_id: string,
 	/**  Working directory, as the runtime sees it. */
 	folder: string,
@@ -522,11 +533,13 @@ export type AgentSession_Serialize = {
 	deleted_at: number | null,
 };
 
-/**  How this device runs Claude Code for agent sessions (ADR 017). */
+/**  How this device runs agents for agent sessions (ADR 017, ADR 052). */
 export type AgentSettings = AgentSettings_Serialize | AgentSettings_Deserialize;
 
-/**  How this device runs Claude Code for agent sessions (ADR 017). */
+/**  How this device runs agents for agent sessions (ADR 017, ADR 052). */
 export type AgentSettings_Deserialize = {
+	/**  Which agent CLI/app new sessions use (`claude` or `antigravity`, ADR 052). */
+	provider?: AgentProvider,
 	runtime?: AgentRuntime,
 	/**  WSL distribution (`wsl.exe -d`); the default one when `None`. */
 	wsl_distro?: string | null,
@@ -535,15 +548,19 @@ export type AgentSettings_Deserialize = {
 	 *  a GUI app or `wsl.exe --exec` gets.
 	 */
 	claude_path?: string,
+	/**  `agy`, or an absolute path (as the runtime sees it) for Antigravity sessions. */
+	antigravity_path?: string,
 	/**
 	 *  Linux only: the terminal command that runs what follows it, e.g. `kitty` or
 	 *  `gnome-terminal --`. `$TERMINAL -e`, else `x-terminal-emulator -e`, when `None`.
 	 */
 	terminal?: string | null,
-	/**  Default `--permission-mode` for new sessions. */
+	/**  Default permission mode for new sessions. */
 	permission_mode?: string,
-	/**  `--model` for sessions; Claude Code's default when `None`. */
+	/**  `--model` for Claude sessions; Claude Code's default when `None`. */
 	model?: string | null,
+	/**  `--model` for Antigravity sessions; Antigravity's default when `None`. */
+	antigravity_model?: string | null,
 	/**  Where a task goes when it is sent to an agent; In progress when `None`. */
 	started_status_id?: string | null,
 	/**  Where a task goes when the agent reports it done; Review when `None`. */
@@ -570,8 +587,10 @@ export type AgentSettings_Deserialize = {
 	import_terminal_sessions?: boolean,
 };
 
-/**  How this device runs Claude Code for agent sessions (ADR 017). */
+/**  How this device runs agents for agent sessions (ADR 017, ADR 052). */
 export type AgentSettings_Serialize = {
+	/**  Which agent CLI/app new sessions use (`claude` or `antigravity`, ADR 052). */
+	provider: AgentProvider,
 	runtime: AgentRuntime,
 	/**  WSL distribution (`wsl.exe -d`); the default one when `None`. */
 	wsl_distro: string | null,
@@ -580,15 +599,19 @@ export type AgentSettings_Serialize = {
 	 *  a GUI app or `wsl.exe --exec` gets.
 	 */
 	claude_path: string,
+	/**  `agy`, or an absolute path (as the runtime sees it) for Antigravity sessions. */
+	antigravity_path: string,
 	/**
 	 *  Linux only: the terminal command that runs what follows it, e.g. `kitty` or
 	 *  `gnome-terminal --`. `$TERMINAL -e`, else `x-terminal-emulator -e`, when `None`.
 	 */
 	terminal: string | null,
-	/**  Default `--permission-mode` for new sessions. */
+	/**  Default permission mode for new sessions. */
 	permission_mode: string,
-	/**  `--model` for sessions; Claude Code's default when `None`. */
+	/**  `--model` for Claude sessions; Claude Code's default when `None`. */
 	model: string | null,
+	/**  `--model` for Antigravity sessions; Antigravity's default when `None`. */
+	antigravity_model: string | null,
 	/**  Where a task goes when it is sent to an agent; In progress when `None`. */
 	started_status_id: string | null,
 	/**  Where a task goes when the agent reports it done; Review when `None`. */
@@ -2723,13 +2746,15 @@ export type NewAgentSession = NewAgentSession_Serialize | NewAgentSession_Deseri
 export type NewAgentSession_Deserialize = {
 	id?: string | null,
 	task_id: string,
-	/**  A UUID, given to `claude --session-id`. */
+	/**  Which agent CLI/app runs this session (`claude` by default, ADR 052). */
+	provider?: AgentProvider,
+	/**  A UUID, given to `claude --session-id` (or replaced by Antigravity's conversation id). */
 	claude_session_id: string,
 	folder: string,
 	runtime: AgentRuntime,
 	/**  One of [`PERMISSION_MODES`]. */
 	permission_mode: string,
-	/**  Claude Code `--model`; `None` for the default. */
+	/**  Agent `--model`; `None` for the default. */
 	model?: string | null,
 	prompt?: string,
 };
@@ -2737,13 +2762,15 @@ export type NewAgentSession_Deserialize = {
 export type NewAgentSession_Serialize = {
 	id: string | null,
 	task_id: string,
-	/**  A UUID, given to `claude --session-id`. */
+	/**  Which agent CLI/app runs this session (`claude` by default, ADR 052). */
+	provider: AgentProvider,
+	/**  A UUID, given to `claude --session-id` (or replaced by Antigravity's conversation id). */
 	claude_session_id: string,
 	folder: string,
 	runtime: AgentRuntime,
 	/**  One of [`PERMISSION_MODES`]. */
 	permission_mode: string,
-	/**  Claude Code `--model`; `None` for the default. */
+	/**  Agent `--model`; `None` for the default. */
 	model: string | null,
 	prompt: string,
 };

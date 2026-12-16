@@ -145,8 +145,8 @@ describe("formatting", () => {
   });
 });
 
-describe("the Claude desktop app", () => {
-  it("is offered on macOS and Windows when agents run on this computer", () => {
+describe("the desktop app", () => {
+  it("is offered on macOS and Windows for Claude, and on Linux too for Antigravity", () => {
     const mac = "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_5) AppleWebKit/605.1.15";
     const win = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36";
     const linux = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15";
@@ -154,5 +154,10 @@ describe("the Claude desktop app", () => {
     expect(desktopAppPossible("native", win)).toBe(true);
     expect(desktopAppPossible("wsl", win)).toBe(false);
     expect(desktopAppPossible("native", linux)).toBe(false);
+
+    expect(desktopAppPossible("native", linux, "antigravity")).toBe(true);
+    expect(desktopAppPossible("native", mac, "antigravity")).toBe(true);
+    expect(desktopAppPossible("native", win, "antigravity")).toBe(true);
+    expect(desktopAppPossible("wsl", win, "antigravity")).toBe(false);
   });
 });

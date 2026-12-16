@@ -9,6 +9,7 @@
 //! short background run calls it about once, so it came to a quarter of what those runs used.
 
 use serde_json::{Value, json};
+use taskmaster_core::AgentProvider;
 
 /// Looking without touching: web search, and the git and GitHub reads Claude Code does not
 /// already allow by itself. Only commands with no option that writes or runs something, and
@@ -49,6 +50,55 @@ const GUARD_RULES: &[&str] = &[
     "Bash(git push * -f *)",
 ];
 
+/// Antigravity read-only allow rules (`plan` and `default` modes, ADR 052).
+const AGY_READ_RULES: &[&str] = &[
+    "mcp(task-master/*)",
+    "mcp(task-master)",
+    "command(git ls-tree)",
+    "command(git worktree list)",
+    "command(gh issue list)",
+    "command(gh issue view)",
+    "command(gh pr checks)",
+    "command(gh pr diff)",
+    "command(gh pr list)",
+    "command(gh pr view)",
+    "command(gh release list)",
+    "command(gh release view)",
+    "command(gh repo view)",
+    "command(gh run list)",
+    "command(gh run view)",
+];
+
+/// Antigravity work allow rules (`acceptEdits` mode): task-master MCP, commands, reads.
+const AGY_WORK_RULES: &[&str] = &[
+    "mcp(task-master/*)",
+    "mcp(task-master)",
+    "command(*)",
+    "read_file(*)",
+    "read_url(*)",
+];
+
+/// Antigravity guardrails matching [`GUARD_RULES`] for `acceptEdits`.
+const AGY_GUARD_RULES: &[&str] = &[
+    "command(sudo)",
+    "command(gh repo delete)",
+    "command(regex:^git\\s+push\\b.*\\s(-f|--force)(\\s|$))",
+];
+
+/// The Antigravity `--settings` JSON of a session in `mode` (ADR 052).
+pub fn antigravity_settings(mode: &str) -> String {
+    let settings: Value = match mode {
+        "acceptEdits" => json!({
+            "permissions": { "allow": AGY_WORK_RULES, "deny": AGY_GUARD_RULES },
+        }),
+        "plan" | "default" => json!({
+            "permissions": { "allow": AGY_READ_RULES },
+        }),
+        _ => json!({}),
+    };
+    format!("{settings:#}\n")
+}
+
 /// The Claude Code settings of a session in `mode`.
 pub fn claude_settings(mode: &str) -> String {
     let mut settings: Value = match mode {
@@ -70,8 +120,13 @@ pub fn claude_settings(mode: &str) -> String {
     format!("{settings:#}\n")
 }
 
-/// What the session is told about its mode, for its system prompt.
+/// What the session is told about its mode, for its system prompt / opening message.
 pub fn rules(mode: &str) -> &'static str {
+    rules_for(AgentProvider::Claude, mode)
+}
+
+/// What a session for `provider` is told about its permission mode.
+pub fn rules_for(provider: AgentProvider, mode: &str) -> &'static str {
     match mode {
         "acceptEdits" => {
             "You may edit files in the folder and run any command without approval: git, gh, \
@@ -84,10 +139,16 @@ pub fn rules(mode: &str) -> &'static str {
             "You may only look: read files, read-only git and gh commands, web search. Changing \
              anything is refused; end with a plan."
         }
-        "default" => {
-            "You may read files, use read-only git and gh commands and search the web. Edits \
-             and other commands are refused unless the user's Claude Code settings allow them."
-        }
+        "default" => match provider {
+            AgentProvider::Claude => {
+                "You may read files, use read-only git and gh commands and search the web. Edits \
+                 and other commands are refused unless the user's Claude Code settings allow them."
+            }
+            AgentProvider::Antigravity => {
+                "You may read files, use read-only git and gh commands and search the web. Edits \
+                 and other commands are refused unless the user's Antigravity settings allow them."
+            }
+        },
         _ => "You may edit files and run any command without approval.",
     }
 }
@@ -158,5 +219,28 @@ mod tests {
         for (i, text) in told.iter().enumerate() {
             assert!(!told[..i].contains(text), "{text}");
         }
+    }
+
+    #[test]
+    fn antigravity_settings_match_each_permission_mode() {
+        let edit: Value = serde_json::from_str(&antigravity_settings("acceptEdits")).unwrap();
+        let allow = list(&edit["permissions"]["allow"]);
+        let deny = list(&edit["permissions"]["deny"]);
+        assert!(allow.contains(&"mcp(task-master/*)"));
+        assert!(allow.contains(&"command(*)"));
+        assert!(deny.contains(&"command(sudo)"));
+        assert!(deny.contains(&"command(gh repo delete)"));
+
+        for mode in ["plan", "default"] {
+            let s: Value = serde_json::from_str(&antigravity_settings(mode)).unwrap();
+            let allow = list(&s["permissions"]["allow"]);
+            assert!(allow.contains(&"mcp(task-master/*)"));
+            assert!(!allow.contains(&"command(*)"));
+        }
+        assert_eq!(
+            serde_json::from_str::<Value>(&antigravity_settings("bypassPermissions")).unwrap(),
+            json!({})
+        );
+        assert!(rules_for(AgentProvider::Antigravity, "default").contains("Antigravity"));
     }
 }

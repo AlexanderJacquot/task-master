@@ -90,9 +90,12 @@ pub struct SyncAccount {
     pub joined: bool,
 }
 
-/// How this device runs Claude Code for agent sessions (ADR 017).
+/// How this device runs agents for agent sessions (ADR 017, ADR 052).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 pub struct AgentSettings {
+    /// Which agent CLI/app new sessions use (`claude` or `antigravity`, ADR 052).
+    #[serde(default)]
+    pub provider: taskmaster_core::AgentProvider,
     #[serde(default)]
     pub runtime: taskmaster_core::AgentRuntime,
     /// WSL distribution (`wsl.exe -d`); the default one when `None`.
@@ -102,16 +105,22 @@ pub struct AgentSettings {
     /// a GUI app or `wsl.exe --exec` gets.
     #[serde(default = "default_claude")]
     pub claude_path: String,
+    /// `agy`, or an absolute path (as the runtime sees it) for Antigravity sessions.
+    #[serde(default = "default_antigravity")]
+    pub antigravity_path: String,
     /// Linux only: the terminal command that runs what follows it, e.g. `kitty` or
     /// `gnome-terminal --`. `$TERMINAL -e`, else `x-terminal-emulator -e`, when `None`.
     #[serde(default)]
     pub terminal: Option<String>,
-    /// Default `--permission-mode` for new sessions.
+    /// Default permission mode for new sessions.
     #[serde(default = "default_permission_mode")]
     pub permission_mode: String,
-    /// `--model` for sessions; Claude Code's default when `None`.
+    /// `--model` for Claude sessions; Claude Code's default when `None`.
     #[serde(default)]
     pub model: Option<String>,
+    /// `--model` for Antigravity sessions; Antigravity's default when `None`.
+    #[serde(default)]
+    pub antigravity_model: Option<String>,
     /// Where a task goes when it is sent to an agent; In progress when `None`.
     #[serde(default)]
     pub started_status_id: Option<taskmaster_core::Id>,
@@ -168,6 +177,10 @@ fn default_claude() -> String {
     "claude".into()
 }
 
+fn default_antigravity() -> String {
+    "agy".into()
+}
+
 fn default_permission_mode() -> String {
     "acceptEdits".into()
 }
@@ -175,12 +188,15 @@ fn default_permission_mode() -> String {
 impl Default for AgentSettings {
     fn default() -> Self {
         Self {
+            provider: taskmaster_core::AgentProvider::Claude,
             runtime: taskmaster_core::AgentRuntime::Native,
             wsl_distro: None,
             claude_path: default_claude(),
+            antigravity_path: default_antigravity(),
             terminal: None,
             permission_mode: default_permission_mode(),
             model: None,
+            antigravity_model: None,
             started_status_id: None,
             done_status_id: None,
             directive: None,
@@ -192,6 +208,32 @@ impl Default for AgentSettings {
 }
 
 impl AgentSettings {
+    /// Executable path configured for `provider`.
+    pub fn cli_path(&self, provider: taskmaster_core::AgentProvider) -> &str {
+        match provider {
+            taskmaster_core::AgentProvider::Claude => &self.claude_path,
+            taskmaster_core::AgentProvider::Antigravity => &self.antigravity_path,
+        }
+    }
+
+    /// Returns a copy with `provider`'s executable path replaced.
+    pub fn with_cli_path(&self, provider: taskmaster_core::AgentProvider, path: String) -> Self {
+        let mut next = self.clone();
+        match provider {
+            taskmaster_core::AgentProvider::Claude => next.claude_path = path,
+            taskmaster_core::AgentProvider::Antigravity => next.antigravity_path = path,
+        }
+        next
+    }
+
+    /// Default `--model` configured for `provider`.
+    pub fn default_model(&self, provider: taskmaster_core::AgentProvider) -> Option<&str> {
+        match provider {
+            taskmaster_core::AgentProvider::Claude => self.model.as_deref(),
+            taskmaster_core::AgentProvider::Antigravity => self.antigravity_model.as_deref(),
+        }
+    }
+
     /// The statuses a user's task moves to as an agent works on it (ADR 017).
     pub fn workflow(&self) -> taskmaster_core::AgentWorkflow {
         taskmaster_core::AgentWorkflow {
@@ -207,6 +249,7 @@ impl AgentSettings {
         self.wsl_distro = blank_to_none(self.wsl_distro);
         self.terminal = blank_to_none(self.terminal);
         self.model = blank_to_none(self.model);
+        self.antigravity_model = blank_to_none(self.antigravity_model);
         self.started_status_id = blank_to_none(self.started_status_id);
         self.done_status_id = blank_to_none(self.done_status_id);
         self.directive = blank_to_none(self.directive);
@@ -214,6 +257,10 @@ impl AgentSettings {
         self.claude_path = self.claude_path.trim().to_owned();
         if self.claude_path.is_empty() {
             self.claude_path = default_claude();
+        }
+        self.antigravity_path = self.antigravity_path.trim().to_owned();
+        if self.antigravity_path.is_empty() {
+            self.antigravity_path = default_antigravity();
         }
         if !taskmaster_core::PERMISSION_MODES.contains(&self.permission_mode.as_str()) {
             return Err(format!(

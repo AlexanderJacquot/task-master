@@ -3,6 +3,7 @@
 
 import { daysFrom, isoDate } from "../../lib/dates";
 import type {
+  AgentProvider,
   AgentRuntime,
   AgentSession,
   Project,
@@ -11,17 +12,28 @@ import type {
   Task,
 } from "../../lib/types";
 
+export const PROVIDER_LABEL: Record<AgentProvider, string> = {
+  claude: "Claude Code",
+  antigravity: "Antigravity",
+};
+
 /** Still going: a headless run, or a conversation in a terminal or the desktop app. */
 export function isActive(session: AgentSession): boolean {
   return session.state === "running" || session.state === "terminal" || session.state === "desktop";
 }
 
 /**
- * Whether a session can open in the Claude desktop app (ADR 029): macOS or Windows, with
- * agents running on this computer (not in WSL). `userAgent` is the WebView's.
+ * Whether a session can open in `provider`'s desktop app (ADR 029, ADR 052):
+ * Claude desktop is macOS/Windows native; Antigravity desktop runs natively on Linux too.
+ * `userAgent` is the WebView's.
  */
-export function desktopAppPossible(runtime: AgentRuntime, userAgent: string): boolean {
-  return runtime === "native" && /Macintosh|Mac OS X|Windows/.test(userAgent);
+export function desktopAppPossible(
+  runtime: AgentRuntime,
+  userAgent: string,
+  provider: AgentProvider = "claude",
+): boolean {
+  if (runtime !== "native") return false;
+  return provider === "antigravity" || /Macintosh|Mac OS X|Windows/.test(userAgent);
 }
 
 /** The follow-up the Resume button sends to an interrupted session. */
@@ -144,12 +156,23 @@ export const STATE_LABEL: Record<SessionState, string> = {
   desktop: "In desktop app",
 };
 
-/** Models offered when sending to an agent; the values are Claude Code `--model` aliases. */
+/** Models offered when sending to Claude Code; values are `--model` aliases. */
 export const MODELS: Array<{ value: string; label: string }> = [
   { value: "opus", label: "Opus" },
   { value: "sonnet", label: "Sonnet" },
   { value: "haiku", label: "Haiku" },
 ];
+
+/** Models offered when sending to Antigravity; values are `agy --model` tier aliases. */
+export const ANTIGRAVITY_MODELS: Array<{ value: string; label: string }> = [
+  { value: "pro", label: "Pro" },
+  { value: "flash", label: "Flash" },
+  { value: "flash_lite", label: "Flash Lite" },
+];
+
+export function modelsFor(provider: AgentProvider): Array<{ value: string; label: string }> {
+  return provider === "antigravity" ? ANTIGRAVITY_MODELS : MODELS;
+}
 
 /** Value of the "use the configured default" entry (an empty string is not a valid option). */
 export const DEFAULT_MODEL = "default";
@@ -168,7 +191,7 @@ export const PERMISSION_MODES: Array<{ value: string; label: string; hint: strin
   {
     value: "default",
     label: "Ask first",
-    hint: "Reads files, git and GitHub, and searches the web. Anything else is skipped unless your Claude Code settings allow it, since nobody can approve it in the background.",
+    hint: "Reads files, git and GitHub, and searches the web. Anything else is skipped unless your agent settings allow it, since nobody can approve it in the background.",
   },
   {
     value: "bypassPermissions",

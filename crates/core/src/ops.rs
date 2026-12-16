@@ -292,6 +292,7 @@ impl Entity {
                 "id",
                 "task_id",
                 "device_id",
+                "provider",
                 "claude_session_id",
                 "folder",
                 "runtime",

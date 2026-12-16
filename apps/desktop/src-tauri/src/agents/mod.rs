@@ -25,8 +25,8 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use taskmaster_core::{
-    AgentNote, AgentRuntime, AgentSession, AgentSessionChange, AgentWorkflow, Command, Id,
-    NewAgentSession, ProjectFolder, SessionState, Status, Store, Task,
+    AgentNote, AgentProvider, AgentRuntime, AgentSession, AgentSessionChange, AgentWorkflow,
+    Command, Id, NewAgentSession, ProjectFolder, SessionState, Status, Store, Task,
 };
 use tauri::{AppHandle, Manager, State};
 use tauri_specta::Event as _;
@@ -75,8 +75,8 @@ fn state_label(state: SessionState) -> &'static str {
     }
 }
 
-/// Refusal for a session still open in the Claude desktop app (ADR 029).
-const IN_DESKTOP: &str = "this session is open in the Claude desktop app: continue it there, \
+/// Refusal for a session still open in the desktop app (ADR 029, ADR 052).
+const IN_DESKTOP: &str = "this session is open in the desktop app: continue it there, \
                           or mark it done first";
 
 /// Kept of a run's stderr, for the error message when it fails.
@@ -200,10 +200,56 @@ fn app_rules(task_title: &str, task_id: &str, done_status: &str, may: &str) -> S
     )
 }
 
+/// The first message of an Antigravity headless session (ADR 052): `agy` takes no
+/// `--append-system-prompt-file` or `--mcp-config`, so the rules, session id, standing
+/// directive, brief and user instructions all go together on stdin.
+#[allow(clippy::too_many_arguments)]
+pub fn antigravity_opening_prompt(
+    task_title: &str,
+    task_id: &str,
+    session_id: &str,
+    done_status: &str,
+    permission_mode: &str,
+    directive: Option<&str>,
+    brief: &str,
+    instructions: &str,
+) -> String {
+    let may = scope::rules_for(AgentProvider::Antigravity, permission_mode);
+    let mut out = format!(
+        "You were started from task-master, the user's task manager, to work on the task \
+         \"{task_title}\" (id `{task_id}`), as its agent session `{session_id}`.\n\n\
+         Track your work with the task-master MCP tools as you go: create agent tasks for the \
+         steps you plan (they become subtasks of this task), move them to in_progress and \
+         done, add short notes for findings and decisions, and call complete_session with a \
+         summary (done, left, to check) before you finish. Pass session_id `{session_id}` to \
+         add_note and complete_session. If this task has subtasks of its own (the user's), \
+         mark each one done with update_task as soon as you finish it; complete_session \
+         refuses while a subtask is open unless you list it in left_open. The app then moves \
+         this task to {done_status} for the user to check: do not mark it done yourself. If \
+         the task-master MCP tools are not configured in Antigravity yet, carry on with the \
+         task from this message.\n\n\
+         You run in the background: nobody can answer a question or approve a tool while \
+         you work. {may} When a tool is refused, do not look for a way around it: carry on \
+         with what you can, and say what was refused in complete_session. If you need a \
+         decision, stop, say what you need in your final message and in complete_session; \
+         the user will reply with a follow-up message.\n"
+    );
+    if let Some(directive) = directive.map(str::trim).filter(|d| !d.is_empty()) {
+        out.push_str(&format!(
+            "\n# The user's standing instructions\n\nThe user set these for every agent \
+             session they start; follow them unless the task says otherwise.\n\n{directive}\n"
+        ));
+    }
+    out.push('\n');
+    out.push_str(&opening_prompt(brief, instructions));
+    out
+}
+
 /// The first message of a session opened in the Claude desktop app (ADR 029): no system
 /// prompt or MCP config can be passed there, so the rules come first, with the session id
 /// the task-master tools need. `brief` is `None` for the short form (the agent reads the
 /// task with get_task), used when the whole brief would make the link too long.
+#[cfg(test)]
 pub fn desktop_prompt(
     task_title: &str,
     task_id: &str,
@@ -212,6 +258,29 @@ pub fn desktop_prompt(
     directive: Option<&str>,
     brief: Option<&str>,
     instructions: &str,
+) -> String {
+    desktop_prompt_for(
+        task_title,
+        task_id,
+        session_id,
+        done_status,
+        directive,
+        brief,
+        instructions,
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn desktop_prompt_for(
+    task_title: &str,
+    task_id: &str,
+    session_id: &str,
+    done_status: &str,
+    directive: Option<&str>,
+    brief: Option<&str>,
+    instructions: &str,
+    folder_note: Option<&str>,
 ) -> String {
     let mut out = format!(
         "You were started from task-master, the user's task manager, to work on the task \
@@ -227,6 +296,9 @@ pub fn desktop_prompt(
          for the user to check: do not mark it done yourself. If the task-master tools are \
          not available here, say so and work from this message.\n"
     );
+    if let Some(folder) = folder_note.map(str::trim).filter(|f| !f.is_empty()) {
+        out.push_str(&format!("\nWorking folder: `{folder}`.\n"));
+    }
     if let Some(directive) = directive.map(str::trim).filter(|d| !d.is_empty()) {
         out.push_str(&format!(
             "\n# The user's standing instructions\n\nThe user set these for every agent \
@@ -256,12 +328,23 @@ pub fn desktop_prompt(
 
 /// The link that opens a new Code session in the Claude desktop app, in `folder`, with
 /// `prompt` typed in (the user sends it).
+#[cfg(test)]
 pub fn desktop_link(prompt: &str, folder: &str) -> String {
-    format!(
-        "claude://code/new?q={}&folder={}",
-        percent_encode(prompt),
-        percent_encode(folder)
-    )
+    desktop_link_for(AgentProvider::Claude, prompt, folder)
+}
+
+/// The deep link that opens a new session in `provider`'s desktop app.
+pub fn desktop_link_for(provider: AgentProvider, prompt: &str, folder: &str) -> String {
+    match provider {
+        AgentProvider::Claude => format!(
+            "claude://code/new?q={}&folder={}",
+            percent_encode(prompt),
+            percent_encode(folder)
+        ),
+        AgentProvider::Antigravity => {
+            format!("antigravity://open?prompt={}", percent_encode(prompt))
+        }
+    }
 }
 
 /// Every byte but the URL's unreserved characters as `%XX` (spaces as `%20`, not `+`).
@@ -285,12 +368,27 @@ fn max_link(os: Os) -> usize {
     }
 }
 
-/// Why sessions cannot open in the desktop app here, if they cannot.
+/// Why sessions cannot open in the Claude desktop app here, if they cannot.
 pub fn desktop_unavailable(os: Os, runtime: AgentRuntime) -> Option<&'static str> {
-    match (os, runtime) {
-        (Os::Linux, _) => Some("The Claude desktop app is for macOS and Windows"),
-        (_, AgentRuntime::Wsl) => Some(
+    desktop_unavailable_for(AgentProvider::Claude, os, runtime)
+}
+
+/// Why sessions cannot open in `provider`'s desktop app here, if they cannot.
+pub fn desktop_unavailable_for(
+    provider: AgentProvider,
+    os: Os,
+    runtime: AgentRuntime,
+) -> Option<&'static str> {
+    match (provider, os, runtime) {
+        (AgentProvider::Claude, Os::Linux, _) => {
+            Some("The Claude desktop app is for macOS and Windows")
+        }
+        (AgentProvider::Claude, _, AgentRuntime::Wsl) => Some(
             "The Claude desktop app runs sessions on this computer, not in WSL; set the \
+             runtime to this computer in Settings → Agents, or run it in the background",
+        ),
+        (AgentProvider::Antigravity, _, AgentRuntime::Wsl) => Some(
+            "The Antigravity app runs sessions on this computer, not in WSL; set the \
              runtime to this computer in Settings → Agents, or run it in the background",
         ),
         _ => None,
@@ -473,16 +571,20 @@ fn write_mcp_config(
     Ok(config_file)
 }
 
-/// Writes the session's `settings.json` for Claude Code, its mode's scope (ADR 045), and
-/// returns its path. Rewritten for each run and terminal, like `mcp.json`.
-fn write_claude_settings(state: &AppState, session: &AgentSession) -> Result<PathBuf, String> {
+/// Writes the session's `settings.json` for its provider's permission scope (ADR 045,
+/// ADR 052), and returns its path. Rewritten for each run and terminal, like `mcp.json`.
+fn write_agent_settings(state: &AppState, session: &AgentSession) -> Result<PathBuf, String> {
     let file = state
         .data_dir
         .join("agents")
         .join(&session.id)
         .join("settings.json");
-    std::fs::write(&file, scope::claude_settings(&session.permission_mode))
-        .map_err(|e| format!("cannot write the session's Claude Code settings: {e}"))?;
+    let content = match session.provider {
+        AgentProvider::Claude => scope::claude_settings(&session.permission_mode),
+        AgentProvider::Antigravity => scope::antigravity_settings(&session.permission_mode),
+    };
+    std::fs::write(&file, content)
+        .map_err(|e| format!("cannot write the session's agent settings: {e}"))?;
     Ok(file)
 }
 
@@ -525,6 +627,10 @@ const INHERITED_SESSION_VARS: &[&str] = &[
     "CLAUDE_CODE_SESSION_ID",
     "CLAUDE_EFFORT",
     "CLAUDE_PID",
+    "ANTIGRAVITY_CONVERSATION_ID",
+    "ANTIGRAVITY_LS_ADDRESS",
+    "ANTIGRAVITY_CSRF_TOKEN",
+    "ANTIGRAVITY_PROJECT_ID",
 ];
 
 fn process(launch: &Launch) -> Process {
@@ -545,23 +651,26 @@ fn process(launch: &Launch) -> Process {
     p
 }
 
-/// `settings` with `claude_path` usable by a `runtime` launch: in WSL, a bare name is
-/// looked up once per distribution through the login shell (see
-/// [`launch::wsl_needs_lookup`]) and remembered until the app restarts.
-fn resolve_claude(
+/// `settings` with `provider`'s CLI path usable by a `runtime` launch: in WSL, a bare
+/// name is looked up once per distribution through the login shell (see
+/// [`launch::wsl_needs_lookup_for`]) and remembered until the app restarts.
+pub(super) fn resolve_cli(
     settings: &AgentSettings,
+    provider: AgentProvider,
     runtime: AgentRuntime,
 ) -> Result<AgentSettings, String> {
-    if !launch::wsl_needs_lookup(settings, runtime) {
+    if !launch::wsl_needs_lookup_for(settings, provider, runtime) {
         return Ok(settings.clone());
     }
-    static FOUND: Mutex<Vec<(Option<String>, String, String)>> = Mutex::new(Vec::new());
-    let key = (settings.wsl_distro.clone(), settings.claude_path.clone());
+    type CacheEntry = (AgentProvider, Option<String>, String, String);
+    static FOUND: Mutex<Vec<CacheEntry>> = Mutex::new(Vec::new());
+    let cli = settings.cli_path(provider).to_owned();
     let cached = FOUND.lock().ok().and_then(|f| {
         f.iter()
-            .find(|(d, n, _)| (d, n) == (&key.0, &key.1))
-            .map(|(.., p)| p.clone())
+            .find(|(p, d, n, _)| *p == provider && *d == settings.wsl_distro && *n == cli)
+            .map(|(.., path)| path.clone())
     });
+    let bin = launch::default_binary(provider);
     let path = match cached {
         Some(path) => path,
         None => {
@@ -569,30 +678,32 @@ fn resolve_claude(
                 runtime: AgentRuntime::Wsl,
                 ..settings.clone()
             };
-            let out = hidden(&mut process(&launch::lookup_command(
+            let out = hidden(&mut process(&launch::lookup_command_for(
                 &lookup_settings,
+                provider,
                 Os::current(),
             )))
             .stdin(Stdio::null())
             .output()
-            .map_err(|e| format!("cannot look for claude in WSL: {e}"))?;
+            .map_err(|e| format!("cannot look for {bin} in WSL: {e}"))?;
             let path = launch::found_path(&String::from_utf8_lossy(&out.stdout)).ok_or_else(|| {
                 format!(
-                    "cannot start claude: not found in WSL{} (not even through your login shell); \
+                    "cannot start {bin}: not found in WSL{} (not even through your login shell); \
                      set its full path in the agent settings",
-                    settings.wsl_distro.as_deref().map(|d| format!(" ({d})")).unwrap_or_default()
+                    settings
+                        .wsl_distro
+                        .as_deref()
+                        .map(|d| format!(" ({d})"))
+                        .unwrap_or_default()
                 )
             })?;
             if let Ok(mut f) = FOUND.lock() {
-                f.push((key.0, key.1, path.clone()));
+                f.push((provider, settings.wsl_distro.clone(), cli, path.clone()));
             }
             path
         }
     };
-    Ok(AgentSettings {
-        claude_path: path,
-        ..settings.clone()
-    })
+    Ok(settings.with_cli_path(provider, path))
 }
 
 /// [`launch::host_env`] for this process, read once (the AppImage sets it before start).
@@ -616,35 +727,56 @@ fn spawn_run(
     rules: Option<String>,
 ) -> Result<(), String> {
     let settings = settings(state).map_err(|e| e.message)?;
+    let provider = session.provider;
     let runtime = session.runtime;
     if runtime == AgentRuntime::Wsl && !cfg!(windows) {
         return Err("the WSL runtime only works in the Windows app; choose Native".into());
     }
-    let settings = resolve_claude(&settings, runtime)?;
+    let settings = resolve_cli(&settings, provider, runtime)?;
     if runtime == AgentRuntime::Native && !Path::new(&session.folder).is_dir() {
         return Err(format!("the folder {} does not exist", session.folder));
     }
     let dir = state.data_dir.join("agents").join(&session.id);
     std::fs::create_dir_all(&dir).map_err(|e| format!("cannot write {}: {e}", dir.display()))?;
-    let config_file = write_mcp_config(state, &settings, &session.id, runtime)?;
-    let claude_settings = write_claude_settings(state, session)?;
-    let rules_file = dir.join("rules.md");
-    if let Some(rules) = rules {
-        std::fs::write(&rules_file, rules).map_err(|e| format!("cannot write the rules: {e}"))?;
-    }
-    let launch = launch::claude_command(
-        &settings,
-        &Run {
-            folder: &session.folder,
-            claude_session_id: &session.claude_session_id,
-            resume,
-            permission_mode: &session.permission_mode,
-            claude_settings: &runtime_path(&claude_settings, runtime)?,
-            model: session.model.as_deref(),
-            mcp_config: &runtime_path(&config_file, runtime)?,
-            rules: &runtime_path(&rules_file, runtime)?,
-        },
-    );
+    let agent_settings = write_agent_settings(state, session)?;
+    let agent_settings_path = runtime_path(&agent_settings, runtime)?;
+    let launch = match provider {
+        AgentProvider::Claude => {
+            let config_file = write_mcp_config(state, &settings, &session.id, runtime)?;
+            let rules_file = dir.join("rules.md");
+            if let Some(rules) = rules {
+                std::fs::write(&rules_file, rules)
+                    .map_err(|e| format!("cannot write the rules: {e}"))?;
+            }
+            launch::claude_command(
+                &settings,
+                &Run {
+                    folder: &session.folder,
+                    claude_session_id: &session.claude_session_id,
+                    resume,
+                    permission_mode: &session.permission_mode,
+                    claude_settings: &agent_settings_path,
+                    model: session.model.as_deref(),
+                    mcp_config: &runtime_path(&config_file, runtime)?,
+                    rules: &runtime_path(&rules_file, runtime)?,
+                },
+            )
+        }
+        AgentProvider::Antigravity => launch::antigravity_command(
+            &settings,
+            runtime,
+            &Run {
+                folder: &session.folder,
+                claude_session_id: &session.claude_session_id,
+                resume,
+                permission_mode: &session.permission_mode,
+                claude_settings: &agent_settings_path,
+                model: session.model.as_deref(),
+                mcp_config: "",
+                rules: "",
+            },
+        ),
+    };
     // A readable log of this run, for "Watch in terminal" (one run at a time).
     let mut run_log = std::fs::File::create(dir.join(RUN_LOG_FILE)).ok();
     if let Some(log) = run_log.as_mut() {
@@ -672,18 +804,26 @@ fn spawn_run(
             .stderr(Stdio::piped())
             .spawn()
     };
+    let default_bin = launch::default_binary(provider);
     let mut child = match start(&launch) {
         Ok(child) => child,
-        // A GUI app often lacks the shell's PATH: find `claude` the way settings do.
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound && launch.program == "claude" => {
-            let found = hidden(&mut process(&launch::lookup_command(&settings, Os::current())))
-                .stdin(Stdio::null())
-                .output()
-                .ok()
-                .and_then(|out| launch::found_path(&String::from_utf8_lossy(&out.stdout)))
-                .ok_or_else(|| {
-                    "cannot start claude: not found on the app's PATH; set its full path in the agent settings".to_owned()
-                })?;
+        // A GUI app often lacks the shell's PATH: find the CLI the way settings do.
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound && launch.program == default_bin => {
+            let found = hidden(&mut process(&launch::lookup_command_for(
+                &settings,
+                provider,
+                Os::current(),
+            )))
+            .stdin(Stdio::null())
+            .output()
+            .ok()
+            .and_then(|out| launch::found_path(&String::from_utf8_lossy(&out.stdout)))
+            .ok_or_else(|| {
+                format!(
+                    "cannot start {default_bin}: not found on the app's PATH; set its full path \
+                     in the agent settings"
+                )
+            })?;
             let retry = Launch {
                 program: found.clone(),
                 ..launch
@@ -725,11 +865,27 @@ fn spawn_run(
     std::thread::spawn(move || keep_tail(stderr, &tail_writer));
 
     let (app, id) = (app.clone(), session.id.clone());
+    let mut recorded_conversation = session.claude_session_id.clone();
+    let started_at = Instant::now();
     std::thread::Builder::new()
         .name(format!("agent-{id}"))
         .spawn(move || {
             let mut result = None;
             let mut denied = Vec::new();
+            let mut record_conversation = |conv_id: &str| {
+                if conv_id != recorded_conversation && is_uuid_like(conv_id) {
+                    let state = app.state::<AppState>();
+                    let ok = with_store(&state, |s| {
+                        s.execute_without_undo(vec![Command::UpdateAgentSession {
+                            id: id.clone(),
+                            changes: vec![AgentSessionChange::ClaudeSessionId(conv_id.to_owned())],
+                        }])
+                    });
+                    if ok.is_ok() {
+                        recorded_conversation = conv_id.to_owned();
+                    }
+                }
+            };
             for line in BufReader::new(stdout).lines() {
                 let Ok(line) = line else { break };
                 if let Some(log) = run_log.as_mut() {
@@ -738,6 +894,7 @@ fn spawn_run(
                     }
                 }
                 match stream::parse_line(&line) {
+                    Event::Started { session_id } => record_conversation(&session_id),
                     Event::Activity(text) => {
                         if let Ok(mut a) = activity.lock() {
                             *a = Some(text.clone());
@@ -745,8 +902,16 @@ fn spawn_run(
                         emit(&app, &id, Some(text));
                     }
                     Event::Denied { tool } => denied.push(tool),
-                    Event::Finished(r) => result = Some(r),
-                    Event::Started { .. } | Event::Other => {}
+                    Event::Finished(mut r) => {
+                        if let Some(conv_id) = r.conversation_id.as_deref() {
+                            record_conversation(conv_id);
+                        }
+                        if r.duration_ms.is_none() {
+                            r.duration_ms = Some(started_at.elapsed().as_millis() as i64);
+                        }
+                        result = Some(r);
+                    }
+                    Event::Other => {}
                 }
             }
             let status = wait(&child);
@@ -774,6 +939,17 @@ fn spawn_run(
         })
         .map_err(|e| format!("cannot watch the run: {e}"))?;
     Ok(())
+}
+
+fn is_uuid_like(id: &str) -> bool {
+    id.len() == 36
+        && id.char_indices().all(|(i, c)| {
+            if matches!(i, 8 | 13 | 18 | 23) {
+                c == '-'
+            } else {
+                c.is_ascii_hexdigit()
+            }
+        })
 }
 
 /// Waits for the process to exit without holding its lock for long, so a cancel can
@@ -929,8 +1105,9 @@ pub fn agent_start(
     input: AgentStart,
 ) -> CommandResult<AgentSession> {
     let settings = settings(&state)?;
+    let provider = settings.provider;
     if input.surface == AgentSurface::Desktop
-        && let Some(why) = desktop_unavailable(Os::current(), settings.runtime)
+        && let Some(why) = desktop_unavailable_for(provider, Os::current(), settings.runtime)
     {
         return Err(invalid(why));
     }
@@ -958,6 +1135,7 @@ pub fn agent_start(
             session: NewAgentSession {
                 id: None,
                 task_id: input.task_id.clone(),
+                provider,
                 claude_session_id: taskmaster_core::new_id(),
                 folder,
                 runtime: settings.runtime,
@@ -981,15 +1159,32 @@ pub fn agent_start(
             &input,
         );
     }
-    let prompt = opening_prompt(&brief, &input.prompt);
-    let rules = session_rules(
-        &title,
-        &input.task_id,
-        &done_status,
-        &session.permission_mode,
-        settings.directive.as_deref(),
-    );
-    if let Err(message) = spawn_run(&app, &state, &session, false, prompt, Some(rules)) {
+    let (prompt, rules) = match provider {
+        AgentProvider::Claude => (
+            opening_prompt(&brief, &input.prompt),
+            Some(session_rules(
+                &title,
+                &input.task_id,
+                &done_status,
+                &session.permission_mode,
+                settings.directive.as_deref(),
+            )),
+        ),
+        AgentProvider::Antigravity => (
+            antigravity_opening_prompt(
+                &title,
+                &input.task_id,
+                &session.id,
+                &done_status,
+                &session.permission_mode,
+                settings.directive.as_deref(),
+                &brief,
+                &input.prompt,
+            ),
+            None,
+        ),
+    };
+    if let Err(message) = spawn_run(&app, &state, &session, false, prompt, rules) {
         fail(&state, &session.id, &message);
         return Err(invalid(message));
     }
@@ -997,7 +1192,7 @@ pub fn agent_start(
     Ok(session)
 }
 
-/// Marks the session open in the desktop app and opens the link there (ADR 029).
+/// Marks the session open in the desktop app and opens the link there (ADR 029, ADR 052).
 #[allow(clippy::too_many_arguments)]
 fn open_in_desktop(
     app: &AppHandle,
@@ -1009,8 +1204,10 @@ fn open_in_desktop(
     brief: &str,
     input: &AgentStart,
 ) -> CommandResult<AgentSession> {
+    let folder_note =
+        (session.provider == AgentProvider::Antigravity).then_some(session.folder.as_str());
     let prompt = |brief: Option<&str>| {
-        desktop_prompt(
+        desktop_prompt_for(
             title,
             &input.task_id,
             &session.id,
@@ -1018,11 +1215,12 @@ fn open_in_desktop(
             settings.directive.as_deref(),
             brief,
             &input.prompt,
+            folder_note,
         )
     };
-    let mut link = desktop_link(&prompt(Some(brief)), &session.folder);
+    let mut link = desktop_link_for(session.provider, &prompt(Some(brief)), &session.folder);
     if link.len() > max_link(Os::current()) {
-        link = desktop_link(&prompt(None), &session.folder);
+        link = desktop_link_for(session.provider, &prompt(None), &session.folder);
     }
     let session = with_store(state, |s| {
         s.execute_without_undo(vec![Command::UpdateAgentSession {
@@ -1034,7 +1232,11 @@ fn open_in_desktop(
     .remove(0);
     use tauri_plugin_opener::OpenerExt;
     if let Err(e) = app.opener().open_url(&link, None::<&str>) {
-        let message = format!("cannot open the Claude desktop app: {e}");
+        let app_name = match session.provider {
+            AgentProvider::Claude => "the Claude desktop app",
+            AgentProvider::Antigravity => "the Antigravity app",
+        };
+        let message = format!("cannot open {app_name}: {e}");
         fail(state, &session.id, &message);
         return Err(invalid(message));
     }
@@ -1052,12 +1254,17 @@ pub fn agent_open_desktop(
     state: State<'_, AppState>,
     session_id: Id,
 ) -> CommandResult<()> {
-    if let Some(why) = desktop_unavailable(Os::current(), AgentRuntime::Native) {
-        return Err(invalid(why));
-    }
     let (session, device) = with_store(&state, |s| {
         Ok((s.agent_session(&session_id)?, s.device_id().to_owned()))
     })?;
+    if session.provider == AgentProvider::Antigravity {
+        return Err(invalid(
+            "Switch to the Antigravity app to continue this conversation",
+        ));
+    }
+    if let Some(why) = desktop_unavailable(Os::current(), AgentRuntime::Native) {
+        return Err(invalid(why));
+    }
     if session.device_id != device {
         return Err(invalid(
             "this session was opened in the Claude desktop app on another device; open it there",
@@ -1219,34 +1426,33 @@ pub fn agent_open_terminal(
     if was_live {
         stop_for_terminal(&state, &session.id)?;
     }
-    // The session's MCP config, up to date when it can be (the agent keeps its tools). A
-    // session sent to the desktop app has no folder yet: made here, so the terminal gets
-    // the session's tools and records claude's pid like any other.
-    let config = state
-        .data_dir
-        .join("agents")
-        .join(&session.id)
-        .join("mcp.json");
-    if let Some(dir) = config.parent()
-        && let Err(e) = std::fs::create_dir_all(dir)
-    {
+    // The session's MCP config (for Claude), up to date when it can be (the agent keeps
+    // its tools). A session sent to the desktop app has no folder yet: made here, so the
+    // terminal gets the session's tools and records the agent's pid like any other.
+    let session_dir = state.data_dir.join("agents").join(&session.id);
+    if let Err(e) = std::fs::create_dir_all(&session_dir) {
         eprintln!(
             "cannot make the folder of agent session {}: {e}",
             session.id
         );
     }
-    if let Err(e) = write_mcp_config(&state, &settings, &session.id, session.runtime) {
-        eprintln!(
-            "cannot update the MCP config of agent session {}: {e}",
-            session.id
-        );
-    }
-    let config = config
-        .is_file()
-        .then(|| runtime_path(&config, session.runtime).ok())
-        .flatten();
+    let config = if session.provider == AgentProvider::Claude {
+        let config = session_dir.join("mcp.json");
+        if let Err(e) = write_mcp_config(&state, &settings, &session.id, session.runtime) {
+            eprintln!(
+                "cannot update the MCP config of agent session {}: {e}",
+                session.id
+            );
+        }
+        config
+            .is_file()
+            .then(|| runtime_path(&config, session.runtime).ok())
+            .flatten()
+    } else {
+        None
+    };
     // Without it the terminal only asks more.
-    let claude_settings = write_claude_settings(&state, &session)
+    let agent_settings = write_agent_settings(&state, &session)
         .inspect_err(|e| eprintln!("agent session {}: {e}", session.id))
         .and_then(|file| runtime_path(&file, session.runtime))
         .ok();
@@ -1254,7 +1460,6 @@ pub fn agent_open_terminal(
     // conversation and is the user's to close. Any other session is continued here, and
     // watched.
     let takes_over = !is_live(&state, &session.id)?;
-    let session_dir = state.data_dir.join("agents").join(&session.id);
     let pid_file = session_dir.join(TERMINAL_PID_FILE);
     if takes_over && session.state == SessionState::Terminal {
         let open = read_pid(&pid_file).is_some_and(|pid| {
@@ -1273,7 +1478,7 @@ pub fn agent_open_terminal(
         }
     }
     let _ = std::fs::remove_file(&pid_file);
-    // Native Windows runs claude without a shell, so nothing can record its pid.
+    // Native Windows runs the agent without a shell, so nothing can record its pid.
     let record_pid = takes_over
         && !(os == Os::Windows && session.runtime == AgentRuntime::Native)
         && pid_file.parent().is_some_and(Path::is_dir);
@@ -1282,21 +1487,23 @@ pub fn agent_open_terminal(
     } else {
         None
     };
-    let settings = resolve_claude(&settings, session.runtime).map_err(invalid)?;
-    let resume = launch::resume_args(
+    let settings = resolve_cli(&settings, session.provider, session.runtime).map_err(invalid)?;
+    let resume_spec = launch::Resume {
+        claude_session_id: &session.claude_session_id,
+        mcp_config: config.as_deref(),
+        permission_mode: &session.permission_mode,
+        claude_settings: agent_settings.as_deref(),
+        model: session.model.as_deref(),
+        // Stopped mid-turn: the terminal picks the turn up rather than waiting.
+        interrupted: was_live && takes_over,
+    };
+    let resume = match session.provider {
+        AgentProvider::Claude => launch::resume_args(&settings, &resume_spec),
+        AgentProvider::Antigravity => launch::antigravity_resume_args(&settings, &resume_spec),
+    };
+    let launch = launch::terminal_command_for(
         &settings,
-        &launch::Resume {
-            claude_session_id: &session.claude_session_id,
-            mcp_config: config.as_deref(),
-            permission_mode: &session.permission_mode,
-            claude_settings: claude_settings.as_deref(),
-            model: session.model.as_deref(),
-            // Stopped mid-turn: the terminal picks the turn up rather than waiting.
-            interrupted: was_live && takes_over,
-        },
-    );
-    let launch = launch::terminal_command(
-        &settings,
+        session.provider,
         session.runtime,
         &session.folder,
         &resume,
@@ -1320,8 +1527,9 @@ pub fn agent_open_terminal(
     let child = match started {
         Ok(child) => child,
         Err(_) if os == Os::Windows => {
-            let fallback = launch::windows_console_fallback(
+            let fallback = launch::windows_console_fallback_for(
                 &settings,
+                session.provider,
                 session.runtime,
                 &session.folder,
                 &resume,
@@ -1813,12 +2021,13 @@ pub struct ClaudeCheck {
     pub version: String,
 }
 
-/// Checks Claude Code runs with these settings; when `claude` is not on the PATH the app
-/// gets, looks it up through the user's login shell.
+/// Checks the configured provider's CLI (`claude` or `agy`) runs with these settings;
+/// when it is not on the PATH the app gets, looks it up through the user's login shell.
 #[tauri::command]
 #[specta::specta]
 pub fn detect_claude(settings: AgentSettings) -> CommandResult<ClaudeCheck> {
     let settings = settings.normalized().map_err(invalid)?;
+    let cli_path = settings.cli_path(settings.provider).to_owned();
     let version = |path: &str| -> Result<String, String> {
         let out = hidden(&mut process(&launch::version_command(&settings, path)))
             .stdin(Stdio::null())
@@ -1831,14 +2040,15 @@ pub fn detect_claude(settings: AgentSettings) -> CommandResult<ClaudeCheck> {
             Err(String::from_utf8_lossy(&out.stderr).trim().to_owned())
         }
     };
-    if let Ok(v) = version(&settings.claude_path) {
+    if let Ok(v) = version(&cli_path) {
         return Ok(ClaudeCheck {
-            path: settings.claude_path.clone(),
+            path: cli_path,
             version: v,
         });
     }
-    let lookup = hidden(&mut process(&launch::lookup_command(
+    let lookup = hidden(&mut process(&launch::lookup_command_for(
         &settings,
+        settings.provider,
         Os::current(),
     )))
     .stdin(Stdio::null())
@@ -2042,6 +2252,7 @@ mod tests {
             id: "s".into(),
             task_id: "t".into(),
             device_id: "d".into(),
+            provider: AgentProvider::Claude,
             claude_session_id: "c".into(),
             folder: "/f".into(),
             runtime: AgentRuntime::Native,
@@ -2079,6 +2290,9 @@ mod tests {
             "CLAUDE_CODE_CHILD_SESSION",
             "CLAUDE_CODE_SESSION_ID",
             "CLAUDECODE",
+            "ANTIGRAVITY_CONVERSATION_ID",
+            "ANTIGRAVITY_LS_ADDRESS",
+            "ANTIGRAVITY_CSRF_TOKEN",
         ] {
             assert!(removed.iter().any(|r| r == var), "{var} is removed");
         }
@@ -2235,6 +2449,7 @@ mod tests {
             turns: Some(3),
             duration_ms: Some(6_000),
             denials: vec!["Write".into()],
+            conversation_id: None,
         }
     }
 
@@ -2356,6 +2571,7 @@ mod tests {
                 session: NewAgentSession {
                     id: None,
                     task_id: task.id.clone(),
+                    provider: AgentProvider::Claude,
                     claude_session_id: taskmaster_core::new_id(),
                     folder: dir.display().to_string(),
                     runtime: AgentRuntime::Native,
@@ -2534,6 +2750,37 @@ mod tests {
         assert!(desktop_unavailable(Os::Windows, AgentRuntime::Wsl).is_some());
         assert!(desktop_unavailable(Os::Linux, AgentRuntime::Native).is_some());
         assert!(max_link(Os::Windows) < max_link(Os::Mac));
+
+        // Antigravity app also runs natively on Linux, but not inside WSL.
+        assert!(
+            desktop_unavailable_for(AgentProvider::Antigravity, Os::Linux, AgentRuntime::Native)
+                .is_none()
+        );
+        assert!(
+            desktop_unavailable_for(AgentProvider::Antigravity, Os::Mac, AgentRuntime::Native)
+                .is_none()
+        );
+        assert!(
+            desktop_unavailable_for(AgentProvider::Antigravity, Os::Windows, AgentRuntime::Wsl)
+                .is_some()
+        );
+        assert_eq!(
+            desktop_link_for(AgentProvider::Antigravity, "Fix it!", "/work"),
+            "antigravity://open?prompt=Fix%20it%21"
+        );
+        let agy_prompt = antigravity_opening_prompt(
+            "Ship it",
+            "t1",
+            "s1",
+            "Review",
+            "acceptEdits",
+            Some("Run tests."),
+            "# Task: Ship it",
+            "Check edge cases",
+        );
+        assert!(agy_prompt.contains("Pass session_id `s1` to add_note and complete_session"));
+        assert!(agy_prompt.contains("Run tests."));
+        assert!(agy_prompt.contains("Check edge cases"));
     }
 
     #[test]

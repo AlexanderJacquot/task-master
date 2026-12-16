@@ -63,6 +63,7 @@ fn fixture() -> Fixture {
             session: NewAgentSession {
                 id: None,
                 task_id: task.clone(),
+                provider: AgentProvider::Claude,
                 claude_session_id: new_id(),
                 folder: "/home/alex/Code/task-master".into(),
                 runtime: AgentRuntime::Wsl,
@@ -369,6 +370,7 @@ async fn session_listing_filters_latest_outcome_and_paginates() {
             session: NewAgentSession {
                 id: None,
                 task_id: f.task.clone(),
+                provider: AgentProvider::Claude,
                 claude_session_id: new_id(),
                 folder: "/work".into(),
                 runtime: AgentRuntime::Native,
@@ -396,6 +398,7 @@ async fn session_listing_filters_latest_outcome_and_paginates() {
             session: NewAgentSession {
                 id: None,
                 task_id: f.other.clone(),
+                provider: AgentProvider::Claude,
                 claude_session_id: new_id(),
                 folder: "/work".into(),
                 runtime: AgentRuntime::Native,
@@ -777,6 +780,71 @@ async fn a_server_without_a_session_records_a_desktop_session_named_by_id() {
         Ok(id) if id.len() == 36 => assert_eq!(stored.claude_session_id, id),
         _ => assert_eq!(stored.claude_session_id, before),
     }
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_server_without_a_session_records_an_active_antigravity_session_by_id() {
+    let mut f = fixture();
+    let agy_session = f
+        .store
+        .execute_without_undo(vec![Command::CreateAgentSession {
+            session: NewAgentSession {
+                id: None,
+                task_id: f.task.clone(),
+                provider: AgentProvider::Antigravity,
+                claude_session_id: new_id(),
+                folder: "/work".into(),
+                runtime: AgentRuntime::Native,
+                permission_mode: "acceptEdits".into(),
+                model: None,
+                prompt: String::new(),
+            },
+        }])
+        .unwrap()
+        .agent_sessions
+        .remove(0)
+        .id;
+    let server = TaskServer::new(f.store, None).unwrap();
+    let client = connect(server.clone()).await;
+
+    // Running Antigravity session accepts notes and summary via explicit session_id.
+    ok(
+        &client,
+        "add_note",
+        json!({ "body": "Checking tests", "session_id": agy_session }),
+    )
+    .await;
+    ok(
+        &client,
+        "complete_session",
+        json!({ "summary": "Fixed by Antigravity.", "session_id": agy_session }),
+    )
+    .await;
+
+    // Once ended, a finished Antigravity session is no longer accepted by session_id.
+    with_store(&server, |s| {
+        s.execute_without_undo(vec![Command::UpdateAgentSession {
+            id: agy_session.clone(),
+            changes: vec![AgentSessionChange::State(SessionState::Done)],
+        }])
+    });
+    let err = refused(
+        &client,
+        "add_note",
+        json!({ "body": "Too late", "session_id": agy_session }),
+    )
+    .await;
+    assert!(err.contains("Antigravity"), "{err}");
+    client.cancel().await.unwrap();
+
+    let (notes, stored) = with_store(&server, |s| {
+        Ok((
+            s.agent_notes(&f.task, Some(&agy_session), 10)?,
+            s.agent_session(&agy_session)?,
+        ))
+    });
+    assert_eq!(notes[0].body, "Checking tests");
+    assert_eq!(stored.summary.as_deref(), Some("Fixed by Antigravity."));
 }
 
 #[tokio::test(flavor = "current_thread")]

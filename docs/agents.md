@@ -1,25 +1,35 @@
-# Claude sessions from a task
+# Agent sessions from a task
 
-To use task-master's tools in your own Claude conversations instead, see docs/mcp.md.
+To use task-master's tools in your own Claude or Antigravity conversations instead, see docs/mcp.md.
 
-**Send to Claude** starts Claude Code in the background on a task: in a folder you pick,
-with the task's context, and with task-master's own tools so Claude can report what it is
-doing. You follow it on the task, answer it with a follow-up, or open it in a terminal.
-Design: `docs/adr/017-agent-sessions.md`.
+**Send to agent** starts Claude Code (`claude`) or Google Antigravity (`agy`) in the background
+on a task: in a folder you pick, with the task's context, and with task-master's own tools so
+the agent can report what it is doing. You follow it on the task, answer it with a follow-up,
+open it in a terminal, or open it in the desktop app.
+Design: `docs/adr/017-agent-sessions.md`, `docs/adr/029-desktop-app-sessions.md`,
+`docs/adr/052-antigravity-agent.md`.
 
 ## 1. Set up (once per device)
 
-1. Install Claude Code and sign in to it once in a terminal (`claude`). On Windows, the
-   usual setup is Claude Code inside WSL; a Windows install works too.
+1. Install and sign in to your agent CLI in a terminal:
+   - **Claude Code**: install Claude Code and sign in (`claude`). On Windows, WSL or a
+     Windows install works.
+   - **Antigravity**: install the Antigravity CLI (`agy`) and sign in (`agy login`). Also
+     register task-master's MCP server once from **Settings → MCP** (`agy mcp add`), since
+     `agy` loads MCP servers from `~/.gemini/config/mcp_config.json` rather than a per-run
+     flag.
 2. task-master → **Settings → Agents**:
-   - **Runs**: *On this computer* (macOS, Linux, or a Windows install of Claude Code), or
-     *In WSL* (Windows app, Claude Code in a WSL distribution). With WSL, pick the
+   - **Agent**: *Claude Code* or *Antigravity* (global switch for new sessions; existing
+     sessions remember which agent started them for follow-ups and Open in terminal).
+   - **Runs**: *On this computer* (macOS, Linux, or a Windows install), or
+     *In WSL* (Windows app, agent CLI in a WSL distribution). With WSL, pick the
      **Distribution**, or leave *Default*.
-   - **Claude Code**: the command, `claude` by default. Click **Check**. Apps started from
-     the desktop often do not get your shell's `PATH`; when `claude` is only found through
-     your login shell, Check shows where and offers **Use this path**.
-   - **Claude may**: the default permissions for new sessions (see below).
-   - **Model**: optional, Claude Code's default otherwise.
+   - **Agent command**: `claude` or `agy` by default (stored separately per agent). Click
+     **Check**. Apps started from the desktop often do not get your shell's `PATH`; when the
+     command is only found through your login shell, Check shows where and offers **Use this
+     path**.
+   - **Agent may**: the default permissions for new sessions (see below).
+   - **Model**: optional (stored separately per agent), the agent's default otherwise.
    - **Terminal** (Linux only): the command that runs what follows it, e.g. `kitty` or
      `gnome-terminal --`. Empty means `$TERMINAL`, else the first installed of
      `x-terminal-emulator`, kitty, alacritty, wezterm, ghostty, foot, konsole,
@@ -85,6 +95,11 @@ it, by the conversation's id, or else by the transcript whose first prompt names
 session. It cannot before the prompt is sent, for an archived conversation, or on
 another device.
 
+**Run → In the Antigravity app** (Linux, macOS, and Windows, with agents on this computer,
+not WSL; ADR 052): **Open in Antigravity** opens `antigravity://open?prompt=…` with the task,
+working folder, and session id typed in. You send it there, and notes/summaries come back via
+the task-master MCP server registered in `~/.gemini/config/mcp_config.json`.
+
 ## 3. Follow and continue
 
 The task's **Claude** section has one card per session: state, folder, duration, cost and
@@ -144,10 +159,15 @@ are when Claude finishes.
 
 ## How it works
 
-- Each session runs `claude -p` with `--output-format stream-json` in the folder, with
-  the brief and your instructions on stdin, and the task-master MCP server
+- **Claude Code** sessions run `claude -p` with `--output-format stream-json` in the folder,
+  with the brief and your instructions on stdin, and the task-master MCP server
   (`task-master-mcp`, installed next to the app) in its `--mcp-config`. Files per session
-  are in the app's data folder, `agents/<session id>/` (`mcp.json`, `rules.md`).
+  are in the app's data folder, `agents/<session id>/` (`mcp.json`, `rules.md`, `settings.json`).
+- **Antigravity** sessions (ADR 052) run `agy -p --output-format stream-json` in the folder,
+  with rules, `session_id`, brief, and instructions on stdin and per-mode permissions in
+  `--settings`. Antigravity's `conversation_id` from the `init` stream event is saved so
+  follow-ups and Open in terminal resume with `agy --resume <id>`. Antigravity quota on the
+  Agents page is read from `agy usage --json`.
 - The MCP server opens this device's database directly, so what Claude writes appears at
   once, syncs, and is in the task's activity. Its tools cover what the user can do in
   the app except board columns and saved views: tasks (`get_task`, `list_tasks`,

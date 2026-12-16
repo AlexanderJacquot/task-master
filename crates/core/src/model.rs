@@ -484,7 +484,36 @@ pub struct TranscriptSegment {
     pub deleted_at: Option<Timestamp>,
 }
 
-/// How a device runs Claude Code.
+/// Which agent CLI/app runs a session (ADR 052).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "snake_case")]
+pub enum AgentProvider {
+    /// Claude Code (`claude`) and the Claude desktop app.
+    #[default]
+    Claude,
+    /// Google Antigravity (`agy`) and the Antigravity desktop app.
+    Antigravity,
+}
+
+impl AgentProvider {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Claude => "claude",
+            Self::Antigravity => "antigravity",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        Some(match value {
+            "claude" => Self::Claude,
+            "antigravity" => Self::Antigravity,
+            _ => return None,
+        })
+    }
+}
+
+/// How a device runs an agent CLI.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "snake_case")]
@@ -707,7 +736,7 @@ impl SessionState {
     }
 }
 
-/// A Claude Code run started from a task (docs/adr/017).
+/// An agent run started from a task (docs/adr/017, docs/adr/052).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct AgentSession {
@@ -715,7 +744,10 @@ pub struct AgentSession {
     pub task_id: Id,
     /// The device running it; only that device can update it.
     pub device_id: String,
-    /// Claude Code's own session id (`--session-id`, then `--resume`).
+    /// Which agent CLI/app ran this session (`claude` or `antigravity`, ADR 052).
+    #[serde(default)]
+    pub provider: AgentProvider,
+    /// The agent's own conversation/session id (`--session-id` / `--resume`).
     pub claude_session_id: String,
     /// Working directory, as the runtime sees it.
     pub folder: String,

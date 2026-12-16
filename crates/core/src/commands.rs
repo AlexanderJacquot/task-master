@@ -7,9 +7,9 @@ use serde_json::{Map, Value, json};
 use crate::clock::{check_date, check_id, new_id};
 use crate::error::{Error, Result};
 use crate::model::{
-    AgentRuntime, BlockOutcome, EpicState, FILTER_NONE, Id, IsoDate, MeetingState, Priority,
-    SessionState, ShowAs, Status, StatusCategory, Task, TaskOwner, Timestamp, VIEW_SPEC_VERSION,
-    ViewScope, ViewSpec,
+    AgentProvider, AgentRuntime, BlockOutcome, EpicState, FILTER_NONE, Id, IsoDate, MeetingState,
+    Priority, SessionState, ShowAs, Status, StatusCategory, Task, TaskOwner, Timestamp,
+    VIEW_SPEC_VERSION, ViewScope, ViewSpec,
 };
 use crate::ops::{Batch, Change, Entity, OpKind};
 use crate::{boards, files, query, rank};
@@ -358,13 +358,16 @@ pub enum MemberChange {
 pub struct NewAgentSession {
     pub id: Option<Id>,
     pub task_id: Id,
-    /// A UUID, given to `claude --session-id`.
+    /// Which agent CLI/app runs this session (`claude` by default, ADR 052).
+    #[serde(default)]
+    pub provider: AgentProvider,
+    /// A UUID, given to `claude --session-id` (or replaced by Antigravity's conversation id).
     pub claude_session_id: String,
     pub folder: String,
     pub runtime: AgentRuntime,
     /// One of [`PERMISSION_MODES`].
     pub permission_mode: String,
-    /// Claude Code `--model`; `None` for the default.
+    /// Agent `--model`; `None` for the default.
     #[serde(default)]
     pub model: Option<String>,
     #[serde(default)]
@@ -2468,7 +2471,7 @@ fn create_agent_session(b: &mut Batch<'_, '_>, n: NewAgentSession) -> Result<()>
         .map(str::to_owned);
     if model
         .as_deref()
-        .is_some_and(|m| m.starts_with('-') || m.contains(char::is_whitespace))
+        .is_some_and(|m| m.starts_with('-') || m.chars().any(char::is_control))
     {
         return Err(Error::invalid("invalid model name"));
     }
@@ -2480,6 +2483,7 @@ fn create_agent_session(b: &mut Batch<'_, '_>, n: NewAgentSession) -> Result<()>
         json!({
             "task_id": n.task_id,
             "device_id": device_id,
+            "provider": n.provider.as_str(),
             "claude_session_id": n.claude_session_id,
             "folder": folder,
             "runtime": n.runtime.as_str(),

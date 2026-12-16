@@ -7,6 +7,9 @@ import { Checkbox, IconButton, Select } from "../../components/ui";
 import type { McpSetup } from "../../lib/types";
 import { useApi } from "../../store/context";
 import {
+  ANTIGRAVITY_ALLOW,
+  antigravityCommand,
+  antigravityConfigPath,
   CLAUDE_CODE_ALLOW,
   claudeCodeCommand,
   claudeDesktopConfig,
@@ -39,12 +42,20 @@ export function McpSettings() {
       (s) => live && setSetup(s),
       (e) => live && setError(message(e)),
     );
-    // Start from what Settings → Agents says: the same switch, and WSL when agents run there.
+    // Start from what Settings → Agents says: provider, editing switch, and WSL.
     agents.settings().then(
       (s) => {
         if (!live) return;
         setEditUserTasks(s.edit_user_tasks);
-        if (s.runtime === "wsl") setClient((c) => (c === "code" ? "wsl" : c));
+        const preferred: McpClient =
+          s.provider === "antigravity"
+            ? s.runtime === "wsl"
+              ? "antigravity_wsl"
+              : "antigravity"
+            : s.runtime === "wsl"
+              ? "wsl"
+              : "code";
+        setClient((c) => (c === "code" ? preferred : c));
       },
       () => undefined,
     );
@@ -60,13 +71,14 @@ export function McpSettings() {
   if (!agents) return null;
   const clients = setup ? mcpClients(setup) : [];
   const shown = clients.includes(client) ? client : "code";
-  const server = shown === "wsl" ? setup?.wsl_server : setup?.server;
+  const isAntigravity = shown === "antigravity" || shown === "antigravity_wsl";
+  const server = shown === "wsl" || shown === "antigravity_wsl" ? setup?.wsl_server : setup?.server;
 
   return (
     <Section
       id="mcp"
       title="MCP"
-      hint="Add task-master's tools to the Claude you use every day, so any conversation can read your tasks, plan your week or file a task. Send to agent already gives them to its own sessions."
+      hint="Add task-master's tools to Claude or Antigravity, so any conversation can read your tasks, plan your week or file a task. Claude Code sessions from Send to agent get them automatically; Antigravity sessions use this registration."
     >
       {error && (
         <p role="alert" className="text-xs text-red-700 dark:text-red-300">
@@ -105,11 +117,11 @@ export function McpSettings() {
               <Checkbox
                 checked={editUserTasks}
                 onChange={() => setEditUserTasks(!editUserTasks)}
-                label="Let Claude edit my tasks"
+                label={isAntigravity ? "Let Antigravity edit my tasks" : "Let Claude edit my tasks"}
               />
               <span className="text-xs text-ink-3">
-                Let Claude edit my tasks (off: it reads everything and only changes its own agent
-                tasks)
+                Let {isAntigravity ? "Antigravity" : "Claude"} edit my tasks (off: it reads
+                everything and only changes its own agent tasks)
               </span>
             </Row>
           )}
@@ -119,6 +131,14 @@ export function McpSettings() {
               windows={setup.os === "windows" && shown === "code"}
               everyProject={everyProject}
               onEveryProject={() => setEveryProject(!everyProject)}
+              editUserTasks={editUserTasks}
+            />
+          )}
+          {isAntigravity && server && (
+            <AntigravitySteps
+              server={server}
+              os={setup.os}
+              wsl={shown === "antigravity_wsl"}
               editUserTasks={editUserTasks}
             />
           )}
@@ -185,6 +205,43 @@ function ClaudeCodeSteps({
         </li>
       </Steps>
     </>
+  );
+}
+
+function AntigravitySteps({
+  server,
+  os,
+  wsl,
+  editUserTasks,
+}: {
+  server: string;
+  os: McpSetup["os"];
+  wsl: boolean;
+  editUserTasks: boolean;
+}) {
+  const windows = os === "windows" && !wsl;
+  return (
+    <Steps>
+      <li>
+        Run this in a terminal:
+        <CodeBlock
+          text={antigravityCommand({ server, windows, editUserTasks })}
+          label="Copy the command"
+        />
+      </li>
+      <li>
+        Or add it directly to <code>{antigravityConfigPath(os, wsl)}</code>:
+        <CodeBlock text={claudeDesktopConfig(server, editUserTasks)} label="Copy the config" />
+      </li>
+      <li>
+        Check it with <code>agy mcp list</code>, or <code>/mcp</code> inside Antigravity.
+      </li>
+      <li>
+        Optional: to skip the approval prompt on each call, allow <code>mcp(task-master/*)</code> in{" "}
+        <code>~/.gemini/antigravity-cli/settings.json</code> (or <code>/permissions</code>):
+        <CodeBlock text={ANTIGRAVITY_ALLOW} label="Copy the permission" />
+      </li>
+    </Steps>
   );
 }
 
