@@ -11,10 +11,10 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use taskmaster_core::AgentRuntime;
+use taskmaster_core::{AgentProvider, AgentRuntime};
 
-use super::launch::Launch;
-use super::{hidden, process};
+use super::launch::{self, Launch, Os};
+use super::{hidden, process, resolve_cli};
 use crate::config::AgentSettings;
 
 const USAGE_URL: &str = "https://api.anthropic.com/api/oauth/usage";
@@ -153,8 +153,124 @@ fn now_ms() -> i64 {
         .unwrap_or_default()
 }
 
-/// The plan's usage now, read with Claude Code's sign-in.
+/// The active provider's plan/quota usage now: Anthropic's OAuth usage endpoint for
+/// Claude, or `agy usage --json` for Antigravity (ADR 052).
 pub fn fetch(settings: &AgentSettings) -> Result<PlanUsage, String> {
+    match settings.provider {
+        AgentProvider::Claude => fetch_claude(settings),
+        AgentProvider::Antigravity => fetch_antigravity(settings),
+    }
+}
+
+fn fetch_antigravity(settings: &AgentSettings) -> Result<PlanUsage, String> {
+    let resolved = resolve_cli(settings, AgentProvider::Antigravity, settings.runtime)?;
+    let agy = resolved.cli_path(AgentProvider::Antigravity);
+    let run = |path: &str| {
+        hidden(&mut process(&launch::antigravity_usage_command(
+            &resolved, path,
+        )))
+        .stdin(Stdio::null())
+        .output()
+    };
+    let output = match run(agy) {
+        Ok(out) => out,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound && agy == "agy" => {
+            let found = hidden(&mut process(&launch::lookup_command_for(
+                &resolved,
+                AgentProvider::Antigravity,
+                Os::current(),
+            )))
+            .stdin(Stdio::null())
+            .output()
+            .ok()
+            .and_then(|out| launch::found_path(&String::from_utf8_lossy(&out.stdout)))
+            .ok_or_else(|| {
+                "Antigravity (`agy`) was not found. Install it or set its full path in \
+                 Settings → Agents."
+                    .to_owned()
+            })?;
+            run(&found).map_err(|e| format!("Cannot run {found} usage: {e}"))?
+        }
+        Err(e) => return Err(format!("Cannot run {agy} usage: {e}")),
+    };
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+        if !stderr.is_empty() {
+            return Err(format!("Antigravity quota check failed: {stderr}"));
+        }
+        return Err(
+            "Antigravity is not signed in here. Run `agy login` in a terminal, then refresh."
+                .into(),
+        );
+    }
+    let text = String::from_utf8_lossy(&output.stdout);
+    let value: Value = serde_json::from_str(text.trim())
+        .map_err(|_| "Antigravity did not return JSON from `agy usage --json`.".to_owned())?;
+    Ok(PlanUsage {
+        plan: Some("antigravity".into()),
+        windows: parse_antigravity_usage(&value),
+        fetched_at: now_ms(),
+    })
+}
+
+/// Parses `agy usage --json` (`command.data.groups[].buckets[]`) into [`PlanWindow`]s.
+pub fn parse_antigravity_usage(value: &Value) -> Vec<PlanWindow> {
+    let groups = value
+        .pointer("/command/data/groups")
+        .or_else(|| value.pointer("/data/groups"))
+        .or_else(|| value.get("groups"))
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+        .unwrap_or_default();
+    let mut out = Vec::new();
+    for group in groups {
+        let id = group.get("id").and_then(Value::as_str).unwrap_or("models");
+        let desc = group
+            .get("description")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(id);
+        let buckets = group
+            .get("buckets")
+            .and_then(Value::as_array)
+            .map(Vec::as_slice)
+            .unwrap_or_default();
+        for bucket in buckets {
+            let Some(remaining) = bucket
+                .get("remaining_fraction")
+                .and_then(Value::as_f64)
+                .filter(|f| f.is_finite())
+            else {
+                continue;
+            };
+            let window = bucket
+                .get("window")
+                .and_then(Value::as_str)
+                .unwrap_or("window");
+            let window_label = match window {
+                "FIVE_HOUR" => "5-hour",
+                "WEEKLY" => "Weekly",
+                other => other,
+            };
+            let percent = ((1.0 - remaining) * 100.0).clamp(0.0, 100.0);
+            let resets_at = bucket
+                .get("reset_time")
+                .and_then(Value::as_str)
+                .and_then(parse_rfc3339)
+                .filter(|ms| *ms > 0);
+            out.push(PlanWindow {
+                kind: format!("{id}_{}", window.to_ascii_lowercase()),
+                label: format!("{desc} · {window_label}"),
+                percent,
+                resets_at,
+            });
+        }
+    }
+    out
+}
+
+/// The plan's usage now, read with Claude Code's sign-in.
+fn fetch_claude(settings: &AgentSettings) -> Result<PlanUsage, String> {
     let creds = credentials(settings)?;
     let now = now_ms();
     if creds.expires_at.is_some_and(|at| at <= now) {
@@ -398,5 +514,46 @@ mod tests {
         assert_eq!(parse_rfc3339("2026-13-01T00:00:00Z"), None);
         assert_eq!(parse_rfc3339("yesterday"), None);
         assert_eq!(parse_rfc3339("2026-11-12T18:00:00"), None);
+    }
+
+    #[test]
+    fn antigravity_quota_windows_are_read_from_agy_usage_json() {
+        let answer = serde_json::json!({
+            "command": {
+                "data": {
+                    "groups": [
+                        {
+                            "id": "gemini-models",
+                            "description": "Gemini models",
+                            "buckets": [
+                                {
+                                    "window": "FIVE_HOUR",
+                                    "remaining_fraction": 0.75,
+                                    "reset_time": "2026-12-16T12:00:00Z"
+                                },
+                                {
+                                    "window": "WEEKLY",
+                                    "remaining_fraction": 1.0,
+                                    "reset_time": "1970-01-01T00:00:00Z"
+                                }
+                            ]
+                        }
+                    ]
+                }
+            }
+        });
+        let windows = parse_antigravity_usage(&answer);
+        assert_eq!(windows.len(), 2);
+        assert_eq!(windows[0].kind, "gemini-models_five_hour");
+        assert_eq!(windows[0].label, "Gemini models · 5-hour");
+        assert!((windows[0].percent - 25.0).abs() < 1e-6);
+        assert!(windows[0].resets_at.is_some());
+        assert_eq!(windows[1].kind, "gemini-models_weekly");
+        assert_eq!(windows[1].label, "Gemini models · Weekly");
+        assert!((windows[1].percent - 0.0).abs() < 1e-6);
+        assert_eq!(
+            windows[1].resets_at, None,
+            "epoch reset means unused bucket"
+        );
     }
 }

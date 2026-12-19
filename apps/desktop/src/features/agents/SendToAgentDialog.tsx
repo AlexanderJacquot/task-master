@@ -20,7 +20,7 @@ import {
   desktopAppPossible,
   folderName,
   formatCost,
-  MODELS,
+  modelsFor,
   PERMISSION_MODES,
   recentFolders,
 } from "./sessions";
@@ -120,7 +120,13 @@ export function SendToAgentDialog({
         setFolders(f);
         setDevice(d);
         setMode(s.permission_mode);
-        setModel(s.model && MODELS.some((m) => m.value === s.model) ? s.model : DEFAULT_MODEL);
+        const providerModels = modelsFor(s.provider);
+        const configuredModel = s.provider === "antigravity" ? s.antigravity_model : s.model;
+        setModel(
+          configuredModel && providerModels.some((m) => m.value === configuredModel)
+            ? configuredModel
+            : DEFAULT_MODEL,
+        );
         setFolder(defaultFolder(task, sessions, f, projects, s.runtime, d));
       },
       (e) => live && setError(message(e)),
@@ -142,7 +148,12 @@ export function SendToAgentDialog({
   const limits = limitStatuses(counted, settings?.limits, Date.now());
   const spent = limits.filter((l) => l.over);
   const isMac = /Mac/.test(navigator.userAgent);
-  const desktopPossible = !!settings && desktopAppPossible(settings.runtime, navigator.userAgent);
+  const provider = settings?.provider ?? "claude";
+  const isAntigravity = provider === "antigravity";
+  const models = modelsFor(provider);
+  const configuredModel = isAntigravity ? settings?.antigravity_model : settings?.model;
+  const desktopPossible =
+    !!settings && desktopAppPossible(settings.runtime, navigator.userAgent, provider);
   const surface: AgentSurface = desktopPossible ? surfaceChoice : "background";
   const inDesktop = surface === "desktop";
   const needsConfirm =
@@ -278,14 +289,17 @@ export function SendToAgentDialog({
                 className="w-56"
                 options={[
                   { value: "background", label: "In the background" },
-                  { value: "desktop", label: "In the Claude desktop app" },
+                  {
+                    value: "desktop",
+                    label: isAntigravity ? "In the Antigravity app" : "In the Claude desktop app",
+                  },
                 ]}
               />
               {inDesktop && (
                 <span className="text-ink-3">
-                  Opens a new Code session there with the task typed in: you send it, and choose
-                  permissions and model there. Notes and the summary come back here through the
-                  task-master MCP if the desktop app has it.
+                  {isAntigravity
+                    ? "Opens Antigravity with the task typed in: you send it, and choose permissions and model there. Notes and the summary come back here if task-master is added in Settings → MCP."
+                    : "Opens a new Code session there with the task typed in: you send it, and choose permissions and model there. Notes and the summary come back here through the task-master MCP if the desktop app has it."}
                 </span>
               )}
             </div>
@@ -331,9 +345,9 @@ export function SendToAgentDialog({
                   options={[
                     {
                       value: DEFAULT_MODEL,
-                      label: settings?.model ? `Default (${settings.model})` : "Default",
+                      label: configuredModel ? `Default (${configuredModel})` : "Default",
                     },
-                    ...MODELS,
+                    ...models,
                   ]}
                 />
               </div>
@@ -396,7 +410,13 @@ export function SendToAgentDialog({
               title={isMac ? "⌘Enter" : "Ctrl+Enter"}
               onClick={() => void start()}
             >
-              {busy ? "Starting…" : inDesktop ? "Open in Claude" : "Start"}
+              {busy
+                ? "Starting…"
+                : inDesktop
+                  ? isAntigravity
+                    ? "Open in Antigravity"
+                    : "Open in Claude"
+                  : "Start"}
             </Button>
           </div>
         </Dialog.Content>

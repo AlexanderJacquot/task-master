@@ -2,9 +2,9 @@
 
 import { useEffect, useState } from "react";
 import { Button, Checkbox, cx, INPUT, Select } from "../../components/ui";
-import type { ClaudeCheck, AgentSettings as Settings } from "../../lib/types";
+import type { AgentProvider, ClaudeCheck, AgentSettings as Settings } from "../../lib/types";
 import { useApi, useStoreState } from "../../store/context";
-import { PERMISSION_MODES } from "../agents/sessions";
+import { PERMISSION_MODES, PROVIDER_LABEL } from "../agents/sessions";
 import { dollarsText, parseDollars } from "../agents/usage";
 import { Section } from "./SettingsPage";
 
@@ -86,12 +86,32 @@ export function AgentSettings() {
       setCheck(await api.detect(draft));
     });
 
+  const isAntigravity = draft.provider === "antigravity";
+  const cliPath = isAntigravity ? draft.antigravity_path : draft.claude_path;
+  const setCliPath = (path: string) =>
+    edit(isAntigravity ? { antigravity_path: path } : { claude_path: path });
+  const configuredModel = isAntigravity ? draft.antigravity_model : draft.model;
+  const setConfiguredModel = (model: string | null) =>
+    edit(isAntigravity ? { antigravity_model: model } : { model });
+
   return (
     <Section
       id="agents"
       title="Agents"
       hint="Send to agent runs an agent in the background on this device, in the task's folder, with the task's context and task-master's tools to report its progress."
     >
+      <Row label="Agent">
+        <Select<AgentProvider>
+          value={draft.provider}
+          onValueChange={(provider) => edit({ provider })}
+          aria-label="Agent"
+          className="w-64"
+          options={[
+            { value: "claude", label: PROVIDER_LABEL.claude },
+            { value: "antigravity", label: PROVIDER_LABEL.antigravity },
+          ]}
+        />
+      </Row>
       <Row label="Runs">
         <Select
           value={draft.runtime}
@@ -130,8 +150,8 @@ export function AgentSettings() {
       )}
       <Row label="Agent command">
         <input
-          value={draft.claude_path}
-          onChange={(e) => edit({ claude_path: e.target.value })}
+          value={cliPath}
+          onChange={(e) => setCliPath(e.target.value)}
           aria-label="Agent command"
           className={cx(INPUT, "w-80 py-1 font-mono text-[12.5px]")}
         />
@@ -139,17 +159,29 @@ export function AgentSettings() {
           {busy === "detect" ? "Checking…" : "Check"}
         </Button>
       </Row>
+      {isAntigravity && (
+        <p className="pl-28 text-xs text-ink-3">
+          Add task-master to Antigravity in Settings → MCP (<code>agy mcp add</code>) so sessions
+          can post notes and summaries back to the task.
+        </p>
+      )}
       {check && (
         <p role="status" className="pl-28 text-xs text-ink-2">
           Found {check.version}
-          {check.path !== draft.claude_path && (
+          {check.path !== cliPath && (
             <>
               {" "}
               at <code className="text-ink">{check.path}</code>{" "}
               <button
                 type="button"
                 className="text-accent hover:underline"
-                onClick={() => setDraft({ ...draft, claude_path: check.path })}
+                onClick={() =>
+                  setDraft(
+                    isAntigravity
+                      ? { ...draft, antigravity_path: check.path }
+                      : { ...draft, claude_path: check.path },
+                  )
+                }
               >
                 Use this path
               </button>
@@ -168,8 +200,8 @@ export function AgentSettings() {
       </Row>
       <Row label="Model">
         <input
-          value={draft.model ?? ""}
-          onChange={(e) => edit({ model: e.target.value || null })}
+          value={configuredModel ?? ""}
+          onChange={(e) => setConfiguredModel(e.target.value || null)}
           placeholder="The agent's default"
           aria-label="Model"
           className={cx(INPUT, "w-64 py-1 text-[13px]")}
@@ -212,17 +244,19 @@ export function AgentSettings() {
         Off: an agent can only move its own task and that task's subtasks between statuses. Takes
         effect for sessions started or resumed from now on.
       </p>
-      <Row label="Terminal">
-        <Checkbox
-          checked={draft.import_terminal_sessions}
-          onChange={() => edit({ import_terminal_sessions: !draft.import_terminal_sessions })}
-          label="Count sessions I run in a terminal"
-        />
-        <span className="text-xs text-ink-3">
-          Reads Claude Code's transcripts where agents run every 5 minutes, for the Agents page's
-          cost and time
-        </span>
-      </Row>
+      {!isAntigravity && (
+        <Row label="Terminal">
+          <Checkbox
+            checked={draft.import_terminal_sessions}
+            onChange={() => edit({ import_terminal_sessions: !draft.import_terminal_sessions })}
+            label="Count sessions I run in a terminal"
+          />
+          <span className="text-xs text-ink-3">
+            Reads Claude Code's transcripts where agents run every 5 minutes, for the Agents page's
+            cost and time
+          </span>
+        </Row>
+      )}
       <div className="flex items-start gap-2 text-xs">
         <span className="w-26 shrink-0 pt-1.5 text-ink-3">Directive</span>
         <textarea

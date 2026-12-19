@@ -1,15 +1,17 @@
 // Settings → MCP: the lines that add this computer's `task-master-mcp` to the user's own
-// Claude (docs/mcp.md), built from the binary's path the app found.
+// Claude or Antigravity (docs/mcp.md), built from the binary's path the app found.
 
 import type { McpSetup } from "../../lib/types";
 
 /** Where the user adds the server. */
-export type McpClient = "code" | "wsl" | "desktop" | "remote";
+export type McpClient = "code" | "wsl" | "desktop" | "antigravity" | "antigravity_wsl" | "remote";
 
 export const MCP_CLIENT_LABELS: Record<McpClient, string> = {
   code: "Claude Code",
   wsl: "Claude Code in WSL",
   desktop: "Claude Desktop",
+  antigravity: "Antigravity",
+  antigravity_wsl: "Antigravity in WSL",
   remote: "claude.ai and the mobile apps",
 };
 
@@ -18,6 +20,8 @@ export function mcpClients(setup: McpSetup): McpClient[] {
   const clients: McpClient[] = ["code"];
   if (setup.wsl_server) clients.push("wsl");
   if (setup.os !== "linux") clients.push("desktop");
+  clients.push("antigravity");
+  if (setup.wsl_server) clients.push("antigravity_wsl");
   clients.push("remote");
   return clients;
 }
@@ -64,6 +68,27 @@ export function claudeDesktopConfigPath(os: McpSetup["os"]): string {
 
 /** For `~/.claude/settings.json`: calls to the server without asking each time. */
 export const CLAUDE_CODE_ALLOW = `"permissions": { "allow": ["mcp__task-master"] }`;
+
+/** `agy mcp add` for this server; `windows` quotes for PowerShell/cmd. */
+export function antigravityCommand(opts: {
+  server: string;
+  windows: boolean;
+  editUserTasks: boolean;
+}): string {
+  const args = serverArgs(opts.editUserTasks)
+    .map((a) => ` ${a}`)
+    .join("");
+  return `agy mcp add task-master -- ${shellWord(opts.server, opts.windows)}${args}`;
+}
+
+/** Where Antigravity keeps its global MCP config. */
+export function antigravityConfigPath(os: McpSetup["os"], wsl: boolean): string {
+  if (os === "windows" && !wsl) return "%USERPROFILE%\\.gemini\\config\\mcp_config.json";
+  return "~/.gemini/config/mcp_config.json";
+}
+
+/** For `~/.gemini/antigravity-cli/settings.json`: calls to the server without asking. */
+export const ANTIGRAVITY_ALLOW = `"permissions": { "allow": ["mcp(task-master/*)"] }`;
 
 /** The sync server's remote MCP endpoint (ADR 024), from the address Sync saved. */
 export function remoteMcpUrl(syncUrl: string): string {

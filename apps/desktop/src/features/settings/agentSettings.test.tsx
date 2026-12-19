@@ -125,3 +125,35 @@ it("turns agents' editing of my tasks off and on", async () => {
   await screen.findByText("Saved.");
   expect((await agents.api.settings()).edit_user_tasks).toBe(true);
 });
+
+it("switches the global agent to Antigravity, checks agy, and keeps its own path and model", async () => {
+  const agents = fakeAgents();
+  const api = { agents: agents.api } as Api;
+  render(
+    <StoreProvider store={createTaskStore(api)} api={api}>
+      <AgentSettings />
+    </StoreProvider>,
+  );
+  const provider = await screen.findByRole("combobox", { name: "Agent" });
+  await pickOption(provider, "Antigravity");
+
+  const cmd = screen.getByRole("textbox", { name: "Agent command" });
+  expect(cmd).toHaveProperty("value", "agy");
+
+  fireEvent.click(screen.getByRole("button", { name: "Check" }));
+  expect((await screen.findByRole("status")).textContent).toContain("Found 1.5.32");
+  fireEvent.click(screen.getByRole("button", { name: "Use this path" }));
+  expect(cmd).toHaveProperty("value", "/usr/bin/agy");
+
+  fireEvent.change(screen.getByRole("textbox", { name: "Model" }), {
+    target: { value: "gemini-4-neon" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  await screen.findByText("Saved.");
+  const saved = await agents.api.settings();
+  expect(saved.provider).toBe("antigravity");
+  expect(saved.antigravity_path).toBe("/usr/bin/agy");
+  expect(saved.antigravity_model).toBe("gemini-4-neon");
+  // Claude's own path stays untouched.
+  expect(saved.claude_path).toBe("claude");
+});

@@ -57,7 +57,7 @@ export function StateBadge({
   const api = useApi().agents;
   const [busy, setBusy] = useState(false);
   const tone = cx("rounded-md px-1.5 text-[12px] leading-5", STATE_TONE[session.state], className);
-  if (session.state !== "desktop" || !api) {
+  if (session.state !== "desktop" || session.provider !== "claude" || !api) {
     return <span className={tone}>{STATE_LABEL[session.state]}</span>;
   }
   const open = async () => {

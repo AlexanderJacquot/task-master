@@ -37,9 +37,10 @@ use rmcp::{ServerHandler, tool, tool_handler, tool_router};
 use schemars::JsonSchema;
 use serde::Deserialize;
 use taskmaster_core::{
-    AgentSession, AgentSessionChange, AgentWorkflow, BlockOutcome, Command, Id, MeetingChange,
-    NewAgentNote, NewEpic, NewProject, NewTask, NewTimeBlock, Priority, SessionState, Snapshot,
-    Status, StatusCategory, Store, Task, TaskChange, TaskOwner, TimeBlockChange,
+    AgentProvider, AgentSession, AgentSessionChange, AgentWorkflow, BlockOutcome, Command, Id,
+    MeetingChange, NewAgentNote, NewEpic, NewProject, NewTask, NewTimeBlock, Priority,
+    SessionState, Snapshot, Status, StatusCategory, Store, Task, TaskChange, TaskOwner,
+    TimeBlockChange,
 };
 
 use calendar::Offset;
@@ -180,8 +181,9 @@ impl TaskServer {
     }
 
     /// The session a note or summary goes to: this server's, or (for a server started
-    /// without one, as in the Claude desktop app, ADR 029) the one named by `given`, which
-    /// must be open in the desktop app.
+    /// without one, as in the desktop app, ADR 029, or Antigravity, ADR 052) the one named
+    /// by `given`. Claude sessions must be open in the desktop app; Antigravity sessions
+    /// have no per-run `--mcp-config`, so any active Antigravity session may be named.
     fn target_session(&self, given: Option<&str>) -> Result<AgentSession, String> {
         let given = given.map(str::trim).filter(|g| !g.is_empty());
         if let Some(session) = &self.session {
@@ -203,24 +205,36 @@ impl TaskServer {
         if session.deleted_at.is_some() {
             return Err(format!("agent session {id} not found"));
         }
-        if session.state != SessionState::Desktop {
+        let allowed = session.state == SessionState::Desktop
+            || (session.provider == AgentProvider::Antigravity && session.state.is_active());
+        if !allowed {
             return Err(format!(
-                "agent session {id} is not open in the Claude desktop app ({}); only those \
-                 are named with session_id",
+                "agent session {id} is not open in the desktop app or an active Antigravity \
+                 session ({}); only those are named with session_id",
                 session.state.as_str()
             ));
         }
         Ok(session)
     }
 
-    /// For a session opened in the desktop app, the conversation's own id, which Claude
-    /// Code gives the servers it starts: recorded so the app can resume it and read its
-    /// cost (ADR 029). Only the stdio server runs inside Claude Code.
+    /// For a session started without a per-run MCP config (Claude desktop app, ADR 029, or
+    /// Antigravity, ADR 052), the conversation's own id from the agent's environment:
+    /// recorded so the app can resume it and read its cost. Only the stdio server runs
+    /// inside the local agent.
     fn conversation_id(&self, session: &AgentSession) -> Vec<AgentSessionChange> {
-        if !self.local_files || session.state != SessionState::Desktop {
+        if !self.local_files {
             return Vec::new();
         }
-        std::env::var("CLAUDE_CODE_SESSION_ID")
+        let var = match session.provider {
+            AgentProvider::Claude if session.state == SessionState::Desktop => {
+                "CLAUDE_CODE_SESSION_ID"
+            }
+            AgentProvider::Antigravity if session.state.is_active() => {
+                "ANTIGRAVITY_CONVERSATION_ID"
+            }
+            _ => return Vec::new(),
+        };
+        std::env::var(var)
             .ok()
             .map(|id| id.trim().to_owned())
             .filter(|id| uuid_like(id) && *id != session.claude_session_id)

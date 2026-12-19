@@ -74,3 +74,11 @@ it("says why when the server is missing", async () => {
   );
   expect((await screen.findByRole("alert")).textContent).toContain("is missing");
 });
+
+it("defaults to Antigravity setup when Antigravity is the active agent", async () => {
+  show(fakeAgents({ settings: { provider: "antigravity" } }));
+  expect(await screen.findByText(`agy mcp add task-master -- '${MAC}'`)).toBeTruthy();
+  expect(screen.getByText(/~\/\.gemini\/config\/mcp_config\.json/)).toBeTruthy();
+  fireEvent.click(screen.getByRole("checkbox", { name: "Let Antigravity edit my tasks" }));
+  expect(screen.getByText(`agy mcp add task-master -- '${MAC}' --no-edit-user-tasks`)).toBeTruthy();
+});

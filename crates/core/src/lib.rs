@@ -60,13 +60,14 @@ pub use files::{
 };
 pub use live::{LIVE_MAX_BYTES, LIVE_MAX_RATE, LIVE_TIMEOUT_MS, LiveFrames, LivePeer, LivePost};
 pub use model::{
-    AgentNote, AgentRuntime, AgentSession, Attachment, BlockOutcome, CanvasPoint, Comment,
-    DueFilter, Epic, EpicState, FILTER_NONE, GroupBy, Id, IsoDate, LaneKeys, LanePositions, Layout,
-    LineageArrange, LineageCompletion, LineageSpec, Meeting, MeetingState, Member, Note,
-    NoteFolder, Priority, Project, ProjectFolder, REVIEW_STATUS_ID, RoadmapGroup, RoadmapSpec,
-    RoadmapZoom, SessionState, ShowAs, Snapshot, SortBy, Space, Status, StatusCategory, Swimlane,
-    Tag, Task, TaskMark, TaskOwner, TerminalSession, TimeBlock, Timestamp, TranscriptSegment,
-    VIEW_SPEC_VERSION, View, ViewFilter, ViewScope, ViewSpec, review_status,
+    AgentNote, AgentProvider, AgentRuntime, AgentSession, Attachment, BlockOutcome, CanvasPoint,
+    Comment, DueFilter, Epic, EpicState, FILTER_NONE, GroupBy, Id, IsoDate, LaneKeys,
+    LanePositions, Layout, LineageArrange, LineageCompletion, LineageSpec, Meeting, MeetingState,
+    Member, Note, NoteFolder, Priority, Project, ProjectFolder, REVIEW_STATUS_ID, RoadmapGroup,
+    RoadmapSpec, RoadmapZoom, SessionState, ShowAs, Snapshot, SortBy, Space, Status,
+    StatusCategory, Swimlane, Tag, Task, TaskMark, TaskOwner, TerminalSession, TimeBlock,
+    Timestamp, TranscriptSegment, VIEW_SPEC_VERSION, View, ViewFilter, ViewScope, ViewSpec,
+    review_status,
 };
 pub use notes::{
     MAX_FOLDER_DEPTH, MAX_NOTE_BODY_CHARS, MAX_NOTE_TITLE_CHARS, NewNote, NewNoteFolder,

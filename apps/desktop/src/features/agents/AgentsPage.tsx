@@ -13,6 +13,7 @@ import { AgentsIcon as Bot, CloseIcon, StopIcon } from "../../components/TaskIco
 import { cx, FOCUS, IconButton, SectionLabel, Select, TaskCheck } from "../../components/ui";
 import { formatAgo, isoDate } from "../../lib/dates";
 import type {
+  AgentProvider,
   AgentSession,
   PlanUsage,
   Project,
@@ -387,19 +388,28 @@ type PlanState =
   | { kind: "ok"; usage: PlanUsage }
   | { kind: "error"; message: string; usage: PlanUsage | null };
 
-/** The Claude plan's 5-hour and weekly windows, as Claude Code's /usage shows them. */
+/** The active provider's quota windows: Claude plan (/usage) or Antigravity (agy usage). */
 function PlanLimits({ now }: { now: number }) {
   const api = useApi().agents;
+  const [provider, setProvider] = useState<AgentProvider>("claude");
   const [state, setState] = useState<PlanState>({ kind: "loading" });
   const [busy, setBusy] = useState(false);
   const refresh = useCallback(async () => {
     if (!api) return;
     setBusy(true);
     try {
-      const usage = await api.planUsage();
+      const [settings, usage] = await Promise.all([
+        api.settings().catch(() => null),
+        api.planUsage(),
+      ]);
+      if (settings) setProvider(settings.provider);
       setState({ kind: "ok", usage });
     } catch (e) {
       const message = e instanceof Error ? e.message : String(e);
+      void api.settings().then(
+        (s) => setProvider(s.provider),
+        () => undefined,
+      );
       // Keep the last reading on screen under the error.
       setState((prev) => ({
         kind: "error",
@@ -418,11 +428,19 @@ function PlanLimits({ now }: { now: number }) {
   if (!api) return null;
 
   const usage = state.kind === "loading" ? null : state.usage;
-  const plan = usage?.plan ? `${usage.plan[0]?.toUpperCase()}${usage.plan.slice(1)} plan` : null;
+  const isAntigravity = provider === "antigravity" || usage?.plan === "antigravity";
+  const plan =
+    !isAntigravity && usage?.plan
+      ? `${usage.plan[0]?.toUpperCase()}${usage.plan.slice(1)} plan`
+      : null;
+  const heading = isAntigravity ? "Antigravity quota" : "Claude plan";
   return (
-    <section aria-label="Claude plan" className="mb-7 flex flex-col gap-2">
+    <section aria-label={heading} className="mb-7 flex flex-col gap-2">
       <div className="flex items-center justify-between gap-3">
-        <SectionLabel>Claude plan{plan && ` · ${plan}`}</SectionLabel>
+        <SectionLabel>
+          {heading}
+          {plan && ` · ${plan}`}
+        </SectionLabel>
         <span className="flex items-center gap-2 text-xs text-ink-3">
           {usage && `Updated ${formatAgo(usage.fetched_at, now)}`}
           <button
@@ -438,7 +456,11 @@ function PlanLimits({ now }: { now: number }) {
       {state.kind === "error" && <p className="text-xs text-rubric">{state.message}</p>}
       {state.kind === "loading" && <p className="text-xs text-ink-3">Reading usage…</p>}
       {usage && usage.windows.length === 0 && (
-        <p className="text-xs text-ink-3">Anthropic reported no usage windows for this plan.</p>
+        <p className="text-xs text-ink-3">
+          {isAntigravity
+            ? "Antigravity reported no quota windows."
+            : "Anthropic reported no usage windows for this plan."}
+        </p>
       )}
       {usage && usage.windows.length > 0 && (
         <ul className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
@@ -649,7 +671,10 @@ function SessionRow({
     : session.state === "terminal"
       ? (session.summary ?? "Continuing in a terminal")
       : session.state === "desktop"
-        ? (session.summary ?? "Open in the Claude desktop app")
+        ? (session.summary ??
+          (session.provider === "antigravity"
+            ? "Open in the Antigravity app"
+            : "Open in the Claude desktop app"))
         : (session.summary ?? session.error ?? "");
   return (
     <li className="flex items-center gap-3 rounded-lg px-2 py-1.5 text-[13px] hover:bg-hover">

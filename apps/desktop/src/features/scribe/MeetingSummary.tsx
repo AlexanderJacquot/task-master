@@ -4,11 +4,11 @@
 // the device, and only on this click (ADR 025).
 
 import { Sparkles } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Button, SectionLabel } from "../../components/ui";
 import { followUpPrompt, followUpTitle } from "../../lib/meetings";
 import { meetingNoteHeader, meetingNoteTitle } from "../../lib/notes";
-import type { Attachment, Meeting, MeetingChange } from "../../lib/types";
+import type { AgentProvider, Attachment, Meeting, MeetingChange } from "../../lib/types";
 import { createTask, updateMeeting } from "../../store/actions";
 import { useApi, useStoreState, useTaskStore } from "../../store/context";
 import { SendToAgentDialog } from "../agents/SendToAgentDialog";
@@ -37,6 +37,19 @@ export function MeetingSummary({
   const projectId = meeting.project_id ?? live?.project_id ?? null;
   const project = useStoreState((s) => (projectId ? s.projects[projectId] : undefined));
   const [open, setOpen] = useState(false);
+  const [provider, setProvider] = useState<AgentProvider>("claude");
+  useEffect(() => {
+    if (!agents) return;
+    let live = true;
+    agents.settings().then(
+      (s) => live && setProvider(s.provider),
+      () => undefined,
+    );
+    return () => {
+      live = false;
+    };
+  }, [agents]);
+  const agentName = provider === "antigravity" ? "Antigravity" : "Claude";
   const tasks = useStoreState((s) => s.tasks);
   const epics = useStoreState((s) => s.epics);
   const projects = useStoreState((s) => s.projects);
@@ -76,7 +89,7 @@ export function MeetingSummary({
             title="An agent session summarizes the meeting and creates its follow-up tasks"
             onClick={() => setOpen(true)}
           >
-            <Sparkles size={13} /> Send to Claude
+            <Sparkles size={13} /> Send to {agentName}
           </Button>
         )}
       </div>
@@ -92,7 +105,7 @@ export function MeetingSummary({
         />
       ) : (
         <p className="text-[12.5px] text-ink-3">
-          Send to Claude to summarize the meeting and create the tasks it calls for
+          Send to {agentName} to summarize the meeting and create the tasks it calls for
           {project ? ` in ${project.name}` : ""}. The transcript leaves this device only then.
         </p>
       )}

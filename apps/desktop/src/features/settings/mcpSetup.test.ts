@@ -1,5 +1,7 @@
 import { expect, it } from "vitest";
 import {
+  antigravityCommand,
+  antigravityConfigPath,
   claudeCodeCommand,
   claudeDesktopConfig,
   claudeDesktopConfigPath,
@@ -13,16 +15,23 @@ const WINDOWS = "C:\\Users\\alex\\AppData\\Local\\task-master\\task-master-mcp.e
 
 it("offers the clients this computer's server can serve", () => {
   const base = { server: "/x", appimage: false, problem: null };
-  expect(mcpClients({ ...base, os: "linux", wsl_server: null })).toEqual(["code", "remote"]);
+  expect(mcpClients({ ...base, os: "linux", wsl_server: null })).toEqual([
+    "code",
+    "antigravity",
+    "remote",
+  ]);
   expect(mcpClients({ ...base, os: "mac", wsl_server: null })).toEqual([
     "code",
     "desktop",
+    "antigravity",
     "remote",
   ]);
   expect(mcpClients({ ...base, os: "windows", wsl_server: "/mnt/c/x" })).toEqual([
     "code",
     "wsl",
     "desktop",
+    "antigravity",
+    "antigravity_wsl",
     "remote",
   ]);
 });
@@ -66,4 +75,18 @@ it("writes Claude Desktop's config with the path escaped as JSON", () => {
 it("appends /mcp to the sync server's address", () => {
   expect(remoteMcpUrl("https://tasks.example.com/")).toBe("https://tasks.example.com/mcp");
   expect(remoteMcpUrl(" https://tasks.example.com ")).toBe("https://tasks.example.com/mcp");
+});
+
+it("builds the agy mcp add line and config path for Antigravity", () => {
+  expect(antigravityCommand({ server: MAC, windows: false, editUserTasks: true })).toBe(
+    `agy mcp add task-master -- '${MAC}'`,
+  );
+  expect(antigravityCommand({ server: WINDOWS, windows: true, editUserTasks: false })).toBe(
+    `agy mcp add task-master -- ${WINDOWS} --no-edit-user-tasks`,
+  );
+  expect(antigravityConfigPath("linux", false)).toBe("~/.gemini/config/mcp_config.json");
+  expect(antigravityConfigPath("windows", false)).toBe(
+    "%USERPROFILE%\\.gemini\\config\\mcp_config.json",
+  );
+  expect(antigravityConfigPath("windows", true)).toBe("~/.gemini/config/mcp_config.json");
 });

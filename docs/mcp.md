@@ -1,8 +1,9 @@
-# task-master in your own Claude (MCP)
+# task-master in your own Claude or Antigravity (MCP)
 
-task-master ships an MCP server, `task-master-mcp`, the program that gives Claude tools
-over your tasks. **Send to Claude** (docs/agents.md) already starts it for each session.
-You can also add it to the Claude you use every day, so that in any conversation you can
+task-master ships an MCP server, `task-master-mcp`, the program that gives Claude and
+Antigravity tools over your tasks. **Send to agent** (docs/agents.md) automatically starts it
+for Claude Code sessions; Antigravity sessions use the registration below.
+You can also add it to the agent you use every day, so that in any conversation you can
 ask "what's on my plate this week?", "find the task about the sync bug", or "plan two
 hours for it on Thursday".
 
@@ -13,8 +14,8 @@ creates the database). Then register the binary with Claude. With no arguments i
 the same database as the app on that computer.
 
 **Settings → MCP** in the app does this for you: it finds this computer's binary and shows
-the lines below for Claude Code (also in WSL on Windows), Claude Desktop or claude.ai,
-filled in and ready to copy.
+the lines below for Claude Code (also in WSL on Windows), Claude Desktop, Antigravity (also
+in WSL), or claude.ai, filled in and ready to copy.
 
 | Installed from | Binary |
 | --- | --- |
@@ -48,6 +49,19 @@ for each tool call, allow them in `~/.claude/settings.json`:
   }
 }
 ```
+
+**Antigravity** (CLI, App, and IDE):
+
+```sh
+agy mcp add task-master -- task-master-mcp
+# Windows app, Antigravity in WSL:
+agy mcp add task-master -- /mnt/c/Users/<you>/AppData/Local/task-master/task-master-mcp.exe
+```
+
+Or add the same `mcpServers` entry directly to `~/.gemini/config/mcp_config.json`
+(`%USERPROFILE%\.gemini\config\mcp_config.json` on Windows). Check with `agy mcp list`, or
+`/mcp` inside Antigravity. To skip the approval prompt on each tool call, allow
+`mcp(task-master/*)` in `~/.gemini/antigravity-cli/settings.json` (or `/permissions`).
 
 **claude.ai** in the browser and the mobile apps cannot start a program on your computer.
 They use the sync server's remote endpoint instead (section 5).

@@ -4,6 +4,36 @@ Running log for task-master. Read at the start of every session; update at the e
 
 ## Current milestone
 
+**Antigravity agent sessions, ADR 052** (2026-12-16):
+Added Google Antigravity (`agy` CLI and Antigravity desktop app) alongside Claude Code as a
+global agent provider in Settings → Agents.
+**Schema 29** (migration `0029_agent_provider.sql`, `agent_sessions.provider`, default `'claude'`):
+the sync server must be updated with the desktops.
+- Core: `AgentProvider` (`claude` | `antigravity`), `AgentSession.provider`, `NewAgentSession.provider`,
+  synced via `ops`; model validation allows spaces (rejects leading `-` and control chars) for
+  Antigravity display names.
+- MCP (`crates/mcp`): unattached stdio servers accept explicit `session_id` on active Antigravity
+  sessions (`running`, `terminal`, `desktop`) in addition to Claude `desktop` sessions, and record
+  `ANTIGRAVITY_CONVERSATION_ID` when present.
+- Desktop shell (`apps/desktop/src-tauri`): `AgentSettings` gains `provider`, `antigravity_path`
+  (default `"agy"`), and `antigravity_model`; headless runs invoke `agy -p --output-format stream-json`
+  with per-mode `--mode` / `--dangerously-skip-permissions` / `--settings` (`agents/scope.rs`),
+  record Antigravity's `conversation_id` from `init`/`result` stream events for follow-ups and
+  Open in terminal (`agy --resume`, `-i` when taking over a live turn); `agents/stream.rs` parses
+  both Claude and Antigravity NDJSON streams; `agents/plan.rs` reads `agy usage --json` for
+  Antigravity quota on the Agents page; `antigravity://open?prompt=…` opens sessions in the
+  Antigravity desktop app (Linux, macOS, Windows native); parent Antigravity env vars are stripped
+  on spawn.
+- UI & docs: Settings → Agents provider switch + per-provider path/model + `Check`; Settings → MCP
+  adds Antigravity and Antigravity in WSL (`agy mcp add` + `~/.gemini/config/mcp_config.json` +
+  `mcp(task-master/*)` permission hint); Send to agent dialog, Sessions panel, Agents page quota
+  section, and MeetingSummary adapt to the active provider. `bindings.ts`, `docs/agents.md`,
+  `docs/mcp.md`, `CLAUDE.md`, and `docs/adr/052-antigravity-agent.md` updated.
+- Checked: `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`,
+  `cargo test --workspace`, `pnpm biome check`, `tsc --noEmit`, `pnpm test` (126 files, 1,104 passed).
+- **Not tried** live against a running Tauri desktop window, real `agy -p` / `agy usage --json`
+  invocation, or `antigravity://` protocol launch.
+
 **Release 0.40.0** (2026-12-12, on `main`, tag `v0.40.0`; notes `docs/releases/0.40.0.md`):
 PR #21 (no Intel Mac build, ADR 051), PR #22 (Cmd+K jumps to every part of the app), PR #23
 (Jira descriptions normalized to valid ADF) and PR #24 (member pictures, ADR 047).
