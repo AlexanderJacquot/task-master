@@ -1,4 +1,5 @@
 import { Popover } from "radix-ui";
+import { useRef, useState } from "react";
 import { cx, Dot, MENU, MENU_ITEM, MENU_LABEL, PRIORITIES, Select } from "../../components/ui";
 import { epicFitsProject } from "../../lib/epics";
 import type { DueFilter, Epic, Priority, Project, Status, Tag, ViewFilter } from "../../lib/types";
@@ -10,7 +11,7 @@ interface Option {
   color?: string | null;
 }
 
-/** A chip that opens a checklist; shows how many values are picked. */
+/** A chip that opens a searchable checklist; shows how many values are picked. */
 export function MultiPick({
   label,
   ariaLabel,
@@ -25,11 +26,21 @@ export function MultiPick({
   selected: string[];
   onChange(next: string[]): void;
 }) {
+  const [query, setQuery] = useState("");
+  const inputRef = useRef<HTMLInputElement>(null);
   const toggle = (value: string) =>
     onChange(selected.includes(value) ? selected.filter((v) => v !== value) : [...selected, value]);
   const names = options.filter((o) => selected.includes(o.value)).map((o) => o.label);
+  const needle = query.trim().toLowerCase();
+  const visible = needle
+    ? options.filter((o) => o.label.toLowerCase().includes(needle))
+    : options;
   return (
-    <Popover.Root>
+    <Popover.Root
+      onOpenChange={(open) => {
+        if (!open) setQuery("");
+      }}
+    >
       <Popover.Trigger
         aria-label={ariaLabel ?? `Filter by ${label.toLowerCase()}`}
         className={cx(
@@ -47,20 +58,50 @@ export function MultiPick({
         <Popover.Content
           align="start"
           sideOffset={4}
-          className={cx(MENU, "max-h-72 w-56 overflow-y-auto")}
+          onOpenAutoFocus={(event) => {
+            if (inputRef.current) {
+              event.preventDefault();
+              inputRef.current.focus();
+            }
+          }}
+          className={cx(MENU, "flex max-h-72 w-56 flex-col")}
         >
-          {options.length === 0 && <p className={MENU_LABEL}>Nothing yet</p>}
-          {options.map((o) => (
-            <label key={o.value} className={cx(MENU_ITEM, "cursor-pointer hover:bg-accent/10")}>
+          {options.length > 0 && (
+            <div className="border-b border-line p-1 pb-1.5">
               <input
-                type="checkbox"
-                checked={selected.includes(o.value)}
-                onChange={() => toggle(o.value)}
+                ref={inputRef}
+                type="text"
+                value={query}
+                onChange={(event) => setQuery(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter" && needle && visible.length > 0) {
+                    event.preventDefault();
+                    toggle(visible[0].value);
+                  }
+                }}
+                placeholder="Type to filter…"
+                aria-label={`Search ${label.toLowerCase()}`}
+                className="w-full rounded-md bg-transparent px-2 py-1 text-[13px] text-ink outline-none placeholder:text-ink-3 focus:bg-hover/60"
               />
-              {o.color !== undefined && <Dot color={o.color} />}
-              <span className="truncate">{o.label}</span>
-            </label>
-          ))}
+            </div>
+          )}
+          <div className="overflow-y-auto pt-1">
+            {options.length === 0 && <p className={MENU_LABEL}>Nothing yet</p>}
+            {options.length > 0 && visible.length === 0 && (
+              <p className={MENU_LABEL}>No match</p>
+            )}
+            {visible.map((o) => (
+              <label key={o.value} className={cx(MENU_ITEM, "cursor-pointer hover:bg-accent/10")}>
+                <input
+                  type="checkbox"
+                  checked={selected.includes(o.value)}
+                  onChange={() => toggle(o.value)}
+                />
+                {o.color !== undefined && <Dot color={o.color} />}
+                <span className="truncate">{o.label}</span>
+              </label>
+            ))}
+          </div>
         </Popover.Content>
       </Popover.Portal>
     </Popover.Root>
