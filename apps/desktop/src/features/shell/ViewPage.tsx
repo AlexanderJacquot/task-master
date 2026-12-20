@@ -517,7 +517,7 @@ function ViewBody({
     <div className="flex min-h-0 flex-1">
       <div className="relative flex min-w-0 flex-1 flex-col">
         <header className="flex flex-wrap items-end gap-x-4 gap-y-3 px-10 pt-7 pb-4">
-          <div className="min-w-0 flex-1">
+          <div className="min-w-[min(16rem,100%)] flex-1">
             {eyebrow && <div className="mb-0.5 text-[13px] text-ink-3">{eyebrow}</div>}
             <h1 className="flex min-w-0 items-center gap-3 font-display text-[34px] leading-tight font-normal tracking-wide">
               <TitleCrest />
