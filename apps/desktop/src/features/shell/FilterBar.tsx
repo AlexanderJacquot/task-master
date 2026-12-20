@@ -32,9 +32,7 @@ export function MultiPick({
     onChange(selected.includes(value) ? selected.filter((v) => v !== value) : [...selected, value]);
   const names = options.filter((o) => selected.includes(o.value)).map((o) => o.label);
   const needle = query.trim().toLowerCase();
-  const visible = needle
-    ? options.filter((o) => o.label.toLowerCase().includes(needle))
-    : options;
+  const visible = needle ? options.filter((o) => o.label.toLowerCase().includes(needle)) : options;
   return (
     <Popover.Root
       onOpenChange={(open) => {
@@ -74,7 +72,7 @@ export function MultiPick({
                 value={query}
                 onChange={(event) => setQuery(event.target.value)}
                 onKeyDown={(event) => {
-                  if (event.key === "Enter" && needle && visible.length > 0) {
+                  if (event.key === "Enter" && needle && visible[0]) {
                     event.preventDefault();
                     toggle(visible[0].value);
                   }
@@ -87,9 +85,7 @@ export function MultiPick({
           )}
           <div className="overflow-y-auto pt-1">
             {options.length === 0 && <p className={MENU_LABEL}>Nothing yet</p>}
-            {options.length > 0 && visible.length === 0 && (
-              <p className={MENU_LABEL}>No match</p>
-            )}
+            {options.length > 0 && visible.length === 0 && <p className={MENU_LABEL}>No match</p>}
             {visible.map((o) => (
               <label key={o.value} className={cx(MENU_ITEM, "cursor-pointer hover:bg-accent/10")}>
                 <input

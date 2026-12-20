@@ -4,6 +4,22 @@ Running log for task-master. Read at the start of every session; update at the e
 
 ## Current milestone
 
+**Release 0.41.0** (2026-12-20, on `main`, tag `v0.41.0`; notes `docs/releases/0.41.0.md`):
+PR #25 (quick capture centred on the screen in use), PR #26 (Google Antigravity agent support,
+ADR 052), PR #27 (bump `vite` 8.3.5 → 8.3.7 with lockfile updated), and board filter immediate
+typing (`MultiPick` auto-focused search input, task `01a22d16`).
+**Schema 29** (migration `0029_agent_provider.sql`): update the sync server together with the
+desktops. Merged leftover worktrees (`chore/drop-intel-mac`, `fix/capture-compact`,
+`feat/cmdk-jump-to-apps`, `feat/member-pictures`, `fix/capture-center`) were removed. Held back
+untouched: the three iOS patch worktrees (`ios-capture-close`, `ios-notification-open`,
+`ios-task-epic`), which contain patches for the separate `p2-ios-ui` branch rather than `main`.
+
+**Filter buttons: immediate typing to filter** (2026-12-20, task `01a22d16`, on `main`).
+Opening any `MultiPick` filter popover (Status, Priority, Project, Epic, Tags) now auto-focuses
+a search input at the top of the popover so typing immediately filters the list
+case-insensitively; pressing Enter toggles the first matching option, and closing clears the
+query. Component tests in `FilterBar.test.tsx`.
+
 **Antigravity agent sessions, ADR 052** (2026-12-16):
 Added Google Antigravity (`agy` CLI and Antigravity desktop app) alongside Claude Code as a
 global agent provider in Settings → Agents.

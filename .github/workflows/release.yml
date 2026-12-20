@@ -52,13 +52,13 @@ jobs:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       TAG: ${{ github.ref_name }}
       BODY: |
-        Team members can show a profile picture on the tasks assigned to them (set yours in Settings → Sync). Cmd+K now jumps to Lineage, Scribe, Agents, Notes, Boards and Team. Jira no longer refuses descriptions holding markdown it cannot nest, such as a dashed line inside a list.
+        Google Antigravity (`agy` CLI and desktop app) is now supported alongside Claude Code as a global agent provider in Settings → Agents. Filter buttons (Status, Priority, Project, Epic, Tags) now let you type immediately to narrow options. Quick capture now centres on the work area of the screen under the pointer.
 
-        Database schema 28 (0.39 was at 27): update your sync server together with your desktops. Server image: ghcr.io/alexanderjacquot/task-master-server:v0.40.0.
+        Database schema 29 (0.40 was at 28): update your sync server together with your desktops. Server image: ghcr.io/alexanderjacquot/task-master-server:v0.41.0.
 
-        Intel Macs stay on 0.39.1: macOS is now built for Apple silicon only, and an Intel Mac's update check reports an error instead of "up to date".
+        Intel Macs stay on 0.39.1: macOS is built for Apple silicon only.
 
-        Full release notes: https://github.com/AlexanderJacquot/task-master/blob/v0.40.0/docs/releases/0.40.0.md
+        Full release notes: https://github.com/AlexanderJacquot/task-master/blob/v0.41.0/docs/releases/0.41.0.md
 
         Installed apps (0.2.0 and later) pick this up from Settings → About.
         New install: Windows setup .exe, macOS .dmg (Apple silicon); Linux .deb/.rpm, or the .AppImage elsewhere.
