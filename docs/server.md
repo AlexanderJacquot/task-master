@@ -283,7 +283,8 @@ What stays where:
 - `/data/spaces/team/` holds the team's database and attachments.
 - `/data/spaces/user-<id>/` holds each member's personal space.
 - `/data/tasks.sqlite` stays the server's own space: tokens made without `--user` (a
-  dashboard, the remote MCP endpoint, the calendar runner) use it.
+  dashboard, the remote MCP endpoint, the calendar runner) use it. Members' tokens are
+  refused on its calendar and roadmap routes (ADR 033).
 
 The nightly backup copies every space to `/data/backups/spaces/<name>/` (and to S3 when it
 is configured).

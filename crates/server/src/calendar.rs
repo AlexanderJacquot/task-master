@@ -1,12 +1,13 @@
 //! Persistent Calendar runner ownership, credentials and the server's calendar worker
 //! (Google, or CalDAV: ADR 037).
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use crate::auth::Scope;
-use crate::{ApiError, ApiResult, AppState, authorize, blocking};
+use crate::{ApiError, ApiResult, AppState, authorize, blocking, own_space_only, team_member};
 use axum::{
     Json,
     extract::{Query, State},
@@ -36,6 +37,10 @@ pub struct Runtime {
     saved: Mutex<Saved>,
     report: Mutex<RunnerStatus>,
     kick: AtomicBool,
+    /// On a team server, each member's lease on their own calendar sync (device id and
+    /// expiry), by user id: the server's lease above is not theirs, and one member's
+    /// devices must not wait on another's. Kept in memory only, like a lease's 5 minutes.
+    member_leases: Mutex<HashMap<String, (String, i64)>>,
 }
 impl Runtime {
     fn path(state: &AppState) -> PathBuf {
@@ -89,7 +94,11 @@ pub async fn get_status(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
 ) -> ApiResult<Json<RunnerStatus>> {
-    authorize(&state, &headers, Scope::Sync)?;
+    // A team member's devices see no server runner (and none of the server's account or
+    // calendars), so they keep their calendar on the device, in their own space.
+    if team_member(&state, authorize(&state, &headers, Scope::Sync)?).is_some() {
+        return Ok(Json(RunnerStatus::default()));
+    }
     blocking(move || status(&state).map(Json)).await
 }
 pub async fn transfer(
@@ -97,7 +106,9 @@ pub async fn transfer(
     headers: HeaderMap,
     Json(request): Json<RunnerRequest>,
 ) -> ApiResult<Json<RunnerTransfer>> {
-    authorize(&state, &headers, Scope::Sync)?;
+    // Handing back answers with the stored account, password or refresh token included:
+    // only whoever runs the server may, never a team member.
+    own_space_only(&state, authorize(&state, &headers, Scope::Sync)?)?;
     blocking(move || {
         let _gate = state.calendar.gate.lock().unwrap();
         if request.device_id.trim().is_empty() {
@@ -185,8 +196,11 @@ pub async fn lease(
     headers: HeaderMap,
     Json(request): Json<CalendarLease>,
 ) -> ApiResult<Json<bool>> {
-    authorize(&state, &headers, Scope::Sync)?;
+    let member = team_member(&state, authorize(&state, &headers, Scope::Sync)?);
     blocking(move || {
+        if let Some(member) = member {
+            return Ok(Json(member_lease(&state, &member.id, &request)?));
+        }
         let _gate = state.calendar.gate.lock().unwrap();
         let mut saved = state.calendar.saved.lock().unwrap();
         if request.device_id.trim().is_empty() {
@@ -231,7 +245,7 @@ pub async fn sync_now(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
 ) -> ApiResult<Json<RunnerStatus>> {
-    authorize(&state, &headers, Scope::Sync)?;
+    own_space_only(&state, authorize(&state, &headers, Scope::Sync)?)?;
     state.calendar.kick();
     blocking(move || status(&state).map(Json)).await
 }
@@ -240,7 +254,7 @@ pub async fn shown(
     headers: HeaderMap,
     Json(request): Json<CalendarShown>,
 ) -> ApiResult<Json<RunnerStatus>> {
-    authorize(&state, &headers, Scope::Sync)?;
+    own_space_only(&state, authorize(&state, &headers, Scope::Sync)?)?;
     blocking(move || {
         state
             .store()
@@ -255,7 +269,7 @@ pub async fn events(
     headers: HeaderMap,
     Query(range): Query<EventRange>,
 ) -> ApiResult<Json<Vec<CalendarEvent>>> {
-    authorize(&state, &headers, Scope::Sync)?;
+    own_space_only(&state, authorize(&state, &headers, Scope::Sync)?)?;
     blocking(move || {
         state
             .store()
@@ -264,6 +278,33 @@ pub async fn events(
             .map_err(Into::into)
     })
     .await
+}
+/// A team member's lease: one of their devices syncs their calendar at a time, as the
+/// server's lease does for its own space.
+fn member_lease(state: &AppState, user_id: &str, request: &CalendarLease) -> ApiResult<bool> {
+    if request.device_id.trim().is_empty() {
+        return Err(ApiError::new(
+            StatusCode::BAD_REQUEST,
+            "device id is required",
+        ));
+    }
+    let mut leases = state.calendar.member_leases.lock().unwrap();
+    let now = now_ms();
+    if let Some((device, expires_at)) = leases.get(user_id)
+        && *expires_at > now
+        && *device != request.device_id
+    {
+        return Ok(false);
+    }
+    if request.release {
+        leases.remove(user_id);
+    } else {
+        leases.insert(
+            user_id.to_owned(),
+            (request.device_id.clone(), now + LEASE_MS),
+        );
+    }
+    Ok(true)
 }
 /// The gate makes handoffs wait for the in-flight calendar request to finish.
 pub fn cycle_with(state: &AppState, provider: &mut impl CalendarProvider) -> ApiResult<()> {

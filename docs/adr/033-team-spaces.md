@@ -243,9 +243,20 @@ Each ships with core tests on in-memory stores; branch per milestone (`t1-spaces
   `data:` line as their head, so the team's head gets its own `/team/events`.
 - **Members** come from the users: `reconcile_members` runs at start and before each team
   push and pull, so CLI changes reach the team without a restart.
-- **Push checks.** A team push may not hold member ops, and every op must be authored by
-  the token's user. An op of another author that the server already has is dropped as a
-  duplicate (a device resending everything after a server reset); any other is refused.
+- **Push checks.** An op the server already has is dropped first, whoever wrote it (a
+  device resending everything after a server reset). Member ops and ops of another author
+  (or of none) that the server lacks are dropped too, not refused (audit 2026-12): refusing
+  them locked a member out after a restore, and a 401/403 makes the desktop close the team
+  space. The caller's own ops are refused (400) when they name another author in
+  `author_id`, create a comment without one, or change a comment someone else wrote (anyone
+  may still resolve or move a board thread). Every push refuses an op the server lacks whose
+  clock is malformed or more than 10 minutes ahead of the later of the server's time and its
+  newest stored clock.
+- **The server's own space** (calendar runner, `/calendar/*`, `/roadmap.*`) is served only to
+  tokens of no user. A member's token gets 403 there, except `/calendar/status` (the default:
+  run it on this device) and `/calendar/lease` (a lease per member, in memory), which the
+  desktop's own calendar sync reads. Before, any member could fetch the stored calendar
+  password.
 - **Undo in a team space** (a store with an author) reverts a field only while the undone
   op is still its latest write (`history::invert_batch`, guarded).
 - **Client.** `Client::team()` prefixes a space's routes with `/team`. `sync()` locks its

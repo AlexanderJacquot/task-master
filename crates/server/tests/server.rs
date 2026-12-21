@@ -309,6 +309,70 @@ fn the_device_clock_is_corrected_from_the_server() {
     assert!((now_ms() - at).abs() < 5_000);
 }
 
+/// A clock far ahead (or not of the padded shape, which sorts after every real one) would
+/// win its fields against every later edit, everywhere: the server refuses such an op.
+#[test]
+fn ops_stamped_in_the_future_are_refused() {
+    let (url, state) = server(Config::default());
+    let a = device();
+    let id = add_task(&a, "one");
+    let client = Client::new(&url, None);
+    sync(&client, &a).unwrap();
+    let schema_version = a.lock().unwrap().schema_version().unwrap();
+    let op = |hlc: String| SyncOp {
+        op_id: new_id(),
+        device_id: "evil".into(),
+        hlc,
+        entity: "task".into(),
+        entity_id: id.clone(),
+        kind: "update".into(),
+        patch: json!({ "title": "frozen" }).as_object().unwrap().clone(),
+        batch_id: None,
+        author_id: None,
+    };
+    for hlc in ["9999999999998-00000-evil".to_owned(), "9-0-evil".to_owned()] {
+        match client.push(&PushRequest {
+            schema_version,
+            ops: vec![op(hlc.clone())],
+        }) {
+            Err(ClientError::Http(400, message)) => assert!(message.contains("clock"), "{message}"),
+            other => panic!("{hlc}: expected a refusal, got {other:?}"),
+        }
+    }
+    // A few minutes ahead is a clock slightly off: let through.
+    let soon = format!("{:013}-00000-ok", now_ms() + 60_000);
+    client
+        .push(&PushRequest {
+            schema_version,
+            ops: vec![op(soon)],
+        })
+        .unwrap();
+    let titles: Vec<String> = state
+        .store()
+        .snapshot()
+        .unwrap()
+        .tasks
+        .into_iter()
+        .map(|t| t.title)
+        .collect();
+    assert_eq!(titles, ["frozen"]);
+
+    // A log that took in a future clock before this check: every replica's clock moved
+    // there, and their next writes still go through.
+    let year = 365 * 24 * 3_600_000;
+    let ahead = now_ms() + year;
+    state
+        .store()
+        .apply_remote(vec![op(format!("{ahead:013}-00000-past"))], None)
+        .unwrap();
+    client
+        .push(&PushRequest {
+            schema_version,
+            ops: vec![op(format!("{ahead:013}-00001-next"))],
+        })
+        .unwrap();
+}
+
 // ---------------------------------------------------------------------------------------
 // OpenID Connect
 

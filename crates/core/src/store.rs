@@ -1044,6 +1044,13 @@ impl Store {
         )?)
     }
 
+    /// The wall time (Unix ms) of the newest clock stored, from any device: 0 when none.
+    pub fn newest_clock_ms(&self) -> Result<i64> {
+        Ok(db::last_hlc(&self.conn)?
+            .and_then(|hlc| hlc.get(..13).and_then(|w| w.parse().ok()))
+            .unwrap_or(0))
+    }
+
     /// The newest op `seq` (0 when there is none): a server's head.
     pub fn last_seq(&self) -> Result<i64> {
         Ok(self
