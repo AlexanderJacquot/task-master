@@ -52,7 +52,7 @@ arm64 only, minSdk 29, targetSdk 36, compileSdk 37.2.
   with apksigner.
 - CI: `.github/workflows/android.yml` on pull requests and pushes to `main` touching the app
   or the Rust (debug build + unit tests; signed release when the four `ANDROID_*` secrets
-  exist). Release build shrunk by R8 with JNA/UniFFI keep rules: 58 MB → 11.5 MB, sync and
+  exist; set on 2026-12-21, and CI run 50900252626 signed with the release certificate). Release build shrunk by R8 with JNA/UniFFI keep rules: 58 MB → 11.5 MB, sync and
   capture checked on the emulator.
 - Checked on the API 36 emulator against a local server (`TM_AUTH=none`, `adb reverse`):
   merge join, two-way sync (capture reached the server), status edit + undo, board + move,
