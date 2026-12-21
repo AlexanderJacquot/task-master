@@ -42,6 +42,16 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="taskmaster" android:host="oidc" android:path="/callback" />
             </intent-filter>
+            <!-- Links into the app, the same as the iPhone's: task/<id>, inbox, today, day. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="taskmaster" android:host="task" />
+                <data android:scheme="taskmaster" android:host="inbox" />
+                <data android:scheme="taskmaster" android:host="today" />
+                <data android:scheme="taskmaster" android:host="day" />
+            </intent-filter>
         </activity>
 
         <receiver

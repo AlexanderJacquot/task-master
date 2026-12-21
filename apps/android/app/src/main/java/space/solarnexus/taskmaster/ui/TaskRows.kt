@@ -1,8 +1,10 @@
 package space.solarnexus.taskmaster.ui
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,6 +22,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.WbSunny
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -29,9 +34,15 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
@@ -41,9 +52,11 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import space.solarnexus.taskmaster.Session
 import uniffi.taskmaster_mobile.ListRow
 import uniffi.taskmaster_mobile.Priority
 import uniffi.taskmaster_mobile.Stage
+import uniffi.taskmaster_mobile.TaskEdit
 import uniffi.taskmaster_mobile.TaskRow
 
 val Stage.closed: Boolean get() = this == Stage.DONE || this == Stage.CANCELLED
@@ -84,6 +97,7 @@ fun TaskRowItem(
     showProject: Boolean = true,
     showStatus: Boolean = false,
     caption: String? = null,
+    onLongClick: (() -> Unit)? = null,
 ) {
     val c = Theme.colors
     val closed = task.stage.closed
@@ -91,7 +105,7 @@ fun TaskRowItem(
         Modifier
             .fillMaxWidth()
             .background(c.ground)
-            .clickable(onClick = onOpen)
+            .combinedClickable(onClick = onOpen, onLongClick = onLongClick)
             .padding(start = if (task.depth > 0u) 36.dp else 4.dp, end = 16.dp),
         verticalAlignment = Alignment.Top,
     ) {
@@ -188,48 +202,141 @@ fun GroupHeader(
     }
 }
 
-/** A task that completes (or reopens) when swiped right, and opens when tapped. */
+/**
+ * A task in a list, as on the iPhone: tap opens it, the check or a swipe right completes
+ * (or reopens) it, a swipe left puts it on today (or takes it off), and a long press opens
+ * a menu: complete, today, move to a project (in the Inbox), delete.
+ */
 @Composable
 fun SwipeTaskRow(
     task: TaskRow,
     showProject: Boolean = true,
     showStatus: Boolean = false,
     caption: String? = null,
+    inbox: Boolean = false,
 ) {
     val actions = LocalActions.current
+    val haptic = LocalHapticFeedback.current
     val closed = task.stage.closed
     val toggle = {
+        if (!closed) haptic.performHapticFeedback(HapticFeedbackType.Confirm)
         actions.run(undo = if (closed) "Reopened" else "Completed") { setDone(task.id, !closed) }
     }
-    val state = rememberSwipeToDismissBoxState()
-    LaunchedEffect(state.currentValue) {
-        if (state.currentValue == SwipeToDismissBoxValue.StartToEnd) {
-            toggle()
-            state.snapTo(SwipeToDismissBoxValue.Settled)
+    val today = {
+        actions.run(undo = if (task.today) "Taken off today" else "On today") {
+            editTask(task.id, listOf(TaskEdit.Today(!task.today)), Session.day())
         }
     }
-    SwipeToDismissBox(
-        state = state,
-        enableDismissFromEndToStart = false,
-        backgroundContent = {
-            Row(
-                Modifier.fillMaxSize().background(if (closed) Theme.colors.ink3 else Theme.colors.done).padding(start = 20.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Icon(if (closed) Icons.AutoMirrored.Filled.Undo else Icons.Default.Check, null, tint = Color.White)
-                Spacer(Modifier.width(8.dp))
-                Text(if (closed) "Reopen" else "Complete", color = Color.White, style = MaterialTheme.typography.labelLarge)
+    var menu by remember { mutableStateOf(false) }
+    var filing by remember { mutableStateOf(false) }
+    val state = rememberSwipeToDismissBoxState()
+    LaunchedEffect(state.currentValue) {
+        when (state.currentValue) {
+            SwipeToDismissBoxValue.StartToEnd -> toggle()
+            SwipeToDismissBoxValue.EndToStart -> today()
+            SwipeToDismissBoxValue.Settled -> return@LaunchedEffect
+        }
+        state.snapTo(SwipeToDismissBoxValue.Settled)
+    }
+    Box {
+        SwipeToDismissBox(
+            state = state,
+            backgroundContent = {
+                val left = state.dismissDirection == SwipeToDismissBoxValue.EndToStart
+                Row(
+                    Modifier
+                        .fillMaxSize()
+                        .background(
+                            when {
+                                left -> Theme.colors.accent
+                                closed -> Theme.colors.ink3
+                                else -> Theme.colors.done
+                            },
+                        ).padding(horizontal = 20.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = if (left) Arrangement.End else Arrangement.Start,
+                ) {
+                    val (icon, label) =
+                        when {
+                            left -> Icons.Default.WbSunny to (if (task.today) "Not today" else "Today")
+                            closed -> Icons.AutoMirrored.Filled.Undo to "Reopen"
+                            else -> Icons.Default.Check to "Complete"
+                        }
+                    Icon(icon, null, tint = Color.White)
+                    Spacer(Modifier.width(8.dp))
+                    Text(label, color = Color.White, style = MaterialTheme.typography.labelLarge)
+                }
+            },
+        ) {
+            TaskRowItem(
+                task,
+                onOpen = { actions.openTask(task.id) },
+                onToggle = toggle,
+                showProject = showProject,
+                showStatus = showStatus,
+                caption = caption,
+                onLongClick = { menu = true },
+            )
+        }
+        DropdownMenu(menu, onDismissRequest = { menu = false }) {
+            DropdownMenuItem(
+                text = { Text(if (closed) "Reopen" else "Complete") },
+                onClick = {
+                    menu = false
+                    toggle()
+                },
+            )
+            DropdownMenuItem(
+                text = { Text(if (task.today) "Take off today" else "Do today") },
+                onClick = {
+                    menu = false
+                    today()
+                },
+            )
+            if (inbox) {
+                DropdownMenuItem(
+                    text = { Text("Move to a project") },
+                    onClick = {
+                        menu = false
+                        filing = true
+                    },
+                )
             }
-        },
-    ) {
-        TaskRowItem(
-            task,
-            onOpen = { actions.openTask(task.id) },
-            onToggle = toggle,
-            showProject = showProject,
-            showStatus = showStatus,
-            caption = caption,
-        )
+            DropdownMenuItem(
+                text = { Text("Delete", color = Theme.colors.danger) },
+                onClick = {
+                    menu = false
+                    actions.run(undo = "Deleted") { deleteTask(task.id) }
+                },
+            )
+        }
+    }
+    if (filing) ProjectPicker(task, onDone = { filing = false })
+}
+
+/** Files a task in a project of its own space (or back in the Inbox), dropping an epic of another project. */
+@Composable
+fun ProjectPicker(
+    task: TaskRow,
+    onDone: () -> Unit,
+) {
+    val actions = LocalActions.current
+    val nav by rememberRead { navigation(Session.day()) }
+    val projects = nav?.getOrNull()?.projects.orEmpty().filter { it.team == task.team }
+    PickerDialog(
+        "Move to",
+        listOf(Choice<String?>(null, if (task.team) "No project" else "Inbox")) +
+            projects.map { Choice<String?>(it.id, "  ".repeat(it.depth.toInt()) + it.name) },
+        selected = null,
+        onDismiss = onDone,
+    ) { id ->
+        onDone()
+        val name = projects.firstOrNull { it.id == id }?.name ?: "the Inbox"
+        actions.run(undo = "Moved to $name") {
+            val edits = mutableListOf<TaskEdit>(TaskEdit.Project(id))
+            if (task.epicId != null) edits += TaskEdit.Epic(null)
+            editTask(task.id, edits, Session.day())
+        }
     }
 }
 
@@ -243,6 +350,7 @@ fun TaskList(
     showStatus: Boolean = false,
     header: (@Composable () -> Unit)? = null,
     caption: ((TaskRow) -> String?)? = null,
+    inbox: Boolean = false,
 ) {
     if (rows.isEmpty() && header == null) {
         Message(empty, emptyDetail)
@@ -260,7 +368,7 @@ fun TaskList(
             when (row) {
                 is ListRow.Group -> GroupHeader(row.label, row.color, row.count)
                 is ListRow.Task -> {
-                    SwipeTaskRow(row.task, showProject, showStatus, caption?.invoke(row.task))
+                    SwipeTaskRow(row.task, showProject, showStatus, caption?.invoke(row.task), inbox)
                     HorizontalDivider(Modifier.padding(start = 52.dp), color = Theme.colors.line)
                 }
             }

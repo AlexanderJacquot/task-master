@@ -1,6 +1,7 @@
 package space.solarnexus.taskmaster.ui
 
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -24,10 +25,13 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.automirrored.filled.NoteAdd
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AttachFile
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Photo
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
@@ -55,6 +59,7 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 import space.solarnexus.taskmaster.Attachments
 import space.solarnexus.taskmaster.Session
+import uniffi.taskmaster_mobile.NewNoteInput
 import uniffi.taskmaster_mobile.NewTaskInput
 import uniffi.taskmaster_mobile.Navigation
 import uniffi.taskmaster_mobile.Priority
@@ -124,6 +129,20 @@ private fun TaskDetailBody(
             }
         }
 
+    val photo =
+        rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+            if (uri != null) {
+                val (file, name) = Attachments.copyIn(context, uri)
+                actions.run("Attached $name") {
+                    try {
+                        attachFile(id, file.absolutePath, name)
+                    } finally {
+                        file.delete()
+                    }
+                }
+            }
+        }
+
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 96.dp)) {
         // The title, with the check to complete it.
         Row(Modifier.padding(start = 4.dp, end = 16.dp, top = 8.dp), verticalAlignment = Alignment.Top) {
@@ -140,12 +159,17 @@ private fun TaskDetailBody(
             )
         }
         task.parent?.let { parent ->
-            Text(
-                "Subtask of ${parent.title}",
-                style = MaterialTheme.typography.bodyMedium,
-                color = c.accentText,
-                modifier = Modifier.padding(start = 52.dp, top = 2.dp).clickable { actions.openTask(parent.id) },
-            )
+            Row(Modifier.padding(start = 52.dp, top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    "Subtask of ${parent.title}",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = c.accentText,
+                    modifier = Modifier.weight(1f, fill = false).clickable { actions.openTask(parent.id) },
+                )
+                TextButton(onClick = { actions.run("Made a task of its own") { setParent(id, null) } }) {
+                    Text("Make it a task of its own", style = MaterialTheme.typography.bodySmall)
+                }
+            }
         }
 
         // Fields as chips: each opens its picker.
@@ -176,6 +200,18 @@ private fun TaskDetailBody(
             ) { picker = Picker.Tags }
             if (row.team && nav.team != null) {
                 FieldChip(row.assignee?.let { "@$it" } ?: "Unassigned", c.fill, c.ink2) { picker = Picker.Assignee }
+            }
+        }
+
+        // Due date in one tap, as on the iPhone.
+        Row(Modifier.padding(horizontal = 16.dp).padding(bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            val today = Session.today()
+            for ((label, date) in listOf("Today" to today, "Tomorrow" to today.plusDays(1), "Next week" to today.plusDays(7))) {
+                val iso = date.toString()
+                androidx.compose.material3.SuggestionChip(
+                    onClick = { if (row.dueDate != iso) edit("Due ${friendlyDate(iso)}", TaskEdit.DueDate(iso)) },
+                    label = { Text(label) },
+                )
             }
         }
 
@@ -238,9 +274,15 @@ private fun TaskDetailBody(
             BlockRow(block)
         }
 
+        // Notes written about it.
+        TaskNotes(id)
+
         // Files.
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             SectionLabel("Files", modifier = Modifier.weight(1f))
+            IconButton(onClick = { photo.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }) {
+                Icon(Icons.Default.Photo, "Add a photo", tint = c.ink2)
+            }
             IconButton(onClick = { attach.launch(arrayOf("*/*")) }) { Icon(Icons.Default.AttachFile, "Attach a file", tint = c.ink2) }
         }
         if (task.attachments.isEmpty()) {
@@ -264,6 +306,9 @@ private fun TaskDetailBody(
                         style = MaterialTheme.typography.bodySmall,
                         color = c.ink2,
                     )
+                }
+                IconButton(onClick = { actions.run("Removed ${file.name}") { removeAttachment(file.id) } }) {
+                    Icon(Icons.Default.Close, "Remove ${file.name}", tint = c.ink3)
                 }
             }
         }
@@ -368,7 +413,7 @@ private fun TaskDetailBody(
                 edit("Assignee changed", TaskEdit.Assignee(it))
             }
         }
-        Picker.Plan -> PlanDialog(id) { picker = null }
+        Picker.Plan -> PlanDialog(id, task.estimateMin?.toInt() ?: 60) { picker = null }
         Picker.Delete ->
             AlertDialog(
                 onDismissRequest = { picker = null },
@@ -473,8 +518,9 @@ private fun Activity(id: String) {
 
 /** Plans a block for the task: a start time today or another day, and how long. */
 @Composable
-private fun PlanDialog(
+fun PlanDialog(
     taskId: String,
+    initialMinutes: Int = 60,
     onDismiss: () -> Unit,
 ) {
     val actions = LocalActions.current
@@ -483,7 +529,7 @@ private fun PlanDialog(
     var askTime by remember { mutableStateOf(false) }
     val now = java.time.LocalTime.now()
     var start by remember { mutableStateOf(((now.hour * 60 + now.minute) / 30 + 1) * 30 % (24 * 60)) }
-    var minutes by remember { mutableStateOf(60) }
+    var minutes by remember { mutableStateOf(initialMinutes) }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Plan time") },
@@ -545,3 +591,27 @@ fun size(bytes: Long): String =
         bytes < 1024 * 1024 -> "${bytes / 1024} KB"
         else -> "%.1f MB".format(bytes / 1024.0 / 1024.0)
     }
+
+/** The notes attached to a task, and "New note" to write one on it. */
+@Composable
+private fun TaskNotes(taskId: String) {
+    val actions = LocalActions.current
+    val c = Theme.colors
+    val notes by rememberRead(taskId) { taskNotes(taskId) }
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        SectionLabel("Notes", modifier = Modifier.weight(1f))
+        IconButton(onClick = {
+            actions.quietThen({ createNote(NewNoteInput(title = "", body = "", folderId = null, taskId = taskId)) }) {
+                actions.openNote(it, true)
+            }
+        }) { Icon(Icons.AutoMirrored.Filled.NoteAdd, "New note", tint = c.ink2) }
+    }
+    val list = notes?.getOrNull().orEmpty()
+    if (list.isEmpty()) Text("No notes", color = c.ink3, modifier = Modifier.padding(horizontal = 16.dp))
+    for (note in list) {
+        Column(Modifier.fillMaxWidth().clickable { actions.openNote(note.id, false) }.padding(horizontal = 16.dp, vertical = 10.dp)) {
+            Text(note.title.ifBlank { "Untitled" }, maxLines = 1)
+            if (note.snippet.isNotBlank()) Text(note.snippet, style = MaterialTheme.typography.bodySmall, color = c.ink2, maxLines = 1)
+        }
+    }
+}

@@ -20,6 +20,7 @@ import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -29,8 +30,10 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
+import space.solarnexus.taskmaster.Prefs
 import space.solarnexus.taskmaster.Session
 import space.solarnexus.taskmaster.describe
+import space.solarnexus.taskmaster.quietly
 import uniffi.taskmaster_mobile.Core
 import java.time.Instant
 import java.time.LocalDate
@@ -45,10 +48,16 @@ import java.util.Locale
  */
 class AppActions(
     val session: Session,
+    /** The phone-only settings (dock, search options). */
+    val prefs: Prefs,
     private val snackbar: SnackbarHostState,
     private val scope: CoroutineScope,
     /** Opens a task's page. */
     val openTask: (String) -> Unit,
+    /** Opens a note's page; `edit` opens it in the editor. */
+    val openNote: (String, Boolean) -> Unit = { _, _ -> },
+    /** Goes to a route of the app (a screen, a scope). */
+    val go: (String) -> Unit = {},
 ) {
     /** Runs an edit; `undo` names it in a snackbar with an Undo button. */
     fun run(
@@ -66,6 +75,27 @@ class AppActions(
                 }
             }
         }
+    }
+
+    /** Runs a call off the main thread and says what went wrong, if anything; no undo offered. */
+    fun quiet(body: Core.() -> Unit) {
+        scope.launch { runCatching { session.io(body) }.onFailure { snackbar.showSnackbar(describe(it)) } }
+    }
+
+    /** Runs a call, then [then] with its answer on the main thread; a failure goes to the snackbar. */
+    fun <T> quietThen(
+        body: Core.() -> T,
+        then: (T) -> Unit,
+    ) {
+        scope.launch {
+            runCatching { session.io(body) }.onSuccess(then).onFailure { snackbar.showSnackbar(describe(it)) }
+        }
+    }
+
+    /** Pull to refresh: a sync round now, and the calendar. */
+    suspend fun refresh() {
+        runCatching { session.io { syncNow() } }.onSuccess(session::took)
+        quietly { session.io { refreshCalendar() } }
     }
 
     /** Shows a message in the snackbar. */
@@ -210,3 +240,23 @@ fun duration(minutes: Long): String =
         minutes % 60 == 0L -> "${minutes / 60} h"
         else -> "${minutes / 60} h ${"%02d".format(minutes % 60)}"
     }
+
+/** Pull to refresh, as on the iPhone: a sync round now, and the calendar. */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@Composable
+fun Refreshable(content: @Composable () -> Unit) {
+    val actions = LocalActions.current
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    var refreshing by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+    androidx.compose.material3.pulltorefresh.PullToRefreshBox(
+        isRefreshing = refreshing,
+        onRefresh = {
+            scope.launch {
+                refreshing = true
+                actions.refresh()
+                refreshing = false
+            }
+        },
+        modifier = Modifier.fillMaxSize(),
+    ) { content() }
+}

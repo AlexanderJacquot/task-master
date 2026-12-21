@@ -13,6 +13,9 @@ class TaskMasterApplication : Application() {
     /** The process's session; opening it can fail (a damaged database), so screens check. */
     val session: Result<Session> by lazy { runCatching { Session.open(this) } }
 
+    /** What the person set on this phone only: the dock, the search options. */
+    val prefs: Prefs by lazy { Prefs.open(this) }
+
     @OptIn(FlowPreview::class)
     override fun onCreate() {
         super.onCreate()

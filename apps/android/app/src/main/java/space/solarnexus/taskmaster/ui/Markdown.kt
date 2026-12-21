@@ -1,6 +1,7 @@
 package space.solarnexus.taskmaster.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -25,6 +26,8 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import uniffi.taskmaster_mobile.NoteLink
+import uniffi.taskmaster_mobile.Stage
 
 /** One block of a markdown text, as far as the phone draws it. */
 sealed interface Block {
@@ -32,7 +35,11 @@ sealed interface Block {
 
     data class Paragraph(val text: String) : Block
 
-    data class Item(val marker: String, val text: String, val depth: Int, val checked: Boolean?) : Block
+    /** A list item; [line] is its line in the text, so a tapped checkbox can be rewritten there. */
+    data class Item(val marker: String, val text: String, val depth: Int, val checked: Boolean?, val line: Int = -1) : Block
+
+    /** A file put in the text (`![name](attachment:<id>)`), on a line of its own. */
+    data class Embed(val id: String, val name: String) : Block
 
     data class Quote(val text: String) : Block
 
@@ -43,6 +50,7 @@ sealed interface Block {
 
 private val bullet = Regex("""^(\s*)([-*+]|\d+[.)])\s+(\[( |x|X)]\s+)?(.*)$""")
 private val heading = Regex("""^(#{1,6})\s+(.*)$""")
+private val embed = Regex("""^!\[([^\]]*)]\(attachment:([^)\s]+)\)$""")
 
 /**
  * Splits markdown into blocks: headings, paragraphs, list items (with task boxes), quotes,
@@ -76,6 +84,11 @@ fun parseMarkdown(text: String): List<Block> {
                 flush()
                 out += Block.Rule
             }
+            embed.matches(trimmed) -> {
+                flush()
+                val m = embed.find(trimmed)!!
+                out += Block.Embed(m.groupValues[2], m.groupValues[1])
+            }
             heading.matches(trimmed) -> {
                 flush()
                 val m = heading.find(trimmed)!!
@@ -96,6 +109,7 @@ fun parseMarkdown(text: String): List<Block> {
                         text = m.groupValues[5],
                         depth = m.groupValues[1].length / 2,
                         checked = if (m.groupValues[3].isEmpty()) null else box.equals("x", ignoreCase = true),
+                        line = i,
                     )
             }
             else -> {
@@ -109,9 +123,41 @@ fun parseMarkdown(text: String): List<Block> {
     return out
 }
 
+/** The text with the checkbox on [line] ticked or cleared. */
+fun toggleCheckbox(
+    text: String,
+    line: Int,
+    checked: Boolean,
+): String {
+    val lines = text.replace("\r\n", "\n").split("\n").toMutableList()
+    if (line !in lines.indices) return text
+    lines[line] = lines[line].replaceFirst(Regex("""\[( |x|X)]"""), if (checked) "[x]" else "[ ]")
+    return lines.joinToString("\n")
+}
+
+/** How a link of the app's own reads: a task's live title with its state, a project's name. */
+private fun linkLabel(
+    link: NoteLink?,
+    fallback: String,
+): String {
+    if (link == null) return fallback
+    val mark =
+        when (link.stage) {
+            Stage.DONE, Stage.CANCELLED -> "✓ "
+            Stage.IN_PROGRESS -> "● "
+            null -> ""
+            else -> "○ "
+        }
+    return mark + link.title
+}
+
 /** Bold, italic, inline code, strike-through and links within a line. */
 @Composable
-fun inline(text: String): AnnotatedString {
+fun inline(
+    text: String,
+    links: Map<String, NoteLink> = emptyMap(),
+    onLink: ((String) -> Unit)? = null,
+): AnnotatedString {
     val c = Theme.colors
     return buildAnnotatedString {
         var i = 0
@@ -142,12 +188,15 @@ fun inline(text: String): AnnotatedString {
                 link != null -> {
                     val url = link.groupValues[2]
                     // task: and project: links are the app's own; others open in the browser.
+                    val style = TextLinkStyles(SpanStyle(color = c.accentText))
                     if (url.startsWith("http://") || url.startsWith("https://") || url.startsWith("mailto:")) {
-                        withLink(LinkAnnotation.Url(url, TextLinkStyles(SpanStyle(color = c.accentText)))) {
-                            append(link.groupValues[1])
+                        withLink(LinkAnnotation.Url(url, style)) { append(link.groupValues[1]) }
+                    } else if (onLink != null) {
+                        withLink(LinkAnnotation.Clickable(url, style) { onLink(url) }) {
+                            append(linkLabel(links[url], link.groupValues[1]))
                         }
                     } else {
-                        withStyle(SpanStyle(color = c.accentText)) { append(link.groupValues[1]) }
+                        withStyle(SpanStyle(color = c.accentText)) { append(linkLabel(links[url], link.groupValues[1])) }
                     }
                     i += link.value.length
                 }
@@ -160,11 +209,17 @@ fun inline(text: String): AnnotatedString {
     }
 }
 
-/** A markdown text, drawn block by block. */
+/**
+ * A markdown text, drawn block by block. With [onToggle], checklists can be ticked; with
+ * [onLink], `task:`, `project:` and `attachment:` links open (showing [links]' live titles).
+ */
 @Composable
 fun Markdown(
     text: String,
     modifier: Modifier = Modifier,
+    links: Map<String, NoteLink> = emptyMap(),
+    onLink: ((String) -> Unit)? = null,
+    onToggle: ((line: Int, checked: Boolean) -> Unit)? = null,
 ) {
     val c = Theme.colors
     val type = MaterialTheme.typography
@@ -173,26 +228,34 @@ fun Markdown(
             when (block) {
                 is Block.Heading ->
                     Text(
-                        inline(block.text),
+                        inline(block.text, links, onLink),
                         style = if (block.level <= 1) type.titleLarge else if (block.level == 2) type.titleMedium else type.titleSmall,
                         color = c.ink,
                         modifier = Modifier.padding(top = 6.dp),
                     )
-                is Block.Paragraph -> Text(inline(block.text), style = type.bodyLarge, color = c.ink)
+                is Block.Paragraph -> Text(inline(block.text, links, onLink), style = type.bodyLarge, color = c.ink)
                 is Block.Item ->
                     Row(Modifier.padding(start = 16.dp * block.depth), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        val box = block.checked
                         Text(
-                            when (block.checked) {
+                            when (box) {
                                 true -> "☑"
                                 false -> "☐"
                                 null -> block.marker
                             },
                             style = type.bodyLarge,
-                            color = c.ink2,
-                            modifier = Modifier.width(22.dp),
+                            color = if (box != null && onToggle != null) c.accentText else c.ink2,
+                            modifier =
+                                Modifier.width(22.dp).then(
+                                    if (box != null && onToggle != null) {
+                                        Modifier.clickable { onToggle(block.line, !box) }
+                                    } else {
+                                        Modifier
+                                    },
+                                ),
                         )
                         Text(
-                            inline(block.text),
+                            inline(block.text, links, onLink),
                             style = type.bodyLarge,
                             color = if (block.checked == true) c.ink2 else c.ink,
                             textDecoration = if (block.checked == true) TextDecoration.LineThrough else null,
@@ -200,7 +263,7 @@ fun Markdown(
                     }
                 is Block.Quote ->
                     Text(
-                        inline(block.text),
+                        inline(block.text, links, onLink),
                         style = type.bodyLarge,
                         color = c.ink2,
                         fontStyle = FontStyle.Italic,
@@ -215,6 +278,17 @@ fun Markdown(
                         modifier = Modifier.fillMaxWidth().background(c.fill, RoundedCornerShape(8.dp)).padding(10.dp),
                     )
                 Block.Rule -> HorizontalDivider(color = c.line, modifier = Modifier.padding(vertical = 6.dp))
+                is Block.Embed ->
+                    Text(
+                        "📎 " + block.name.ifBlank { "File" },
+                        style = type.bodyMedium,
+                        color = c.accentText,
+                        modifier =
+                            Modifier
+                                .background(c.fill, RoundedCornerShape(8.dp))
+                                .clickable(enabled = onLink != null) { onLink?.invoke("attachment:${block.id}") }
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                    )
             }
         }
     }

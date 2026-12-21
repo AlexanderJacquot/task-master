@@ -27,11 +27,11 @@ class MarkdownTest {
             listOf(
                 Block.Heading(1, "Title"),
                 Block.Paragraph("First line joined line"),
-                Block.Item("•", "one", 0, null),
-                Block.Item("•", "nested", 1, null),
-                Block.Item("1.", "numbered", 0, null),
-                Block.Item("•", "done", 0, true),
-                Block.Item("•", "open", 0, false),
+                Block.Item("•", "one", 0, null, 4),
+                Block.Item("•", "nested", 1, null, 5),
+                Block.Item("1.", "numbered", 0, null, 6),
+                Block.Item("•", "done", 0, true, 7),
+                Block.Item("•", "open", 0, false, 8),
                 Block.Quote("quoted"),
                 Block.Rule,
                 Block.Code("let x = 1"),
@@ -44,6 +44,15 @@ class MarkdownTest {
     fun keepsWindowsLineEndingsAndBlankText() {
         assertEquals(listOf(Block.Paragraph("a b")), parseMarkdown("a\r\nb"))
         assertEquals(emptyList<Block>(), parseMarkdown("\n\n"))
+    }
+
+    @Test
+    fun embedsAndCheckboxToggles() {
+        assertEquals(listOf(Block.Embed("abc", "photo.jpg")), parseMarkdown("![photo.jpg](attachment:abc)"))
+        val text = "- [ ] milk\n- [x] bread"
+        assertEquals("- [x] milk\n- [x] bread", toggleCheckbox(text, 0, true))
+        assertEquals("- [ ] milk\n- [ ] bread", toggleCheckbox(text, 1, false))
+        assertEquals(text, toggleCheckbox(text, 9, true))
     }
 
     @Test

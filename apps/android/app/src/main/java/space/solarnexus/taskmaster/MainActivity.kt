@@ -19,6 +19,27 @@ sealed interface Link {
 
     /** The identity provider sent the sign-in back. */
     data class SignedIn(val url: String) : Link
+
+    /** A screen of the app: a dock item's key ("today", "inbox", "plan") or a route. */
+    data class Place(val place: String) : Link
+
+    companion object {
+        /**
+         * Reads a `taskmaster://` link, the same as the iPhone's: `task/<id>`, `inbox`,
+         * `today`, `day` (the plan). The sign-in return is `oidc/callback`.
+         */
+        fun parse(uri: android.net.Uri): Link? {
+            if (uri.scheme != "taskmaster") return null
+            return when (uri.host) {
+                "oidc" -> SignedIn(uri.toString())
+                "task" -> uri.pathSegments.firstOrNull()?.let(::Task)
+                "inbox" -> Place("inbox")
+                "today" -> Place("today")
+                "day" -> Place("plan")
+                else -> null
+            }
+        }
+    }
 }
 
 class MainActivity : ComponentActivity() {
@@ -33,7 +54,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             TaskMasterTheme {
                 session.fold(
-                    onSuccess = { App(it, links) },
+                    onSuccess = { App(it, taskMaster.prefs, links) },
                     onFailure = { Message("The database could not be opened", describe(it)) },
                 )
             }
@@ -52,8 +73,7 @@ class MainActivity : ComponentActivity() {
                 intent.action == Intent.ACTION_SEND ->
                     listOfNotNull(intent.getStringExtra(Intent.EXTRA_SUBJECT), intent.getStringExtra(Intent.EXTRA_TEXT))
                         .joinToString(" ").trim().takeIf { it.isNotEmpty() }?.let { Link.Capture(it) }
-                intent.action == Intent.ACTION_VIEW && intent.data?.scheme == "taskmaster" ->
-                    Link.SignedIn(intent.dataString!!)
+                intent.action == Intent.ACTION_VIEW && intent.data != null -> Link.parse(intent.data!!)
                 intent.hasExtra(Reminders.EXTRA_TASK) -> Link.Task(intent.getStringExtra(Reminders.EXTRA_TASK)!!)
                 else -> null
             }

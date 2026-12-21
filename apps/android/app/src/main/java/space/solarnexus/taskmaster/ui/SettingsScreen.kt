@@ -3,18 +3,29 @@ package space.solarnexus.taskmaster.ui
 import android.content.Intent
 import android.net.Uri
 import androidx.browser.customtabs.CustomTabsIntent
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.AddCircleOutline
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.RemoveCircleOutline
 import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -36,6 +47,9 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 import space.solarnexus.taskmaster.BuildConfig
+import space.solarnexus.taskmaster.DockItem
+import space.solarnexus.taskmaster.Prefs
+import space.solarnexus.taskmaster.Session
 import space.solarnexus.taskmaster.SignInFlow
 import space.solarnexus.taskmaster.Updater
 import space.solarnexus.taskmaster.describe
@@ -45,11 +59,36 @@ import uniffi.taskmaster_mobile.SyncStatus
 import uniffi.taskmaster_mobile.UpdateNeeded
 import uniffi.taskmaster_mobile.coreVersion
 
-/** Sync with a server (step by step), updates of the app, and its versions. */
+/**
+ * The phone's settings: sync (its own screen), the dock (the bottom bar's buttons), updates
+ * of the app, and its versions.
+ */
 @Composable
-fun SettingsScreen() {
+fun SettingsScreen(openSync: () -> Unit) {
+    val status by LocalActions.current.session.syncStatus.collectAsState()
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 48.dp)) {
-        SyncSection()
+        SectionLabel("Sync")
+        Row(
+            Modifier.fillMaxWidth().clickable(onClick = openSync).padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(if (status.configured) status.url else "Not set up", style = MaterialTheme.typography.bodyLarge)
+                Text(
+                    when {
+                        !status.joined -> "Sync this phone with your task-master server"
+                        status.syncing -> "Syncing"
+                        status.lastError != null -> "Last round failed"
+                        else -> status.lastSyncAt?.let { "Up to date · ${ago(it)}" } ?: "Up to date"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Theme.colors.ink2,
+                )
+            }
+            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = Theme.colors.ink3)
+        }
+        HorizontalDivider(Modifier.padding(vertical = 16.dp), color = Theme.colors.line)
+        DockSection()
         HorizontalDivider(Modifier.padding(vertical = 16.dp), color = Theme.colors.line)
         UpdateSection()
         HorizontalDivider(Modifier.padding(vertical = 16.dp), color = Theme.colors.line)
@@ -61,6 +100,95 @@ fun SettingsScreen() {
             modifier = Modifier.padding(horizontal = 16.dp),
         )
     }
+}
+
+/** The sync steps on a screen of their own (from the sync button and Settings). */
+@Composable
+fun SyncScreen() {
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 48.dp)) { SyncSection() }
+}
+
+/**
+ * The dock: the bottom bar's buttons, in order. Up to five; Browse always stays, since
+ * everything not in the dock is reached from it. Projects can be pinned.
+ */
+@Composable
+private fun DockSection() {
+    val prefs = LocalActions.current.prefs
+    val dock by prefs.dock.collectAsState()
+    val nav by rememberRead { navigation(Session.day()) }
+    val projects = nav?.getOrNull()?.projects.orEmpty()
+    val c = Theme.colors
+    SectionLabel("Dock", "up to ${Prefs.MAX_ITEMS} · Browse stays")
+    dock.forEachIndexed { i, item ->
+        DockRow(item.icon(), item.title(nav?.getOrNull())) {
+            IconButton(onClick = { prefs.move(i, -1) }, enabled = i > 0) { Icon(Icons.Default.KeyboardArrowUp, "Move up") }
+            IconButton(onClick = { prefs.move(i, 1) }, enabled = i < dock.size - 1) {
+                Icon(Icons.Default.KeyboardArrowDown, "Move down")
+            }
+            IconButton(onClick = { prefs.remove(item) }, enabled = item != DockItem.Browse) {
+                Icon(Icons.Default.RemoveCircleOutline, "Remove from the dock", tint = if (item != DockItem.Browse) c.danger else c.ink3)
+            }
+        }
+    }
+    val screens = DockItem.screens.filter { it !in dock }
+    if (screens.isNotEmpty()) {
+        SectionLabel("Screens")
+        screens.forEach { item ->
+            DockRow(item.icon(), item.title(null)) {
+                IconButton(onClick = { prefs.add(item) }, enabled = dock.size < Prefs.MAX_ITEMS) {
+                    Icon(Icons.Default.AddCircleOutline, "Add to the dock")
+                }
+            }
+        }
+    }
+    SectionLabel("Projects")
+    val pinnable = projects.filter { p -> dock.none { it is DockItem.Project && it.id == p.id } }
+    if (projects.isEmpty()) {
+        Hint16("No projects yet")
+    } else if (pinnable.isEmpty()) {
+        Hint16("Every project is in the dock")
+    }
+    pinnable.forEach { p ->
+        DockRow(null, p.name, dot = c.project(p.color), indent = p.depth.toInt()) {
+            IconButton(onClick = { prefs.add(DockItem.Project(p.id)) }, enabled = dock.size < Prefs.MAX_ITEMS) {
+                Icon(Icons.Default.AddCircleOutline, "Pin to the dock")
+            }
+        }
+    }
+    if (dock.size >= Prefs.MAX_ITEMS) Hint16("The dock is full: take a button out to add another.")
+    if (!prefs.isStandard) {
+        TextButton(onClick = { prefs.reset() }, modifier = Modifier.padding(horizontal = 8.dp)) { Text("Reset the dock") }
+    }
+}
+
+@Composable
+private fun DockRow(
+    icon: androidx.compose.ui.graphics.vector.ImageVector?,
+    title: String,
+    dot: androidx.compose.ui.graphics.Color? = null,
+    indent: Int = 0,
+    buttons: @Composable () -> Unit,
+) {
+    Row(
+        Modifier.fillMaxWidth().padding(start = 16.dp + 16.dp * indent, end = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        if (icon != null) Icon(icon, null, tint = Theme.colors.ink2)
+        if (dot != null) {
+            androidx.compose.foundation.layout.Box(
+                Modifier.size(10.dp).background(dot, androidx.compose.foundation.shape.CircleShape),
+            )
+        }
+        Text(title, modifier = Modifier.weight(1f), maxLines = 1)
+        buttons()
+    }
+}
+
+@Composable
+private fun Hint16(text: String) {
+    Text(text, style = MaterialTheme.typography.bodySmall, color = Theme.colors.ink2, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
 }
 
 private enum class Step { Address, Token, SignIn, Join, Syncing }
@@ -75,7 +203,7 @@ private fun SyncStatus.step(): Step =
     }
 
 @Composable
-private fun SyncSection() {
+fun SyncSection() {
     val actions = LocalActions.current
     val session = actions.session
     val context = LocalContext.current
