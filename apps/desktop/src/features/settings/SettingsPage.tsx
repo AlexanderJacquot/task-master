@@ -1,4 +1,4 @@
-import { useNavigate, useRouterState } from "@tanstack/react-router";
+import { useNavigate, useRouterState, useSearch } from "@tanstack/react-router";
 import { open, save } from "@tauri-apps/plugin-dialog";
 // Database, Info, Keyboard, Link2, PanelLeft and Plug have no glyph in the app's icon set yet.
 import { Database, HardDrive, Info, Keyboard, Link2, PanelLeft, Plug } from "lucide-react";
@@ -24,6 +24,7 @@ import { useOrnaments } from "../../lib/ornaments";
 import { loadOpenOnDoubleClick, saveOpenOnDoubleClick } from "../../lib/roadmapPrefs";
 import { settingsApi } from "../../lib/settingsApi";
 import { loadSoundsOn, playSound, saveSoundsOn } from "../../lib/sounds";
+import { projectHasCustomSteps, statusesForProject } from "../../lib/statuses";
 import {
   loadMedieval,
   loadTheme,
@@ -47,7 +48,15 @@ import {
   WEATHERING_LABELS,
   type Weathering,
 } from "../../lib/weathering";
-import { createStatus, deleteStatus, moveStatus, updateStatus } from "../../store/actions";
+import {
+  createProject,
+  createStatus,
+  customizeProjectWorkflow,
+  deleteStatus,
+  moveStatus,
+  resetProjectWorkflow,
+  updateStatus,
+} from "../../store/actions";
 import { useStoreState, useTaskStore } from "../../store/context";
 import { PROJECT_COLORS } from "../organize/projectColors";
 import { HeaderButton } from "../shell/ViewPage";
@@ -180,33 +189,85 @@ function StatusRow({ status, first, last }: { status: Status; first: boolean; la
 function Workflow() {
   const store = useTaskStore();
   const statuses = useStoreState((s) => s.statuses);
+  const projects = useStoreState((s) => s.projects);
+  const search = useSearch({ strict: false }) as { project?: string };
+  const [selectedProjectId, setSelectedProjectId] = useState<string>(
+    search.project && projects[search.project] ? search.project : "",
+  );
   const [adding, setAdding] = useState(false);
+
+  const projectList = Object.values(projects)
+    .filter((p) => p.deleted_at === null && p.archived_at === null)
+    .sort((a, b) => a.name.localeCompare(b.name));
+  const activeProject = selectedProjectId ? projects[selectedProjectId] : undefined;
+  const isCustom = activeProject ? projectHasCustomSteps(statuses, activeProject.id) : false;
+  const displayed = activeProject
+    ? statusesForProject(statuses, activeProject.id)
+    : statuses.filter((s) => !s.project_id && s.deleted_at === null);
+
   return (
     <Section
       title="Workflow"
-      hint="Board columns, left to right. A column holding tasks cannot be deleted or change category; the app keeps at least one To do and one Done column. Undo works here too."
+      hint="Board columns, left to right. Use the global default workflow or customize board steps for a specific project. A column holding tasks cannot be deleted or change category; each workflow keeps at least one To do and one Done column. Undo works here too."
     >
+      <div className="flex flex-wrap items-center gap-2 pb-1">
+        <span className="text-xs text-ink-3">Scope</span>
+        <Select
+          aria-label="Workflow scope"
+          value={activeProject ? activeProject.id : ""}
+          onValueChange={(id) => {
+            setSelectedProjectId(id);
+            setAdding(false);
+          }}
+          className="w-60 border-line-strong text-sm"
+          options={[
+            { value: "", label: "Global (default)" },
+            ...projectList.map((p) => ({
+              value: p.id,
+              label: projectHasCustomSteps(statuses, p.id) ? `${p.name} (custom)` : p.name,
+              icon: <Dot color={p.color} />,
+            })),
+          ]}
+        />
+        {activeProject && !isCustom && (
+          <HeaderButton onClick={() => void customizeProjectWorkflow(store, activeProject.id)}>
+            Customize steps for {activeProject.name}
+          </HeaderButton>
+        )}
+        {activeProject && isCustom && (
+          <HeaderButton onClick={() => void resetProjectWorkflow(store, activeProject.id)}>
+            Use global workflow
+          </HeaderButton>
+        )}
+      </div>
+      {activeProject && !isCustom && (
+        <p className="text-xs text-ink-3">
+          {activeProject.name} currently uses the global workflow shown below. Click “Customize
+          steps” to give it its own columns.
+        </p>
+      )}
       <ol className="flex flex-col gap-1.5">
-        {statuses.map((s, i) => (
-          <StatusRow key={s.id} status={s} first={i === 0} last={i === statuses.length - 1} />
+        {displayed.map((s, i) => (
+          <StatusRow key={s.id} status={s} first={i === 0} last={i === displayed.length - 1} />
         ))}
       </ol>
-      {adding ? (
-        <InlineInput
-          initial=""
-          placeholder="Column name, e.g. Review"
-          className="w-64"
-          onCommit={(name) => {
-            setAdding(false);
-            void createStatus(store, name, "in_progress");
-          }}
-          onCancel={() => setAdding(false)}
-        />
-      ) : (
-        <div>
-          <HeaderButton onClick={() => setAdding(true)}>Add column</HeaderButton>
-        </div>
-      )}
+      {(!activeProject || isCustom) &&
+        (adding ? (
+          <InlineInput
+            initial=""
+            placeholder="Column name, e.g. Review"
+            className="w-64"
+            onCommit={(name) => {
+              setAdding(false);
+              void createStatus(store, name, "in_progress", activeProject?.id ?? null);
+            }}
+            onCancel={() => setAdding(false)}
+          />
+        ) : (
+          <div>
+            <HeaderButton onClick={() => setAdding(true)}>Add column</HeaderButton>
+          </div>
+        ))}
     </Section>
   );
 }
@@ -321,6 +382,7 @@ function PaperSounds({ dark }: { dark: boolean }) {
 }
 
 function AddingTasks() {
+  const store = useTaskStore();
   const [open, setOpen] = useState(loadOpenInPanel);
   const [projectId, setProjectId] = useState(loadDefaultProject);
   const projects = useStoreState((s) => s.projects);
@@ -350,6 +412,18 @@ function AddingTasks() {
             const id = value || null;
             setProjectId(id);
             saveDefaultProject(id);
+          }}
+          create={{
+            label: "New project…",
+            placeholder: "Project name",
+            onCreate: async (name) => {
+              const id = await createProject(store, name);
+              if (id) {
+                setProjectId(id);
+                saveDefaultProject(id);
+              }
+              return id;
+            },
           }}
           className="w-56 border-line"
           options={[

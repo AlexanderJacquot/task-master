@@ -1001,6 +1001,7 @@ async fn reporting_done_moves_the_task_to_the_picked_status() {
         .execute(Command::CreateStatus {
             status: NewStatus {
                 id: None,
+                project_id: None,
                 name: "To check".into(),
                 category: StatusCategory::Todo,
                 color: None,

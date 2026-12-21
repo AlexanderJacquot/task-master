@@ -6,7 +6,15 @@ import { isoDate } from "../../lib/dates";
 import { loadOpenOnDoubleClick } from "../../lib/roadmapPrefs";
 import type { RoadmapImage, View } from "../../lib/types";
 import { FILTER_NONE } from "../../lib/views";
-import { createView, deleteView, updateEpic, updateTask, updateView } from "../../store/actions";
+import {
+  createProject,
+  createTag,
+  createView,
+  deleteView,
+  updateEpic,
+  updateTask,
+  updateView,
+} from "../../store/actions";
 import { useStoreState, useTaskStore } from "../../store/context";
 import { type Completion, closedTaskIds } from "../lineage/graph";
 import { EditableTitle } from "../shell/EditableTitle";
@@ -55,10 +63,16 @@ export function SavedRoadmapPage({ view }: { view: View }) {
  */
 export function RoadmapPage({
   epic: epicParam,
+  projectId,
+  embedded = false,
   view,
   onRevert,
 }: {
   epic?: string;
+  /** When inside a project view: locks the roadmap to this project's epics. */
+  projectId?: string;
+  /** Compact header for embedding inside a project view (no duplicate page title). */
+  embedded?: boolean;
   view?: View;
   onRevert?: () => void;
 } = {}) {
@@ -75,11 +89,23 @@ export function RoadmapPage({
   const level: Level = epicId ? "tasks" : "epics";
   const epic = epicId ? epics[epicId] : undefined;
   const savedFilter = useMemo(() => (view ? filterOf(view.spec) : null), [view]);
-  const [filter, setFilter] = useState<RoadmapFilter>(() => savedFilter ?? loadFilter(level));
+  const [filter, setFilter] = useState<RoadmapFilter>(() => {
+    const base = savedFilter ?? loadFilter(level);
+    return projectId ? { ...base, projects: [projectId], group: "none" } : base;
+  });
+  // Keep the effective filter locked to the project when embedded in a project view.
+  const effectiveFilter = useMemo(
+    () =>
+      projectId && level === "epics"
+        ? { ...filter, projects: [projectId], group: "none" as const }
+        : filter,
+    [filter, projectId, level],
+  );
   // The newest filter, for zoom events that arrive faster than the page renders.
-  const filterRef = useRef(filter);
-  filterRef.current = filter;
-  const [dayWidth, setDayWidth] = useState(() => loadDayWidth(view?.id ?? level, filter.zoom));
+  const filterRef = useRef(effectiveFilter);
+  filterRef.current = effectiveFilter;
+  const scaleKey = view?.id ?? (projectId ? `project:${projectId}` : level);
+  const [dayWidth, setDayWidth] = useState(() => loadDayWidth(scaleKey, effectiveFilter.zoom));
   // One height for the roadmap and every epic's timeline; a saved view keeps its own.
   const rowHeightKey = view?.id ?? PAGES_ROW_HEIGHT;
   const [rowHeight, setRowHeight] = useState(() => loadRowHeight(rowHeightKey));
@@ -110,21 +136,21 @@ export function RoadmapPage({
         epics,
         closed,
         cancelled,
-        filter,
+        filter: effectiveFilter,
         starts: layout.starts,
       }),
-    [level, epicId, all, tasks, epics, closed, cancelled, filter, layout.starts],
+    [level, epicId, all, tasks, epics, closed, cancelled, effectiveFilter, layout.starts],
   );
   const collapsed = useMemo(() => new Set(layout.collapsed), [layout.collapsed]);
   const rows = useMemo(
     () =>
       rowsOf(
         items,
-        level === "epics" && filter.group === "project" ? projects : null,
+        level === "epics" && effectiveFilter.group === "project" ? projects : null,
         "No project",
         collapsed,
       ),
-    [items, level, filter.group, projects, collapsed],
+    [items, level, effectiveFilter.group, projects, collapsed],
   );
   const links = useMemo(() => linksOf(items), [items]);
   const deadlineDate = level === "tasks" ? (epic?.target_date ?? null) : null;
@@ -136,8 +162,8 @@ export function RoadmapPage({
     const dates: string[] = [];
     for (const item of items) if (item.bar) dates.push(item.bar.start, item.bar.end);
     if (deadlineDate) dates.push(deadlineDate);
-    return rangeOf(dates, today, filter.zoom);
-  }, [items, deadlineDate, today, filter.zoom]);
+    return rangeOf(dates, today, effectiveFilter.zoom);
+  }, [items, deadlineDate, today, effectiveFilter.zoom]);
   const scheduled = items.filter((item) => item.bar).length;
   const late = links.filter((link) => link.late).length;
   const pastDeadline = deadlineDate
@@ -150,12 +176,12 @@ export function RoadmapPage({
     const value = { ...filterRef.current, ...next };
     filterRef.current = value;
     setFilter(value);
-    if (!view) saveFilter(level, value);
+    if (!view && !projectId) saveFilter(level, value);
   }
   /** A zoom: the timescale follows the width of a day. */
   function changeDayWidth(width: number) {
     setDayWidth(width);
-    saveDayWidth(view?.id ?? level, width);
+    saveDayWidth(scaleKey, width);
     const zoom = zoomFor(width);
     if (zoom !== filterRef.current.zoom) changeFilter({ zoom });
   }
@@ -230,7 +256,7 @@ export function RoadmapPage({
 
   function currentSpec() {
     const shown = new Set(items.flatMap((item) => (item.bar ? [item.id] : [])));
-    return roadmapSpec(filter, layout, shown, epicId);
+    return roadmapSpec(effectiveFilter, layout, shown, epicId);
   }
   async function saveAsView(name: string) {
     setSavingAs(false);
@@ -267,9 +293,9 @@ export function RoadmapPage({
     return roadmapImage({
       level,
       epic,
-      viewName: view?.name ?? null,
+      viewName: view?.name ?? (projectId ? (projects[projectId]?.name ?? null) : null),
       items,
-      filter,
+      filter: effectiveFilter,
       collapsed,
       projects,
       today,
@@ -292,156 +318,173 @@ export function RoadmapPage({
       </div>
     );
 
+  const actionButtons = (
+    <>
+      {epic && (
+        <Button
+          size="sm"
+          onClick={() => void navigate({ to: "/epic/$epicId", params: { epicId: epic.id } })}
+        >
+          Epic page
+        </Button>
+      )}
+      <Button size="sm" onClick={() => setTodaySeq((n) => n + 1)}>
+        Today
+      </Button>
+      <ExportImageMenu
+        build={exportedImage}
+        today={today}
+        disabled={scheduled === 0}
+        onDone={(message) => {
+          setError("");
+          setNotice(message);
+        }}
+        onError={(message) => {
+          setNotice("");
+          setError(message);
+        }}
+      />
+      {view ? (
+        <>
+          {dirty && (
+            <>
+              <Button size="sm" onClick={onRevert}>
+                Revert
+              </Button>
+              <Button size="sm" variant="primary" onClick={() => void saveView()}>
+                Save view
+              </Button>
+            </>
+          )}
+          <Button size="sm" onClick={() => void removeView()}>
+            Delete view
+          </Button>
+        </>
+      ) : savingAs ? (
+        <InlineInput
+          initial=""
+          autoFocus
+          placeholder="Name of the new view"
+          onCommit={(name) => void saveAsView(name)}
+          onCancel={() => setSavingAs(false)}
+        />
+      ) : (
+        <Button
+          size="sm"
+          title="Keep these filters, the timescale and where bars start as a saved view"
+          onClick={() => setSavingAs(true)}
+        >
+          <Bookmark size={14} />
+          Save as view
+        </Button>
+      )}
+    </>
+  );
+
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <header className="border-b border-line px-6 py-3">
-        <div className="flex items-center gap-3">
-          <RoadmapIcon size={24} className="shrink-0 text-rubric" />
-          {level === "tasks" && !view && (
-            <Link
-              to="/roadmap"
-              search={{}}
-              className={cx("shrink-0 font-display text-xl text-ink-3 hover:text-ink", FOCUS)}
-            >
-              Roadmap /
-            </Link>
-          )}
-          {view ? (
-            <h1 className="min-w-0 font-display text-3xl text-ink">
-              <EditableTitle
-                value={view.name}
-                placeholder="View name"
-                onRename={(name) => void updateView(store, view.id, [{ name }])}
-              />
-            </h1>
-          ) : (
-            <h1 className="min-w-0 truncate font-display text-3xl text-ink">
-              {epic ? epic.name : "Roadmap"}
-            </h1>
-          )}
-          <div className="ml-auto flex shrink-0 items-center gap-2">
-            {epic && (
-              <Button
-                size="sm"
-                onClick={() => void navigate({ to: "/epic/$epicId", params: { epicId: epic.id } })}
-              >
-                Epic page
-              </Button>
-            )}
-            <Button size="sm" onClick={() => setTodaySeq((n) => n + 1)}>
-              Today
-            </Button>
-            <ExportImageMenu
-              build={exportedImage}
-              today={today}
-              disabled={scheduled === 0}
-              onDone={(message) => {
-                setError("");
-                setNotice(message);
-              }}
-              onError={(message) => {
-                setNotice("");
-                setError(message);
-              }}
-            />
-            {view ? (
-              <>
-                {dirty && (
-                  <>
-                    <Button size="sm" onClick={onRevert}>
-                      Revert
-                    </Button>
-                    <Button size="sm" variant="primary" onClick={() => void saveView()}>
-                      Save view
-                    </Button>
-                  </>
-                )}
-                <Button size="sm" onClick={() => void removeView()}>
-                  Delete view
-                </Button>
-              </>
-            ) : savingAs ? (
-              <InlineInput
-                initial=""
-                autoFocus
-                placeholder="Name of the new view"
-                onCommit={(name) => void saveAsView(name)}
-                onCancel={() => setSavingAs(false)}
-              />
-            ) : (
-              <Button
-                size="sm"
-                title="Keep these filters, the timescale and where bars start as a saved view"
-                onClick={() => setSavingAs(true)}
-              >
-                <Bookmark size={14} />
-                Save as view
-              </Button>
-            )}
-          </div>
-        </div>
-        <p className="mt-2 text-sm text-ink-3">
-          {level === "epics"
-            ? `Epics across projects. A bar ends on the epic's target date: drag it to move, drag an end to resize, or drag across an empty row to schedule an epic. Open an epic (its name${openOnDoubleClick ? ", or double-click its bar" : ""}) to line up its tasks.`
-            : `${view && epic ? `The tasks of ${epic.name}. ` : ""}A bar ends on the task's due date${openOnDoubleClick ? " (double-click it to open the task)" : ""}; the dashed line is the epic's target date.`}
-          {" Ctrl+scroll or pinch over the timeline to zoom."}
-          {view && " Dates change at once; the rest stays a draft until you save the view."}
-        </p>
-        <div className="mt-2 flex flex-wrap items-center gap-3">
+      <header className={cx("border-b border-line", embedded ? "px-10 py-2" : "px-6 py-3")}>
+        {!embedded && (
+          <>
+            <div className="flex items-center gap-3">
+              <RoadmapIcon size={24} className="shrink-0 text-rubric" />
+              {level === "tasks" && !view && (
+                <Link
+                  to="/roadmap"
+                  search={{}}
+                  className={cx("shrink-0 font-display text-xl text-ink-3 hover:text-ink", FOCUS)}
+                >
+                  Roadmap /
+                </Link>
+              )}
+              {view ? (
+                <h1 className="min-w-0 font-display text-3xl text-ink">
+                  <EditableTitle
+                    value={view.name}
+                    placeholder="View name"
+                    onRename={(name) => void updateView(store, view.id, [{ name }])}
+                  />
+                </h1>
+              ) : (
+                <h1 className="min-w-0 truncate font-display text-3xl text-ink">
+                  {epic ? epic.name : "Roadmap"}
+                </h1>
+              )}
+              <div className="ml-auto flex shrink-0 items-center gap-2">{actionButtons}</div>
+            </div>
+            <p className="mt-2 text-sm text-ink-3">
+              {level === "epics"
+                ? `Epics across projects. A bar ends on the epic's target date: drag it to move, drag an end to resize, or drag across an empty row to schedule an epic. Open an epic (its name${openOnDoubleClick ? ", or double-click its bar" : ""}) to line up its tasks.`
+                : `${view && epic ? `The tasks of ${epic.name}. ` : ""}A bar ends on the task's due date${openOnDoubleClick ? " (double-click it to open the task)" : ""}; the dashed line is the epic's target date.`}
+              {" Ctrl+scroll or pinch over the timeline to zoom."}
+              {view && " Dates change at once; the rest stays a draft until you save the view."}
+            </p>
+          </>
+        )}
+        <div className={cx("flex flex-wrap items-center gap-3", !embedded && "mt-2")}>
           {level === "epics" ? (
             <>
-              <MultiPick
-                label="Projects"
-                ariaLabel="Filter roadmap by project"
-                options={[
-                  { value: FILTER_NONE, label: "No project" },
-                  ...Object.values(projects)
-                    .filter((p) => !p.archived_at)
-                    .sort((a, b) => a.name.localeCompare(b.name))
-                    .map((p) => ({ value: p.id, label: p.name, color: p.color })),
-                ]}
-                selected={filter.projects}
-                onChange={(next) => changeFilter({ projects: next })}
-              />
+              {!projectId && (
+                <MultiPick
+                  label="Projects"
+                  ariaLabel="Filter roadmap by project"
+                  createLabel="project"
+                  onCreate={(name) => createProject(store, name)}
+                  options={[
+                    { value: FILTER_NONE, label: "No project" },
+                    ...Object.values(projects)
+                      .filter((p) => !p.archived_at)
+                      .sort((a, b) => a.name.localeCompare(b.name))
+                      .map((p) => ({ value: p.id, label: p.name, color: p.color })),
+                  ]}
+                  selected={effectiveFilter.projects}
+                  onChange={(next) => changeFilter({ projects: next })}
+                />
+              )}
               <Select<Completion>
                 aria-label="Filter roadmap by state"
                 className={cx(control, FOCUS)}
-                value={filter.completion === "ready" ? "open" : filter.completion}
+                value={effectiveFilter.completion === "ready" ? "open" : effectiveFilter.completion}
                 onValueChange={(value) => changeFilter({ completion: value })}
                 options={[
                   { value: "open", label: "Active epics" },
                   { value: "all", label: "Active, done and dropped" },
                 ]}
               />
-              <Select<Group>
-                aria-label="Group roadmap"
-                className={cx(control, FOCUS)}
-                value={filter.group}
-                onValueChange={(value) => changeFilter({ group: value })}
-                options={[
-                  { value: "project", label: "By project" },
-                  { value: "none", label: "No groups" },
-                ]}
-              />
+              {!projectId && (
+                <Select<Group>
+                  aria-label="Group roadmap"
+                  className={cx(control, FOCUS)}
+                  value={effectiveFilter.group}
+                  onValueChange={(value) => changeFilter({ group: value })}
+                  options={[
+                    { value: "project", label: "By project" },
+                    { value: "none", label: "No groups" },
+                  ]}
+                />
+              )}
             </>
           ) : (
             <>
               <MultiPick
                 label="Tags"
                 ariaLabel="Filter timeline by tag"
+                createLabel="tag"
+                disallowSpaces
+                onCreate={(name) => createTag(store, name)}
                 options={[
                   { value: FILTER_NONE, label: "No tag" },
                   ...Object.values(tags)
                     .sort((a, b) => a.name.localeCompare(b.name))
                     .map((t) => ({ value: t.id, label: `#${t.name}`, color: t.color })),
                 ]}
-                selected={filter.tags}
+                selected={effectiveFilter.tags}
                 onChange={(next) => changeFilter({ tags: next })}
               />
               <Select<Completion>
                 aria-label="Filter timeline by completion"
                 className={cx(control, FOCUS)}
-                value={filter.completion}
+                value={effectiveFilter.completion}
                 onValueChange={(value) => changeFilter({ completion: value })}
                 options={[
                   { value: "open", label: "Open only" },
@@ -454,7 +497,7 @@ export function RoadmapPage({
           <label className="flex items-center gap-2 text-sm text-ink-2">
             <input
               type="checkbox"
-              checked={filter.unscheduled}
+              checked={effectiveFilter.unscheduled}
               onChange={(e) => changeFilter({ unscheduled: e.target.checked })}
             />
             {level === "epics" ? "Epics without a target date" : "Unscheduled tasks"}
@@ -463,7 +506,7 @@ export function RoadmapPage({
             <label className="flex items-center gap-2 text-sm text-ink-2">
               <input
                 type="checkbox"
-                checked={filter.subtasks}
+                checked={effectiveFilter.subtasks}
                 onChange={(e) => changeFilter({ subtasks: e.target.checked })}
               />
               Show subtasks
@@ -486,6 +529,9 @@ export function RoadmapPage({
               </span>
             )}
           </span>
+          {embedded && (
+            <div className="ml-auto flex shrink-0 items-center gap-2">{actionButtons}</div>
+          )}
         </div>
       </header>
       {error && (

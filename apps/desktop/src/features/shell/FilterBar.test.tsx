@@ -55,3 +55,21 @@ it("omits the search box when there are no options", () => {
   expect(screen.queryByRole("textbox")).toBeNull();
   expect(screen.getByText("Nothing yet")).toBeTruthy();
 });
+
+it("offers an Unselect all button when items are selected", () => {
+  const onChange = vi.fn();
+  render(
+    <MultiPick label="Status" options={options} selected={["todo", "done"]} onChange={onChange} />,
+  );
+
+  fireEvent.click(screen.getByRole("button", { name: "Filter by status" }));
+  fireEvent.click(screen.getByRole("button", { name: "Unselect all" }));
+  expect(onChange).toHaveBeenCalledWith([]);
+});
+
+it("hides Unselect all when nothing is selected", () => {
+  render(<MultiPick label="Status" options={options} selected={[]} onChange={() => {}} />);
+
+  fireEvent.click(screen.getByRole("button", { name: "Filter by status" }));
+  expect(screen.queryByRole("button", { name: "Unselect all" })).toBeNull();
+});

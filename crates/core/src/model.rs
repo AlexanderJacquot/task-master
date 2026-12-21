@@ -236,11 +236,14 @@ pub struct Epic {
     pub deleted_at: Option<Timestamp>,
 }
 
-/// A workflow column.
+/// A workflow column. `project_id` is `None` for the global default workflow; when set,
+/// the column belongs to that project's custom board steps.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct Status {
     pub id: Id,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_id: Option<Id>,
     pub name: String,
     pub category: StatusCategory,
     pub color: Option<String>,

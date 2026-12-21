@@ -6,7 +6,7 @@ import { cx, MENU, Select } from "../../components/ui";
 import { isoDate } from "../../lib/dates";
 import type { Epic, EpicState } from "../../lib/types";
 import { categoryOf } from "../../lib/views";
-import { deleteEpic, updateEpic } from "../../store/actions";
+import { createProject, deleteEpic, updateEpic } from "../../store/actions";
 import { useStoreState, useTaskStore } from "../../store/context";
 import { BoardsSection, useNewOwnedBoard } from "../boards/BoardsSection";
 import { EpicNotes, useNewEpicNote } from "../notes/ProjectNotes";
@@ -131,6 +131,20 @@ function EpicDetails({ epic }: { epic: Epic }) {
           aria-label="Home project"
           value={epic.project_id ?? ""}
           onValueChange={(id) => void updateEpic(store, epic.id, [{ project_id: id || null }])}
+          create={{
+            label: "New project…",
+            placeholder: "Project name",
+            onCreate: async (name) => {
+              const id = await createProject(
+                store,
+                name,
+                null,
+                teamIds[epic.id] ? "team" : undefined,
+              );
+              if (id) void updateEpic(store, epic.id, [{ project_id: id }]);
+              return id;
+            },
+          }}
           options={[
             { value: "", label: "No home project" },
             // Open projects of the epic's own space (ADR 033: the other one is another

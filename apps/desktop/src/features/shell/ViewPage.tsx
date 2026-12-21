@@ -8,6 +8,7 @@ import {
   FilterIcon as Filter,
   ListIcon as List,
   UndoIcon as Reset,
+  RoadmapIcon,
   SearchIcon as Search,
   OptionsIcon as SlidersHorizontal,
   TodayIcon as Sun,
@@ -24,8 +25,15 @@ import {
   type Selection,
   selectAll,
 } from "../../lib/selection";
+import { statusesForProject, statusesForView } from "../../lib/statuses";
 import type { GroupBy, SortBy, Swimlane, TaskChange, View, ViewScope } from "../../lib/types";
-import { buildRows, filterIsEmpty, listedIds, type ViewContext } from "../../lib/views";
+import {
+  buildRows,
+  filterIsEmpty,
+  listedIds,
+  inView as taskInView,
+  type ViewContext,
+} from "../../lib/views";
 import {
   createTask,
   createView,
@@ -49,7 +57,38 @@ import { EditableTitle } from "./EditableTitle";
 import { FilterBar } from "./FilterBar";
 import { useOpenTask } from "./useOpenTask";
 import { isEditable, NEW_TASK_INPUT_ID } from "./useShortcuts";
-import { DEFAULT_DISPLAY, displayOf, specOf, useViewPrefs, type ViewDisplay } from "./useViewPrefs";
+import {
+  DEFAULT_DISPLAY,
+  displayOf,
+  specOf,
+  useViewPrefs,
+  type ViewDisplay,
+  viewId,
+} from "./useViewPrefs";
+
+type ExtraTab = "notes" | "roadmap" | null;
+
+function tabStorageKey(scope: ViewScope) {
+  return `task-master.view-tab.${viewId(scope)}`;
+}
+
+function loadExtraTab(scope: ViewScope): ExtraTab {
+  try {
+    const raw = localStorage.getItem(tabStorageKey(scope));
+    return raw === "notes" || raw === "roadmap" ? raw : null;
+  } catch {
+    return null;
+  }
+}
+
+function saveExtraTab(scope: ViewScope, tab: ExtraTab) {
+  try {
+    if (tab) localStorage.setItem(tabStorageKey(scope), tab);
+    else localStorage.removeItem(tabStorageKey(scope));
+  } catch {
+    // Storage unavailable: keep the choice in memory only.
+  }
+}
 
 function toggle(set: ReadonlySet<string>, id: string): Set<string> {
   const next = new Set(set);
@@ -124,6 +163,7 @@ export function ViewPage({
   eyebrow,
   todayPanel,
   notes,
+  roadmap,
 }: {
   scope: ViewScope;
   title: ReactNode;
@@ -134,6 +174,8 @@ export function ViewPage({
   todayPanel?: boolean;
   /** A Notes layout beside List and Board, showing this (an epic's notes, ADR 042). */
   notes?: ReactNode;
+  /** A Roadmap layout beside List and Board, showing this (a project's roadmap). */
+  roadmap?: ReactNode;
 }) {
   const [display, setDisplay] = useViewPrefs(scope);
   return (
@@ -147,6 +189,7 @@ export function ViewPage({
       details={details}
       todayPanel={todayPanel}
       notes={notes}
+      roadmap={roadmap}
     />
   );
 }
@@ -241,11 +284,14 @@ function ViewBody({
   eyebrow,
   todayPanel,
   notes,
+  roadmap,
 }: {
   scope: ViewScope;
   title: ReactNode;
   /** A Notes layout beside List and Board, showing this instead of the tasks. */
   notes?: ReactNode;
+  /** A Roadmap layout beside List and Board, showing this instead of the tasks. */
+  roadmap?: ReactNode;
   /** Small line above the title (a project's area). */
   eyebrow?: ReactNode;
   display: ViewDisplay;
@@ -260,8 +306,17 @@ function ViewBody({
   const store = useTaskStore();
   const navigate = useNavigate();
   const api = useApi();
-  const [notesShown, setNotesShown] = useState(false);
-  const showingNotes = notesShown && notes !== undefined;
+  const [extraTab, setExtraTabState] = useState<ExtraTab>(() => loadExtraTab(scope));
+  const setExtraTab = useCallback(
+    (tab: ExtraTab) => {
+      setExtraTabState(tab);
+      saveExtraTab(scope, tab);
+    },
+    [scope],
+  );
+  const showingNotes = extraTab === "notes" && notes !== undefined;
+  const showingRoadmap = extraTab === "roadmap" && roadmap !== undefined;
+  const showingExtra = showingNotes || showingRoadmap;
   const [searchText, setSearchText] = useState("");
   const [query, setQuery] = useState("");
   const [searchIds, setSearchIds] = useState<Set<string> | null>(null);
@@ -280,7 +335,7 @@ function ViewBody({
   const openTask = useOpenTask();
   const board = display.layout === "board";
   const [savingAs, setSavingAs] = useState(false);
-  const [showFilters, setShowFilters] = useState(false);
+  const [showFilters, setShowFilters] = useState(true);
   const filtersShown = showFilters || !filterIsEmpty(display.filter);
   const [todayOpen, setTodayOpen] = useTodayPanelOpen();
   const showToday = !!todayPanel && todayOpen;
@@ -352,16 +407,35 @@ function ViewBody({
     () => Object.values(tasks).filter((task) => !searchActive || searchIds?.has(task.id)),
     [tasks, searchActive, searchIds],
   );
+  const viewProjectId = stableScope.kind === "project" ? stableScope.id : undefined;
+  const scopedTasks = useMemo(
+    () =>
+      visibleTasks.filter((t) =>
+        taskInView(stableScope, t, ctx, {
+          keepClosedToday: board,
+          showAgentTasks: display.show_agent_tasks,
+        }),
+      ),
+    [visibleTasks, stableScope, ctx, board, display.show_agent_tasks],
+  );
+  const viewStatuses = useMemo(
+    () => statusesForView(statuses, viewProjectId, scopedTasks),
+    [statuses, viewProjectId, scopedTasks],
+  );
+  const filterStatuses = useMemo(
+    () => statusesForProject(statuses, viewProjectId ?? null),
+    [statuses, viewProjectId],
+  );
   const rows = useMemo(
     () =>
       board
         ? []
-        : buildRows(visibleTasks, spec, ctx, statuses, {
+        : buildRows(visibleTasks, spec, ctx, viewStatuses, {
             collapsedGroups,
             collapsedTasks,
             expandedTasks,
           }),
-    [board, visibleTasks, spec, ctx, statuses, collapsedGroups, collapsedTasks, expandedTasks],
+    [board, visibleTasks, spec, ctx, viewStatuses, collapsedGroups, collapsedTasks, expandedTasks],
   );
   // Read by the chevron's handler, which stays stable so memoized rows do not re-render.
   const rowsRef = useRef(rows);
@@ -369,9 +443,9 @@ function ViewBody({
   const boardModel = useMemo(
     () =>
       board
-        ? buildBoard(visibleTasks, spec, ctx, statuses, { projects, epics, members, me })
+        ? buildBoard(visibleTasks, spec, ctx, viewStatuses, { projects, epics, members, me })
         : null,
-    [board, visibleTasks, spec, ctx, statuses, projects, epics, members, me],
+    [board, visibleTasks, spec, ctx, viewStatuses, projects, epics, members, me],
   );
   const lookups: CardLookups = useMemo(
     () => ({ statuses, projects, epics, tags, today, showProject }),
@@ -489,7 +563,7 @@ function ViewBody({
     });
     setSearchText("");
     setQuery("");
-    setShowFilters(false);
+    setShowFilters(true);
     setCollapsedGroups(new Set());
     setCollapsedTasks(new Set());
     setExpandedTasks(new Set());
@@ -534,15 +608,15 @@ function ViewBody({
                 <button
                   key={layout}
                   type="button"
-                  aria-pressed={!showingNotes && display.layout === layout}
+                  aria-pressed={!showingExtra && display.layout === layout}
                   onClick={() => {
-                    setNotesShown(false);
+                    setExtraTab(null);
                     setDisplay({ layout });
                   }}
                   className={cx(
                     "flex items-center gap-1.5 rounded-[7px] px-3 py-1 capitalize transition-colors",
                     FOCUS,
-                    !showingNotes && display.layout === layout
+                    !showingExtra && display.layout === layout
                       ? "bg-selected text-ink shadow-sm"
                       : "text-ink-2 hover:text-ink",
                   )}
@@ -551,11 +625,26 @@ function ViewBody({
                   {layout}
                 </button>
               ))}
+              {roadmap !== undefined && (
+                <button
+                  type="button"
+                  aria-pressed={showingRoadmap}
+                  onClick={() => setExtraTab("roadmap")}
+                  className={cx(
+                    "flex items-center gap-1.5 rounded-[7px] px-3 py-1 transition-colors",
+                    FOCUS,
+                    showingRoadmap ? "bg-selected text-ink shadow-sm" : "text-ink-2 hover:text-ink",
+                  )}
+                >
+                  <RoadmapIcon size={14} />
+                  Roadmap
+                </button>
+              )}
               {notes !== undefined && (
                 <button
                   type="button"
                   aria-pressed={showingNotes}
-                  onClick={() => setNotesShown(true)}
+                  onClick={() => setExtraTab("notes")}
                   className={cx(
                     "flex items-center gap-1.5 rounded-[7px] px-3 py-1 transition-colors",
                     FOCUS,
@@ -701,7 +790,10 @@ function ViewBody({
               size="sm"
               aria-pressed={filtersShown}
               onClick={() => setShowFilters((v) => !v)}
-              className={cx(!filterIsEmpty(display.filter) && "border-accent text-accent")}
+              className={cx(
+                filtersShown && "bg-white text-ink shadow-sm dark:bg-selected dark:text-ink",
+                !filterIsEmpty(display.filter) && "border-accent text-accent dark:text-accent",
+              )}
             >
               <Filter size={14} />
               Filter
@@ -722,21 +814,24 @@ function ViewBody({
           </div>
         </header>
         {details}
+        {showingRoadmap && (
+          <div className="flex min-h-0 flex-1 flex-col overflow-hidden">{roadmap}</div>
+        )}
         {showingNotes && (
           <div className="min-h-0 flex-1 overflow-y-auto px-10 pt-2 pb-8">{notes}</div>
         )}
-        {!showingNotes && filtersShown && (
+        {!showingExtra && filtersShown && (
           <FilterBar
             filter={display.filter}
             onChange={(filter) => setDisplay({ filter })}
-            statuses={statuses}
+            statuses={filterStatuses}
             projects={projects}
             epics={epics}
             tags={tags}
-            projectId={stableScope.kind === "project" ? stableScope.id : undefined}
+            projectId={viewProjectId}
           />
         )}
-        {!showingNotes && (
+        {!showingExtra && (
           <>
             <div className="grid grid-cols-2 items-start gap-3 px-10 pt-1 pb-2">
               <CaptureBox

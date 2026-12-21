@@ -561,7 +561,12 @@ where
             C::CreateProject { project } => follow(project.parent_id.as_ref())?,
             C::CreateEpic { epic } => follow(epic.project_id.as_ref())?,
             // The default statuses have the same fixed ids in every database: a status
-            // command follows the space the front end names.
+            // command follows the space the front end names. Custom project statuses follow
+            // their project's space.
+            C::CreateStatus { status } if status.project_id.is_some() => {
+                follow(status.project_id.as_ref())?
+            }
+            C::ResetProjectWorkflow { project_id } => follow(Some(project_id))?,
             C::CreateStatus { .. } | C::UpdateStatus { .. } | C::DeleteStatus { .. } => default,
             // A folder inside another one lives where its parent does (ADR 042).
             C::CreateNoteFolder { folder } if folder.parent_id.is_some() => {

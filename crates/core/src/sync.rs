@@ -670,7 +670,7 @@ fn repair_pass(b: &mut Batch<'_, '_>) -> Result<()> {
     for (id, category) in stranded {
         let target: Option<Id> =
             b.tx.query_row(
-                "SELECT id FROM statuses WHERE deleted_at IS NULL
+                "SELECT id FROM statuses WHERE project_id IS NULL AND deleted_at IS NULL
                  ORDER BY category <> ?1, rank, id LIMIT 1",
                 [&category],
                 |r| r.get(0),

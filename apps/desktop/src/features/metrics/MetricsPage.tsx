@@ -19,7 +19,8 @@ import { addDays } from "../../lib/calendar";
 import { isoDate } from "../../lib/dates";
 import { useIsClean } from "../../lib/theme";
 import type { Task } from "../../lib/types";
-import { useStoreState } from "../../store/context";
+import { createProject, createTag } from "../../store/actions";
+import { useStoreState, useTaskStore } from "../../store/context";
 import { useNow } from "../calendar/TimeGrid";
 import { ProjectMark } from "../organize/ProjectMark";
 import { TitleCrest, TitleFlourish } from "../ornaments/Ornaments";
@@ -47,6 +48,7 @@ export function MetricsPage({
   project: string;
   onProject(id: string): void;
 }) {
+  const store = useTaskStore();
   const tasks = useStoreState((s) => s.tasks);
   const statuses = useStoreState((s) => s.statuses);
   const projects = useStoreState((s) => s.projects);
@@ -188,6 +190,15 @@ export function MetricsPage({
               aria-label="Project"
               value={focused}
               onValueChange={onProject}
+              create={{
+                label: "New project…",
+                placeholder: "Project name",
+                onCreate: async (name) => {
+                  const id = await createProject(store, name);
+                  if (id) onProject(id);
+                  return id;
+                },
+              }}
               options={[
                 { value: "", label: "All projects" },
                 { value: "inbox", label: "Inbox" },
@@ -201,6 +212,16 @@ export function MetricsPage({
               aria-label="Tag"
               value={tag}
               onValueChange={setTag}
+              create={{
+                label: "New tag…",
+                placeholder: "Tag name",
+                disallowSpaces: true,
+                onCreate: async (name) => {
+                  const id = await createTag(store, name);
+                  if (id) setTag(id);
+                  return id;
+                },
+              }}
               options={[
                 { value: "", label: "All tags" },
                 ...tagOptions.map((t) => ({ value: t.id, label: `#${t.name}` })),

@@ -6,6 +6,7 @@ import { AgentsIcon as Bot, PriorityIcon as Flag } from "../../components/TaskIc
 import { Chip, cx, Dot, PRIORITIES, PRIORITY_STYLE, Select, TaskCheck } from "../../components/ui";
 import { formatDue } from "../../lib/dates";
 import { type ClickMods, isSelectClick, modsOf } from "../../lib/selection";
+import { statusesForProject } from "../../lib/statuses";
 import type { Project, Status, Tag, Task, TaskChange } from "../../lib/types";
 import { isAgentTask } from "../../lib/views";
 import { SessionChip } from "../agents/SessionChip";
@@ -202,7 +203,7 @@ export const TaskRow = memo(function TaskRow(p: Props) {
           value={task.status_id}
           onValueChange={(status_id) => p.onChange(task.id, [{ status_id }])}
           className="w-28 text-xs text-ink-2"
-          options={p.statuses.map((s) => ({
+          options={statusesForProject(p.statuses, task.project_id).map((s) => ({
             value: s.id,
             label: s.name,
             icon: <Dot color={s.color ?? null} />,

@@ -95,6 +95,10 @@ pub enum Command {
     DeleteStatus {
         id: Id,
     },
+    /// Moves a project's tasks back to matching global statuses and deletes its custom columns.
+    ResetProjectWorkflow {
+        project_id: Id,
+    },
     CreateView {
         view: NewView,
     },
@@ -532,6 +536,9 @@ pub struct NewTag {
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct NewStatus {
     pub id: Option<Id>,
+    /// When set, creates a column belonging to that project's custom workflow.
+    #[serde(default)]
+    pub project_id: Option<Id>,
     pub name: String,
     pub category: StatusCategory,
     pub color: Option<String>,
@@ -754,6 +761,7 @@ pub(crate) fn run(b: &mut Batch<'_, '_>, command: Command) -> Result<()> {
         Command::CreateStatus { status } => create_status(b, status),
         Command::UpdateStatus { id, changes } => update_status(b, &id, changes),
         Command::DeleteStatus { id } => delete_status(b, &id),
+        Command::ResetProjectWorkflow { project_id } => reset_project_workflow(b, &project_id),
         Command::CreateView { view } => create_view(b, view),
         Command::UpdateView { id, changes } => update_view(b, &id, changes),
         Command::DeleteView { id } => delete_view(b, &id),
@@ -847,7 +855,7 @@ fn create_task(b: &mut Batch<'_, '_>, n: NewTask) -> Result<()> {
     }
     let status = match &n.status_id {
         Some(s) => live_status(b, s)?,
-        None => default_status(b)?,
+        None => default_status(b, project_id.as_deref())?,
     };
     check_optional_date("due_date", n.due_date.as_deref())?;
     check_optional_date("today_on", n.today_on.as_deref())?;
@@ -1302,6 +1310,19 @@ fn delete_project(b: &mut Batch<'_, '_>, id: &str) -> Result<()> {
             project.name
         )));
     }
+    let custom_statuses = ids(
+        b,
+        "SELECT id FROM statuses WHERE project_id = ?1 AND deleted_at IS NULL",
+        id,
+    )?;
+    for status_id in custom_statuses {
+        b.apply(Change::new(
+            Entity::Status,
+            &status_id,
+            OpKind::Delete,
+            json!({ "deleted_at": b.now, "updated_at": b.now }),
+        ))?;
+    }
     boards::release_owned(b, "project_id", id)?;
     b.apply(Change::new(
         Entity::Project,
@@ -1518,12 +1539,17 @@ fn check_wip(limit: Option<i64>) -> Result<()> {
     }
 }
 
-fn status_name(b: &Batch<'_, '_>, raw: &str, own_id: &str) -> Result<String> {
+fn status_name(
+    b: &Batch<'_, '_>,
+    raw: &str,
+    own_id: &str,
+    project_id: Option<&str>,
+) -> Result<String> {
     let name = non_empty("status name", raw)?;
     let taken: i64 = b.tx.query_row(
         "SELECT COUNT(*) FROM statuses
-         WHERE name = ?1 COLLATE NOCASE AND deleted_at IS NULL AND id != ?2",
-        [&name, own_id],
+         WHERE name = ?1 COLLATE NOCASE AND deleted_at IS NULL AND id != ?2 AND project_id IS ?3",
+        rusqlite::params![&name, own_id, project_id],
         |r| r.get(0),
     )?;
     if taken > 0 {
@@ -1532,14 +1558,15 @@ fn status_name(b: &Batch<'_, '_>, raw: &str, own_id: &str) -> Result<String> {
     Ok(name)
 }
 
-/// The app needs a `todo` column (new tasks) and a `done` column (the checkbox).
+/// The app needs a `todo` column (new tasks) and a `done` column (the checkbox) per workflow.
 fn check_keeps_workflow(b: &Batch<'_, '_>, status: &Status) -> Result<()> {
     if !matches!(status.category, StatusCategory::Todo | StatusCategory::Done) {
         return Ok(());
     }
     let others: i64 = b.tx.query_row(
-        "SELECT COUNT(*) FROM statuses WHERE category = ?1 AND deleted_at IS NULL AND id != ?2",
-        [status.category.as_str(), &status.id],
+        "SELECT COUNT(*) FROM statuses
+         WHERE category = ?1 AND deleted_at IS NULL AND id != ?2 AND project_id IS ?3",
+        rusqlite::params![status.category.as_str(), &status.id, status.project_id.as_deref()],
         |r| r.get(0),
     )?;
     if others == 0 {
@@ -1562,7 +1589,10 @@ fn tasks_in(b: &Batch<'_, '_>, status_id: &str) -> Result<i64> {
 
 fn create_status(b: &mut Batch<'_, '_>, n: NewStatus) -> Result<()> {
     let id = client_id(n.id)?;
-    let name = status_name(b, &n.name, &id)?;
+    if let Some(pid) = &n.project_id {
+        live_project(b, pid)?;
+    }
+    let name = status_name(b, &n.name, &id, n.project_id.as_deref())?;
     check_wip(n.wip_limit)?;
     let rank = match n.rank {
         Some(r) => {
@@ -1571,8 +1601,8 @@ fn create_status(b: &mut Batch<'_, '_>, n: NewStatus) -> Result<()> {
         }
         None => {
             let last: Option<String> = b.tx.query_row(
-                "SELECT MAX(rank) FROM statuses WHERE deleted_at IS NULL",
-                [],
+                "SELECT MAX(rank) FROM statuses WHERE deleted_at IS NULL AND project_id IS ?1",
+                rusqlite::params![n.project_id.as_deref()],
                 |r| r.get(0),
             )?;
             rank::key_between(last.as_deref(), None)?
@@ -1583,6 +1613,7 @@ fn create_status(b: &mut Batch<'_, '_>, n: NewStatus) -> Result<()> {
         &id,
         OpKind::Create,
         json!({
+            "project_id": n.project_id,
             "name": name,
             "category": n.category.as_str(),
             "color": n.color,
@@ -1603,7 +1634,9 @@ fn update_status(b: &mut Batch<'_, '_>, id: &str, changes: Vec<StatusChange>) ->
     let mut patch = Map::new();
     for change in changes {
         let (key, value) = match change {
-            StatusChange::Name(n) => ("name", json!(status_name(b, &n, id)?)),
+            StatusChange::Name(n) => {
+                ("name", json!(status_name(b, &n, id, status.project_id.as_deref())?))
+            }
             StatusChange::Category(c) => {
                 if c != status.category {
                     let n = tasks_in(b, id)?;
@@ -1654,6 +1687,56 @@ fn delete_status(b: &mut Batch<'_, '_>, id: &str) -> Result<()> {
         OpKind::Delete,
         json!({ "deleted_at": b.now, "updated_at": b.now }),
     ))
+}
+
+fn reset_project_workflow(b: &mut Batch<'_, '_>, project_id: &str) -> Result<()> {
+    live_project(b, project_id)?;
+    let custom: Vec<(Id, String)> = {
+        let mut stmt = b.tx.prepare(
+            "SELECT id, category FROM statuses WHERE project_id = ?1 AND deleted_at IS NULL ORDER BY rank, id",
+        )?;
+        let rows = stmt.query_map([project_id], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        rows.collect::<rusqlite::Result<_>>()?
+    };
+    if custom.is_empty() {
+        return Ok(());
+    }
+    for (status_id, category) in &custom {
+        let target: String = b.tx.query_row(
+            "SELECT id FROM statuses WHERE project_id IS NULL AND deleted_at IS NULL
+             ORDER BY category != ?1, category != 'todo', rank, id LIMIT 1",
+            [category],
+            |r| r.get(0),
+        )?;
+        let target_cat: String = b
+            .tx
+            .query_row("SELECT category FROM statuses WHERE id = ?1", [&target], |r| r.get(0))?;
+        let task_ids = ids(
+            b,
+            "SELECT id FROM tasks WHERE status_id = ?1 AND deleted_at IS NULL",
+            status_id,
+        )?;
+        for task_id in task_ids {
+            let completed_at = (target_cat == "done").then_some(b.now);
+            b.apply(Change::new(
+                Entity::Task,
+                &task_id,
+                OpKind::Update,
+                json!({
+                    "status_id": target,
+                    "completed_at": completed_at,
+                    "updated_at": b.now,
+                }),
+            ))?;
+        }
+        b.apply(Change::new(
+            Entity::Status,
+            status_id,
+            OpKind::Delete,
+            json!({ "deleted_at": b.now, "updated_at": b.now }),
+        ))?;
+    }
+    Ok(())
 }
 
 fn live_status(b: &Batch<'_, '_>, id: &str) -> Result<Status> {
@@ -2957,9 +3040,23 @@ fn live_tag(b: &Batch<'_, '_>, id: &str) -> Result<crate::model::Tag> {
     Ok(tag)
 }
 
-fn default_status(b: &Batch<'_, '_>) -> Result<crate::model::Status> {
+fn default_status(b: &Batch<'_, '_>, project_id: Option<&str>) -> Result<crate::model::Status> {
+    if let Some(pid) = project_id {
+        let custom: Option<String> = b
+            .tx
+            .query_row(
+                "SELECT id FROM statuses WHERE project_id = ?1 AND deleted_at IS NULL
+                 ORDER BY category != 'todo', rank, id LIMIT 1",
+                [pid],
+                |r| r.get(0),
+            )
+            .ok();
+        if let Some(id) = custom {
+            return query::status(b.tx, &id);
+        }
+    }
     let id: String = b.tx.query_row(
-        "SELECT id FROM statuses WHERE deleted_at IS NULL
+        "SELECT id FROM statuses WHERE project_id IS NULL AND deleted_at IS NULL
          ORDER BY category != 'todo', rank LIMIT 1",
         [],
         |r| r.get(0),

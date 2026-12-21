@@ -1514,7 +1514,9 @@ export type Command_Deserialize = { type: "create_task"; task: NewTask_Deseriali
 /**  A workflow column (settings). */
 { type: "create_status"; status: NewStatus_Deserialize } | { type: "update_status"; id: string; changes: StatusChange_Deserialize[] } | 
 /**  Refused while tasks are in it, or when it is the last `todo` or `done` column. */
-{ type: "delete_status"; id: string } | { type: "create_view"; view: NewView_Deserialize } | { type: "update_view"; id: string; changes: ViewChange_Deserialize[] } | { type: "delete_view"; id: string } | 
+{ type: "delete_status"; id: string } | 
+/**  Moves a project's tasks back to matching global statuses and deletes its custom columns. */
+{ type: "reset_project_workflow"; project_id: string } | { type: "create_view"; view: NewView_Deserialize } | { type: "update_view"; id: string; changes: ViewChange_Deserialize[] } | { type: "delete_view"; id: string } | 
 /**  Records a file already stored by hash (see `FileStore`) as attached to a task. */
 { type: "create_attachment"; attachment: NewAttachment_Deserialize } | { type: "update_attachment"; id: string; changes: AttachmentChange[] } | 
 /**  Detaches the file. Its content stays stored, so undo brings it back. */
@@ -1645,7 +1647,9 @@ export type Command_Serialize = { type: "create_task"; task: NewTask_Serialize }
 /**  A workflow column (settings). */
 { type: "create_status"; status: NewStatus_Serialize } | { type: "update_status"; id: string; changes: StatusChange_Serialize[] } | 
 /**  Refused while tasks are in it, or when it is the last `todo` or `done` column. */
-{ type: "delete_status"; id: string } | { type: "create_view"; view: NewView_Serialize } | { type: "update_view"; id: string; changes: ViewChange_Serialize[] } | { type: "delete_view"; id: string } | 
+{ type: "delete_status"; id: string } | 
+/**  Moves a project's tasks back to matching global statuses and deletes its custom columns. */
+{ type: "reset_project_workflow"; project_id: string } | { type: "create_view"; view: NewView_Serialize } | { type: "update_view"; id: string; changes: ViewChange_Serialize[] } | { type: "delete_view"; id: string } | 
 /**  Records a file already stored by hash (see `FileStore`) as attached to a task. */
 { type: "create_attachment"; attachment: NewAttachment_Serialize } | { type: "update_attachment"; id: string; changes: AttachmentChange[] } | 
 /**  Detaches the file. Its content stays stored, so undo brings it back. */
@@ -3180,6 +3184,8 @@ export type NewStatus = NewStatus_Serialize | NewStatus_Deserialize;
 
 export type NewStatus_Deserialize = {
 	id?: string | null,
+	/**  When set, creates a column belonging to that project's custom workflow. */
+	project_id?: string | null,
 	name: string,
 	category: StatusCategory,
 	color?: string | null,
@@ -3189,6 +3195,8 @@ export type NewStatus_Deserialize = {
 
 export type NewStatus_Serialize = {
 	id: string | null,
+	/**  When set, creates a column belonging to that project's custom workflow. */
+	project_id: string | null,
 	name: string,
 	category: StatusCategory,
 	color: string | null,
@@ -4054,7 +4062,10 @@ export type SpendLimits_Serialize = {
 	month_usd_micros: number | null,
 };
 
-/**  A workflow column. */
+/**
+ *  A workflow column. `project_id` is `None` for the global default workflow; when set,
+ *  the column belongs to that project's custom board steps.
+ */
 export type Status = Status_Serialize | Status_Deserialize;
 
 /**  Drives behavior regardless of the status names a user picks. */
@@ -4074,9 +4085,13 @@ export type StatusChange_Serialize = ({ name: string }) & { category?: never; co
 /**  `None` removes the limit. */
 ({ wip_limit: number | null }) & { category?: never; color?: never; name?: never; rank?: never };
 
-/**  A workflow column. */
+/**
+ *  A workflow column. `project_id` is `None` for the global default workflow; when set,
+ *  the column belongs to that project's custom board steps.
+ */
 export type Status_Deserialize = {
 	id: string,
+	project_id?: string | null,
 	name: string,
 	category: StatusCategory,
 	color?: string | null,
@@ -4087,9 +4102,13 @@ export type Status_Deserialize = {
 	deleted_at?: number | null,
 };
 
-/**  A workflow column. */
+/**
+ *  A workflow column. `project_id` is `None` for the global default workflow; when set,
+ *  the column belongs to that project's custom board steps.
+ */
 export type Status_Serialize = {
 	id: string,
+	project_id?: string,
 	name: string,
 	category: StatusCategory,
 	color: string | null,

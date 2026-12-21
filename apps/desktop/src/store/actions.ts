@@ -15,6 +15,12 @@ import { applyMeetingChanges, cleanParticipants } from "../lib/meetings";
 import { applyNoteChanges, type NotePlace, tidy } from "../lib/notes";
 import { rankBetween } from "../lib/rank";
 import { playSound } from "../lib/sounds";
+import {
+  globalStatuses,
+  remapStatusForProject,
+  statusesForProject,
+  statusForCategory,
+} from "../lib/statuses";
 import { isTeamTask } from "../lib/team";
 import {
   dropTimer,
@@ -292,8 +298,17 @@ export function updateTask(store: TaskStore, id: string, changes: TaskChange[]) 
   const s = store.getState();
   const task = s.tasks[id];
   if (!task || !changes.length) return Promise.resolve(null);
-  const updated = applyTaskChanges(task, changes, s.statuses, Date.now());
-  return s.mutate([{ type: "update_task", id, changes }], { upsert: { tasks: [updated] } });
+  let effective = changes;
+  const movingProject = changes.find((c) => "project_id" in c);
+  const settingStatus = changes.some((c) => "status_id" in c);
+  if (movingProject && !settingStatus) {
+    const mapped = remapStatusForProject(s.statuses, task, movingProject.project_id ?? null);
+    if (mapped) effective = [...changes, { status_id: mapped }];
+  }
+  const updated = applyTaskChanges(task, effective, s.statuses, Date.now());
+  return s.mutate([{ type: "update_task", id, changes: effective }], {
+    upsert: { tasks: [updated] },
+  });
 }
 
 /** Puts a task back to an earlier version (lib/history.ts) as one undoable batch. */
@@ -345,14 +360,17 @@ export function copyBelonging(store: TaskStore, sourceId: string, targetIds: str
   return s.mutate(commands, { upsert: { tasks: updated } });
 }
 
-/** Checkbox: open → first `done` status; done → first `todo` status. */
+/** Checkbox: open → first `done` status; done → first `todo` status in the task's workflow. */
 export function toggleDone(store: TaskStore, id: string) {
   const s = store.getState();
   const task = s.tasks[id];
   if (!task) return Promise.resolve(null);
+  const workflow = statusesForProject(s.statuses, task.project_id);
   const current = s.statuses.find((st) => st.id === task.status_id)?.category;
   const target =
-    current === "done" ? firstStatus(s.statuses, "todo") : firstStatus(s.statuses, "done");
+    current === "done"
+      ? (firstStatus(workflow, "todo") ?? firstStatus(s.statuses, "todo"))
+      : (firstStatus(workflow, "done") ?? firstStatus(s.statuses, "done"));
   if (!target) return Promise.resolve(null);
   return updateTask(store, id, [{ status_id: target.id }]);
 }
@@ -559,6 +577,72 @@ export function deleteTag(store: TaskStore, id: string) {
     remove: { tags: [id] },
     upsert: { tasks: untagged },
   });
+}
+
+/** Creates a tag (without attaching it to a task); returns its id or null. */
+export async function createTag(
+  store: TaskStore,
+  rawName: string,
+  space?: Space,
+): Promise<string | null> {
+  const name = rawName.trim().replace(/^#/, "");
+  const s = store.getState();
+  if (!name || /\s/.test(name)) return null;
+  const existing = Object.values(s.tags).find((t) => t.name.toLowerCase() === name.toLowerCase());
+  if (existing) return existing.id;
+  const now = Date.now();
+  const tag: Tag = {
+    id: uuidv7(now),
+    name,
+    color: null,
+    created_at: now,
+    updated_at: now,
+    deleted_at: null,
+  };
+  const changes = await s.mutate(
+    [{ type: "create_tag", tag: { id: tag.id, name } }],
+    { upsert: { tags: [tag] } },
+    space,
+  );
+  return changes ? tag.id : null;
+}
+
+/** Creates a tag and adds it to every task in `taskIds` in one undoable batch. */
+export async function createTagOnTasks(
+  store: TaskStore,
+  taskIds: Iterable<string>,
+  rawName: string,
+) {
+  const name = rawName.trim().replace(/^#/, "");
+  const s = store.getState();
+  if (!name || /\s/.test(name)) return null;
+  const targets = [...taskIds].flatMap((id) => (s.tasks[id] ? [s.tasks[id] as Task] : []));
+  if (!targets.length) return null;
+  const now = Date.now();
+  const tag: Tag = {
+    id: uuidv7(now),
+    name,
+    color: null,
+    created_at: now,
+    updated_at: now,
+    deleted_at: null,
+  };
+  return s.mutate(
+    [
+      { type: "create_tag", tag: { id: tag.id, name } },
+      ...targets.map((t) => ({ type: "tag_task" as const, task_id: t.id, tag_id: tag.id })),
+    ],
+    {
+      upsert: {
+        tags: [tag],
+        tasks: targets.map((t) => ({
+          ...t,
+          tag_ids: [...t.tag_ids, tag.id].sort(),
+          updated_at: now,
+        })),
+      },
+    },
+  );
 }
 
 /** Creates a tag and adds it to a task in one undoable batch. */
@@ -1010,17 +1094,24 @@ export async function captureTask(
 // ---------------------------------------------------------------------------------------
 // Statuses (settings)
 
-export function createStatus(store: TaskStore, rawName: string, category: Status["category"]) {
+export function createStatus(
+  store: TaskStore,
+  rawName: string,
+  category: Status["category"],
+  projectId: string | null = null,
+) {
   const name = rawName.trim();
   const s = store.getState();
   if (!name) return Promise.resolve(null);
   const now = Date.now();
+  const peerStatuses = s.statuses.filter((st) => (st.project_id ?? null) === projectId);
   const rank = rankBetween(
-    lastRank(s.statuses, () => true),
+    lastRank(peerStatuses, () => true),
     null,
   );
   const status: Status = {
     id: uuidv7(now),
+    ...(projectId ? { project_id: projectId } : {}),
     name,
     category,
     color: null,
@@ -1030,8 +1121,107 @@ export function createStatus(store: TaskStore, rawName: string, category: Status
     updated_at: now,
     deleted_at: null,
   };
-  return s.mutate([{ type: "create_status", status: { id: status.id, name, category, rank } }], {
-    upsert: { statuses: [status] },
+  return s.mutate(
+    [
+      {
+        type: "create_status",
+        status: { id: status.id, project_id: projectId, name, category, rank },
+      },
+    ],
+    { upsert: { statuses: [status] } },
+  );
+}
+
+/**
+ * Copies the global default workflow into `projectId` and moves every live task in that
+ * project to the matching new column, in one undoable batch.
+ */
+export function customizeProjectWorkflow(store: TaskStore, projectId: string) {
+  const s = store.getState();
+  if (!s.projects[projectId]) return Promise.resolve(null);
+  if (s.statuses.some((st) => st.project_id === projectId && st.deleted_at === null)) {
+    return Promise.resolve(null);
+  }
+  const source = globalStatuses(s.statuses);
+  if (!source.length) return Promise.resolve(null);
+  const now = Date.now();
+  const commands: Command[] = [];
+  const created: Status[] = [];
+  const oldToNew = new Map<string, string>();
+  let prevRank: string | null = null;
+  for (const st of source) {
+    const id = uuidv7(now);
+    const rank = rankBetween(prevRank, null);
+    prevRank = rank;
+    oldToNew.set(st.id, id);
+    const copy: Status = {
+      id,
+      project_id: projectId,
+      name: st.name,
+      category: st.category,
+      color: st.color,
+      rank,
+      wip_limit: st.wip_limit,
+      created_at: now,
+      updated_at: now,
+      deleted_at: null,
+    };
+    created.push(copy);
+    commands.push({
+      type: "create_status",
+      status: {
+        id,
+        project_id: projectId,
+        name: st.name,
+        category: st.category,
+        color: st.color,
+        rank,
+        wip_limit: st.wip_limit,
+      },
+    });
+  }
+  const updatedTasks: Task[] = [];
+  for (const task of Object.values(s.tasks)) {
+    if (task.project_id !== projectId || task.deleted_at !== null) continue;
+    const mapped =
+      oldToNew.get(task.status_id) ??
+      statusForCategory(
+        created,
+        s.statuses.find((st) => st.id === task.status_id)?.category ?? "todo",
+      )?.id;
+    if (mapped && mapped !== task.status_id) {
+      commands.push({ type: "update_task", id: task.id, changes: [{ status_id: mapped }] });
+      updatedTasks.push({ ...task, status_id: mapped, updated_at: now });
+    }
+  }
+  return s.mutate(commands, { upsert: { statuses: created, tasks: updatedTasks } });
+}
+
+/** Moves a project's tasks back to global statuses and deletes its custom columns. */
+export function resetProjectWorkflow(store: TaskStore, projectId: string) {
+  const s = store.getState();
+  const custom = s.statuses.filter((st) => st.project_id === projectId && st.deleted_at === null);
+  if (!custom.length) return Promise.resolve(null);
+  const globals = globalStatuses(s.statuses);
+  const now = Date.now();
+  const updatedTasks: Task[] = [];
+  for (const task of Object.values(s.tasks)) {
+    if (task.deleted_at !== null) continue;
+    const st = custom.find((c) => c.id === task.status_id);
+    if (!st) continue;
+    const target = statusForCategory(globals, st.category);
+    if (target) {
+      updatedTasks.push({
+        ...task,
+        status_id: target.id,
+        completed_at: target.category === "done" ? now : null,
+        updated_at: now,
+      });
+    }
+  }
+  return s.mutate([{ type: "reset_project_workflow", project_id: projectId }], {
+    remove: { statuses: custom.map((c) => c.id) },
+    upsert: { tasks: updatedTasks },
   });
 }
 
@@ -1050,9 +1240,12 @@ export function updateStatus(store: TaskStore, id: string, changes: StatusChange
   return s.mutate([{ type: "update_status", id, changes }], { upsert: { statuses: [next] } });
 }
 
-/** Moves a column one step left (-1) or right (1) in the workflow. */
+/** Moves a column one step left (-1) or right (1) within its workflow. */
 export function moveStatus(store: TaskStore, id: string, direction: -1 | 1) {
-  const list = store.getState().statuses;
+  const all = store.getState().statuses;
+  const current = all.find((st) => st.id === id);
+  if (!current) return Promise.resolve(null);
+  const list = all.filter((st) => (st.project_id ?? null) === (current.project_id ?? null));
   const index = list.findIndex((st) => st.id === id);
   const target = index + direction;
   if (index < 0 || target < 0 || target >= list.length) return Promise.resolve(null);

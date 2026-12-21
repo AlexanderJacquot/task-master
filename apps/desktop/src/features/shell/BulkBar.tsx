@@ -1,7 +1,8 @@
 import { DropdownMenu } from "radix-ui";
-import type { ReactNode } from "react";
+import { type ReactNode, useState } from "react";
 import { DatePicker } from "../../components/DatePicker";
 import {
+  AddIcon,
   CloseIcon,
   DeleteIcon,
   DueDateIcon,
@@ -15,16 +16,26 @@ import {
   cx,
   Dot,
   IconButton,
+  InlineInput,
   MENU,
   MENU_ITEM,
   MENU_LABEL,
   PRIORITIES,
   PRIORITY_STYLE,
+  type SelectCreate,
 } from "../../components/ui";
 import { epicsForProject } from "../../lib/epics";
 import { common } from "../../lib/selection";
+import { statusesForProject } from "../../lib/statuses";
 import type { Task, TaskChange } from "../../lib/types";
-import { deleteTasks, setTaggedMany, updateTasks } from "../../store/actions";
+import {
+  createEpic,
+  createProject,
+  createTagOnTasks,
+  deleteTasks,
+  setTaggedMany,
+  updateTasks,
+} from "../../store/actions";
 import { useStoreState, useTaskStore } from "../../store/context";
 import { EpicMark } from "../organize/EpicMark";
 
@@ -48,13 +59,33 @@ function PickMenu({
   choices,
   current,
   onPick,
+  create,
 }: {
   label: string;
   icon: ReactNode;
   choices: Choice[];
   current: string | null;
   onPick(value: string): void;
+  create?: SelectCreate;
 }) {
+  const [creating, setCreating] = useState(false);
+  if (creating && create) {
+    return (
+      <InlineInput
+        initial=""
+        autoFocus
+        placeholder={create.placeholder ?? create.label}
+        className="h-7 w-40 py-0.5 text-[13px]"
+        onCommit={async (raw) => {
+          const trimmed = raw.trim();
+          setCreating(false);
+          if (!trimmed || (create.disallowSpaces && /\s/.test(trimmed))) return;
+          await create.onCreate(trimmed);
+        }}
+        onCancel={() => setCreating(false)}
+      />
+    );
+  }
   return (
     <DropdownMenu.Root modal={false}>
       <DropdownMenu.Trigger asChild>
@@ -79,6 +110,17 @@ function PickMenu({
               </DropdownMenu.RadioItem>
             ))}
           </DropdownMenu.RadioGroup>
+          {create && (
+            <div className="mt-1 border-t border-line pt-1">
+              <DropdownMenu.Item
+                onSelect={() => setCreating(true)}
+                className={cx(MENU_ITEM, "cursor-pointer text-accent")}
+              >
+                <AddIcon size={14} className="text-accent!" />
+                <span>{create.label}</span>
+              </DropdownMenu.Item>
+            </div>
+          )}
         </DropdownMenu.Content>
       </DropdownMenu.Portal>
     </DropdownMenu.Root>
@@ -97,14 +139,17 @@ export function BulkBar({ ids, onClear }: { ids: ReadonlySet<string>; onClear():
   const projects = useStoreState((s) => s.projects);
   const epics = useStoreState((s) => s.epics);
   const tags = useStoreState((s) => s.tags);
+  const [creatingTag, setCreatingTag] = useState(false);
   const picked = [...ids].flatMap((id) => (allTasks[id] ? [allTasks[id] as Task] : []));
   if (picked.length === 0) return null;
 
   const set = (changes: TaskChange[]) => void updateTasks(store, ids, changes);
   const shared = <T,>(f: (t: Task) => T) => common(picked.map(f));
+  const sharedProject = shared((t) => t.project_id);
   const tagList = Object.values(tags).sort((a, b) => a.name.localeCompare(b.name));
   const sharedDue = shared((t) => t.due_date);
-  const sharedStatus = statuses.find((s) => s.id === shared((t) => t.status_id));
+  const statusChoices = statusesForProject(statuses, sharedProject);
+  const sharedStatus = statusChoices.find((s) => s.id === shared((t) => t.status_id));
 
   return (
     <div
@@ -120,7 +165,7 @@ export function BulkBar({ ids, onClear }: { ids: ReadonlySet<string>; onClear():
         label="Status"
         icon={<Dot color={sharedStatus?.color ?? null} />}
         current={sharedStatus?.id ?? null}
-        choices={statuses.map((s) => ({
+        choices={statusChoices.map((s) => ({
           value: s.id,
           label: s.name,
           icon: <Dot color={s.color ?? null} />,
@@ -138,6 +183,15 @@ export function BulkBar({ ids, onClear }: { ids: ReadonlySet<string>; onClear():
         label="Project"
         icon={<ProjectsIcon size={14} />}
         current={shared((t) => t.project_id ?? "")}
+        create={{
+          label: "New project…",
+          placeholder: "Project name",
+          onCreate: async (name) => {
+            const id = await createProject(store, name);
+            if (id) set([{ project_id: id }]);
+            return id;
+          },
+        }}
         choices={[
           { value: "", label: "No project" },
           ...Object.values(projects)
@@ -146,29 +200,36 @@ export function BulkBar({ ids, onClear }: { ids: ReadonlySet<string>; onClear():
         ]}
         onPick={(id) => set([{ project_id: id || null }])}
       />
-      {Object.keys(epics).length > 0 && (
-        <PickMenu
-          label="Epic"
-          icon={<LozengeIcon size={14} />}
-          current={shared((t) => t.epic_id ?? "")}
-          choices={[
-            { value: "", label: "No epic" },
-            ...epicsForProject(
-              Object.values(epics),
-              shared((t) => t.project_id),
-              projects,
-              shared((t) => t.epic_id),
-            )
-              .sort(byRank)
-              .map((e) => ({
-                value: e.id,
-                label: e.name,
-                icon: <EpicMark epic={e} size={12} />,
-              })),
-          ]}
-          onPick={(id) => set([{ epic_id: id || null }])}
-        />
-      )}
+      <PickMenu
+        label="Epic"
+        icon={<LozengeIcon size={14} />}
+        current={shared((t) => t.epic_id ?? "")}
+        create={{
+          label: "New epic…",
+          placeholder: "Epic name",
+          onCreate: async (name) => {
+            const id = await createEpic(store, name, sharedProject);
+            if (id) set([{ epic_id: id }]);
+            return id;
+          },
+        }}
+        choices={[
+          { value: "", label: "No epic" },
+          ...epicsForProject(
+            Object.values(epics),
+            sharedProject,
+            projects,
+            shared((t) => t.epic_id),
+          )
+            .sort(byRank)
+            .map((e) => ({
+              value: e.id,
+              label: e.name,
+              icon: <EpicMark epic={e} size={12} />,
+            })),
+        ]}
+        onPick={(id) => set([{ epic_id: id || null }])}
+      />
       <DatePicker
         value={sharedDue}
         onValueChange={(due_date) => set([{ due_date }])}
@@ -178,7 +239,19 @@ export function BulkBar({ ids, onClear }: { ids: ReadonlySet<string>; onClear():
         <DueDateIcon size={14} />
         Due
       </DatePicker>
-      {tagList.length > 0 && (
+      {creatingTag ? (
+        <InlineInput
+          initial=""
+          autoFocus
+          placeholder="Tag name"
+          className="h-7 w-36 py-0.5 text-[13px]"
+          onCommit={async (raw) => {
+            setCreatingTag(false);
+            await createTagOnTasks(store, ids, raw);
+          }}
+          onCancel={() => setCreatingTag(false)}
+        />
+      ) : (
         <DropdownMenu.Root modal={false}>
           <DropdownMenu.Trigger asChild>
             <Button size="sm" variant="ghost">
@@ -213,6 +286,15 @@ export function BulkBar({ ids, onClear }: { ids: ReadonlySet<string>; onClear():
                   </DropdownMenu.CheckboxItem>
                 );
               })}
+              <div className="mt-1 border-t border-line pt-1">
+                <DropdownMenu.Item
+                  onSelect={() => setCreatingTag(true)}
+                  className={cx(MENU_ITEM, "cursor-pointer text-accent")}
+                >
+                  <AddIcon size={14} className="text-accent!" />
+                  <span>New tag…</span>
+                </DropdownMenu.Item>
+              </div>
             </DropdownMenu.Content>
           </DropdownMenu.Portal>
         </DropdownMenu.Root>

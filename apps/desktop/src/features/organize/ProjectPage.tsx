@@ -1,10 +1,11 @@
 import { useNavigate } from "@tanstack/react-router";
-import { Presentation } from "lucide-react";
+import { ChevronDown, ChevronRight, Presentation } from "lucide-react";
 import { DropdownMenu, Popover } from "radix-ui";
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import {
   ArchiveIcon as Archive,
   UnarchiveIcon as ArchiveRestore,
+  ColumnsIcon,
   FileTextIcon,
   MoreIcon as MoreHorizontal,
   DeleteIcon as Trash2,
@@ -18,12 +19,16 @@ import {
   MENU_SEPARATOR,
   Select,
 } from "../../components/ui";
+import { boardsOf } from "../../lib/boards";
+import { meetingsLinkedTo } from "../../lib/meetings";
+import { notesForProject } from "../../lib/notes";
 import type { Project } from "../../lib/types";
-import { deleteProject, moveProject, updateProject } from "../../store/actions";
+import { createProject, deleteProject, moveProject, updateProject } from "../../store/actions";
 import { useStoreState, useTaskStore } from "../../store/context";
 import { ProjectFolderButton } from "../agents/ProjectFolderButton";
 import { BoardsSection, useNewOwnedBoard } from "../boards/BoardsSection";
 import { ProjectNotes, useNewProjectNote } from "../notes/ProjectNotes";
+import { RoadmapPage } from "../roadmap/RoadmapPage";
 import { MeetingsSection } from "../scribe/MeetingsSection";
 import { EditableTitle } from "../shell/EditableTitle";
 import { ViewPage } from "../shell/ViewPage";
@@ -98,6 +103,89 @@ function ColorPicker({ project }: { project: Project }) {
   );
 }
 
+function projectTopKey(projectId: string) {
+  return `task-master.project-top-collapsed.${projectId}`;
+}
+
+function loadTopCollapsed(projectId: string): boolean {
+  try {
+    return localStorage.getItem(projectTopKey(projectId)) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function saveTopCollapsed(projectId: string, collapsed: boolean) {
+  try {
+    if (collapsed) localStorage.setItem(projectTopKey(projectId), "1");
+    else localStorage.removeItem(projectTopKey(projectId));
+  } catch {
+    // Storage unavailable: keep the choice in memory only.
+  }
+}
+
+function ProjectTopRow({ project }: { project: Project }) {
+  const boards = useStoreState((s) => s.boards);
+  const epics = useStoreState((s) => s.epics);
+  const tasks = useStoreState((s) => s.tasks);
+  const notes = useStoreState((s) => s.notes);
+  const projects = useStoreState((s) => s.projects);
+  const meetings = useStoreState((s) => s.meetings);
+  const owner = useMemo(() => ({ project: project.id }), [project.id]);
+  const [collapsed, setCollapsed] = useState(() => loadTopCollapsed(project.id));
+
+  const boardCount = useMemo(
+    () => boardsOf(Object.values(boards), owner, epics, tasks).length,
+    [boards, owner, epics, tasks],
+  );
+  const noteCount = useMemo(() => {
+    const ids = new Set([project.id]);
+    for (const p of Object.values(projects)) if (p.parent_id === project.id) ids.add(p.id);
+    return notesForProject(Object.values(notes), tasks, ids, epics, meetings).length;
+  }, [notes, tasks, projects, epics, meetings, project.id]);
+  const meetingCount = useMemo(
+    () => meetingsLinkedTo(Object.values(meetings), { project: project.id }).length,
+    [meetings, project.id],
+  );
+
+  if (boardCount === 0 && noteCount === 0 && meetingCount === 0) return null;
+
+  const summary = [
+    boardCount > 0 ? `Boards (${boardCount})` : null,
+    noteCount > 0 ? `Notes (${noteCount})` : null,
+    meetingCount > 0 ? `Meetings (${meetingCount})` : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+
+  const toggle = () => {
+    const next = !collapsed;
+    setCollapsed(next);
+    saveTopCollapsed(project.id, next);
+  };
+
+  return (
+    <div className="px-10 pb-2">
+      <button
+        type="button"
+        aria-expanded={!collapsed}
+        onClick={toggle}
+        className="mb-1 flex items-center gap-1.5 rounded-md px-1 py-0.5 text-[12.5px] text-ink-3 transition-colors hover:bg-hover hover:text-ink"
+      >
+        {collapsed ? <ChevronRight size={13} /> : <ChevronDown size={13} />}
+        <span>{summary}</span>
+      </button>
+      {!collapsed && (
+        <div className="flex flex-col gap-2 pt-1">
+          <BoardsSection owner={owner} title={project.name} />
+          <ProjectNotes project={project} />
+          <MeetingsSection link={{ project: project.id }} page={false} limit={3} />
+        </div>
+      )}
+    </div>
+  );
+}
+
 /** A project's tasks, with its settings in the header: name (the mark beside it picks color and icon), area, archive, delete. */
 export function ProjectPage({ project }: { project: Project }) {
   const store = useTaskStore();
@@ -119,18 +207,8 @@ export function ProjectPage({ project }: { project: Project }) {
     <ViewPage
       scope={{ kind: "project", id: project.id }}
       eyebrow={area?.name}
-      details={
-        <>
-          <BoardsSection owner={owner} title={project.name} className="px-10 pb-3" />
-          <ProjectNotes project={project} className="px-10 pb-3" />
-          <MeetingsSection
-            link={{ project: project.id }}
-            page={false}
-            limit={3}
-            className="px-10 pb-3"
-          />
-        </>
-      }
+      details={<ProjectTopRow project={project} />}
+      roadmap={<RoadmapPage projectId={project.id} embedded />}
       title={
         <span className="flex min-w-0 items-center gap-2">
           <ColorPicker project={project} />
@@ -154,6 +232,15 @@ export function ProjectPage({ project }: { project: Project }) {
               value={project.parent_id ?? ""}
               onValueChange={(id) => void moveProject(store, project.id, id || null, null, null)}
               className="h-7 text-[13px] text-ink-2"
+              create={{
+                label: "New area…",
+                placeholder: "Area name",
+                onCreate: async (name) => {
+                  const id = await createProject(store, name, null);
+                  if (id) void moveProject(store, project.id, id, null, null);
+                  return id;
+                },
+              }}
               options={[
                 { value: "", label: "No area" },
                 ...areas.map((a) => ({
@@ -177,6 +264,18 @@ export function ProjectPage({ project }: { project: Project }) {
                 </DropdownMenu.Item>
                 <DropdownMenu.Item className={item} onSelect={() => void newBoard()}>
                   <Presentation size={14} /> New board for it
+                </DropdownMenu.Item>
+                <DropdownMenu.Item
+                  className={item}
+                  onSelect={() =>
+                    void navigate({
+                      to: "/settings",
+                      search: { project: project.id },
+                      hash: "workflow",
+                    })
+                  }
+                >
+                  <ColumnsIcon size={14} /> Board steps…
                 </DropdownMenu.Item>
                 <DropdownMenu.Separator className={MENU_SEPARATOR} />
                 <DropdownMenu.Item

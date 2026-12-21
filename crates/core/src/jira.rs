@@ -494,7 +494,7 @@ struct StatusCtx {
 impl StatusCtx {
     fn load(conn: &Connection) -> Result<Self> {
         let mut stmt = conn.prepare(
-            "SELECT id, name, category FROM statuses WHERE deleted_at IS NULL ORDER BY rank",
+            "SELECT id, name, category FROM statuses WHERE project_id IS NULL AND deleted_at IS NULL ORDER BY rank",
         )?;
         let locals = stmt
             .query_map([], |r| {

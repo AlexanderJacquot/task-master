@@ -4,6 +4,50 @@ Running log for task-master. Read at the start of every session; update at the e
 
 ## Current milestone
 
+**Board view, settings & UX batch** (2026-12-21, branch `feat/board-view-settings-ux`, off `main`
+at `d567269`). **Schema 30** (migration `0030_project_statuses.sql`, `statuses.project_id`):
+the sync server must be updated together with the desktops.
+- **Project-based board steps** (`01a29616`): `statuses.project_id` (NULL = global default).
+  Core scopes name uniqueness, workflow guards (`todo`/`done`), `default_status`, and rank to
+  each workflow; adds `Command::ResetProjectWorkflow` (moves tasks back to matching global
+  statuses and soft-deletes custom columns atomically); `delete_project` soft-deletes custom
+  statuses; `spaces.rs` follows the project's space; `jira.rs` and `sync.rs` stranded-task
+  recovery use global statuses. `apps/desktop/src/bindings.ts` regenerated. Frontend adds
+  `lib/statuses.ts`, `customizeProjectWorkflow` / `resetProjectWorkflow`, cross-project status
+  remapping on `updateTask`, Settings → Workflow scope picker (`Global (default)` | each project
+  with `Customize steps` / `Use global workflow`), `ProjectPage` `⋯ → Board steps…` link
+  (`/settings?project=<id>#workflow`), and per-project status lists across `ViewPage`, `TaskRow`,
+  `TaskDetail`, `PropertyPills`, `BulkBar`, and `FilterBar`. Tests in `store.rs` and
+  `statuses.test.ts`.
+- **Roadmap view in project view** (`01a29615`): `ViewPage` accepts a `roadmap` prop next to
+  `List` and `Board` (remembered per scope in `localStorage`). `RoadmapPage` gains `projectId`
+  and `embedded` mode (compact toolbar without duplicate title, locked to the project's epics).
+- **Collapsible project top row** (`01a2961c`): `ProjectTopRow` wraps `BoardsSection`,
+  `ProjectNotes`, and `MeetingsSection` with a persisted per-project toggle showing counts
+  when collapsed (`task-master.project-top-collapsed.<id>`).
+- **Unselect all in roadmap selection pickers** (`01a29306`): `MultiPick` shows an
+  `Unselect all` footer button whenever items are selected (covers Roadmap Projects & Tags and
+  every other `MultiPick`). Tests in `FilterBar.test.tsx`.
+- **Filter button on by default & active white style** (`01a2961d-0da8`): `ViewPage` starts
+  with `showFilters` true (also kept true on `Reset view`) and renders the `Filter` button with
+  `bg-white text-ink shadow-sm dark:bg-selected` when open.
+- **Create project, epic, and tag from dropdowns** (`01a2961d-af06`): added optional `create`
+  footer + inline input to `Select` / `SelectRoot`, `SelectPill`, `BulkBar` `PickMenu` (and Tags
+  menu), and `MultiPick` (type to filter or create). Wired across `TaskDetail`, `PropertyPills`,
+  `CapturePickers` (Project), `EpicPage`, `ProjectPage`, `BulkBar`, `FilterBar`, `RoadmapPage`,
+  `LineagePage`, `PlanBar`, `MeetingPage`, `MakeTasksDialog`, `ScribePage`, `MetricsPage`,
+  `AgentsPage`, and `SettingsPage` (Default project). Added `createTag` / `createTagOnTasks` in
+  `store/actions.ts`.
+- **Already on `main`** (`01a22d16`): immediate typing in `MultiPick` filter popovers shipped
+  in `c9db9c4` (v0.41.0).
+- Checked: `cargo test -p taskmaster-desktop --lib export_bindings`,
+  `cargo clippy -p taskmaster-core -p taskmaster-mcp -p taskmaster-client -p taskmaster-server --all-targets -- -D warnings`,
+  `cargo test -p taskmaster-core -p taskmaster-mcp -p taskmaster-client -p taskmaster-server`,
+  `pnpm biome check`, `tsc --noEmit`, `pnpm test` (128 passed / 1 skipped, 1,113 passed).
+- Not checked: full workspace clippy/test for `taskmaster-desktop` (`whisper-rs-sys` CMake error
+  on this machine when running concurrently after `export_bindings`), and visual inspection in a
+  live Tauri window.
+
 **Release 0.41.0** (2026-12-20, on `main`, tag `v0.41.0`; notes `docs/releases/0.41.0.md`):
 PR #25 (quick capture centred on the screen in use), PR #26 (Google Antigravity agent support,
 ADR 052), PR #27 (bump `vite` 8.3.5 → 8.3.7 with lockfile updated), and board filter immediate
