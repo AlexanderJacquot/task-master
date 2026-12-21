@@ -480,8 +480,16 @@ impl Host for Inner {
         team
     }
 
+    fn team_only_round(&self, client: &Client) -> Result<(), String> {
+        self.team_round(client)
+    }
+
     fn pending_elsewhere(&self) -> u32 {
         self.team_pending()
+    }
+
+    fn team_cursor(&self) -> Option<i64> {
+        self.team_sync_cursor()
     }
 }
 
@@ -666,12 +674,9 @@ impl Core {
         spawn(
             "team-sync-events",
             Box::new(move || {
-                let cursor = || {
-                    lock(&inner.team)
-                        .as_ref()
-                        .map(|t| t.sync_cursor().unwrap_or(0))
-                };
-                inner.engine.watch_team(&*inner, cursor);
+                inner
+                    .engine
+                    .watch_team(&*inner, || inner.team_sync_cursor());
             }),
         )
     }

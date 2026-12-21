@@ -95,7 +95,10 @@ jobs:
         run: |
           tasks="assembleDebug testDebugUnitTest"
           [ -n "${TM_ANDROID_SIGNING:-}" ] && tasks="$tasks assembleRelease"
-          gradle --no-daemon $tasks
+          # setup-gradle saves its cache from main only, so a pull request downloads every
+          # plugin and library; one network blip there fails the build ("plugin was not
+          # found in any of the following sources"). Try once more: a real error fails twice.
+          gradle --no-daemon $tasks || { echo "::warning::Gradle failed, retrying once"; sleep 20; gradle --no-daemon $tasks; }
 
       - uses: actions/upload-artifact@v7.0.2
         with:

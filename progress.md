@@ -22,6 +22,12 @@ draft PR #31; task "Make widgets for phone apps" `01a29325`).
   and Calendar widget (timeline entry at each start and end); `taskmaster://list/<key>` on
   both. No new dependency (ADR 053 updated). The Calendar widget's content (today's plan
   from now on: all-day, then blocks and events) was my choice: the task had no description.
+- Fixed (CI): a teammate's edit announced by the team stream never reached a phone unless a
+  whole round happened to follow. `crates/mobile` had no `team_only_round` (the default did
+  nothing) and no `team_cursor`. Both now do what the desktop's do. The team test waits for
+  sync to go quiet before Bob's edit, so it fails every time without the fix (it failed now and
+  then on CI, "the team edit never arrived"). The Android workflow retries Gradle once: with
+  no cache from main, a network blip failed plugin resolution.
 - Checked: on the API 36 emulator every widget placed and drawn, a task completed from the
   Today widget, the list picker, the Calendar widget following a new block, the sync job
   forced with `cmd jobscheduler`, shortcuts in `dumpsys shortcut`, a link and a photo shared

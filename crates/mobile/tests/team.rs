@@ -366,6 +366,20 @@ fn a_member_phone_syncs_the_team_space_beside_its_own() {
     // With the background loops running, Bob's next edit arrives by the team's event
     // stream alone.
     again.start().unwrap();
+    // Let the rounds the streams' first announcements start run out first, so that only
+    // the team stream's announcement of Bob's edit can bring it, by a round of the team
+    // space alone. (That round did nothing on the phone once, and a whole round that
+    // happened to come later hid it.)
+    // Quiet: no round for longer than the engine lets kicks settle (2 s).
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let mut idle_since = Instant::now();
+    while idle_since.elapsed() < Duration::from_millis(2500) {
+        if again.sync_status().syncing {
+            idle_since = Instant::now();
+        }
+        assert!(Instant::now() < deadline, "the first rounds never ended");
+        std::thread::sleep(Duration::from_millis(20));
+    }
     bob_team
         .lock()
         .unwrap()
