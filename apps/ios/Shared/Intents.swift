@@ -1,6 +1,7 @@
 import AppIntents
 import Foundation
 import TaskMasterKit
+import WidgetKit
 
 // Shortcuts, Siri, the Action button and widget buttons (docs/ios-plan.md P5). Compiled
 // into the app and the widget extension: an intent runs in whichever process asks for it,
@@ -71,6 +72,7 @@ struct AddTaskIntent: AppIntent {
 
     func perform() async throws -> some IntentResult & ProvidesDialog {
         _ = try IntentStore.core().capture(text: text, day: IntentStore.day)
+        WidgetCenter.shared.reloadAllTimelines()
         return .result(dialog: "Added to the Inbox.")
     }
 }
@@ -89,6 +91,8 @@ struct CompleteTaskIntent: AppIntent {
 
     func perform() async throws -> some IntentResult {
         try IntentStore.core().setDone(taskId: task.id, done: true)
+        // The same task can be in several widgets (Today and a list): redraw them all.
+        WidgetCenter.shared.reloadAllTimelines()
         return .result()
     }
 }

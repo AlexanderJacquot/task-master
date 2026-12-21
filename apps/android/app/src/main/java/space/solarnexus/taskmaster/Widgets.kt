@@ -14,7 +14,6 @@ import android.os.Bundle
 import android.view.View
 import android.widget.RemoteViews
 import androidx.core.content.edit
-import kotlinx.coroutines.launch
 import uniffi.taskmaster_mobile.ListRow
 import uniffi.taskmaster_mobile.Scope
 import uniffi.taskmaster_mobile.Stage
@@ -97,12 +96,6 @@ object Widgets {
         scheduleRefresh(context, session, today.isNotEmpty() || lists.isNotEmpty(), calendars.isNotEmpty())
     }
 
-    /** Asks for a redraw soon, from a place that cannot wait for it (the app, a provider). */
-    fun requestUpdate(context: Context) {
-        val session = context.taskMaster.session.getOrNull() ?: return
-        session.scope.launch { context.inBackground { update(context, it) } }
-    }
-
     /** Today's or a list's open tasks; [kind] is null for Today. */
     fun drawTasks(
         context: Context,
@@ -155,7 +148,7 @@ object Widgets {
         views.setViewVisibility(checks[i], View.VISIBLE)
         views.setViewVisibility(times[i], View.GONE)
         views.setTextViewText(texts[i], task.title)
-        views.setTextColor(texts[i], context.getColor(if (task.overdue) R.color.widget_danger else R.color.widget_ink))
+        if (task.overdue) tint(context, views, texts[i], R.color.widget_danger)
         views.setContentDescription(checks[i], "Complete ${task.title}")
         val complete =
             Intent(context, WidgetReceiver::class.java)
@@ -224,11 +217,28 @@ object Widgets {
         views.setViewVisibility(checks[i], View.GONE)
         views.setViewVisibility(times[i], View.VISIBLE)
         views.setTextViewText(times[i], time)
-        views.setTextColor(times[i], context.getColor(if (now) R.color.widget_accent else R.color.widget_muted))
+        if (now) tint(context, views, times[i], R.color.widget_accent)
         views.setTextViewText(texts[i], title)
-        views.setTextColor(texts[i], context.getColor(R.color.widget_ink))
         val link = taskId?.let { "taskmaster://task/$it" } ?: "taskmaster://day"
         views.setOnClickPendingIntent(texts[i], open(context, Uri.parse(link)))
+    }
+
+    /**
+     * A text colour other than the layout's. From Android 12 it is the resource, so it
+     * follows the light or dark theme when the launcher redraws; before, the colour of the
+     * moment. Rows left alone keep the layout's own colours, which always follow it.
+     */
+    private fun tint(
+        context: Context,
+        views: RemoteViews,
+        id: Int,
+        color: Int,
+    ) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            views.setColorStateList(id, "setTextColor", color)
+        } else {
+            views.setTextColor(id, context.getColor(color))
+        }
     }
 
     private fun show(
@@ -346,14 +356,14 @@ class TodayWidget : AppWidgetProvider() {
         context: Context,
         manager: AppWidgetManager,
         widgetIds: IntArray,
-    ) = Widgets.requestUpdate(context)
+    ) = work(context) { Widgets.update(context, it) }
 
     override fun onAppWidgetOptionsChanged(
         context: Context,
         manager: AppWidgetManager,
         widgetId: Int,
         options: Bundle,
-    ) = Widgets.requestUpdate(context)
+    ) = work(context) { Widgets.update(context, it) }
 }
 
 /** The open tasks of a list picked when the widget is placed (ListWidgetSetup). */
@@ -362,14 +372,14 @@ class ListWidget : AppWidgetProvider() {
         context: Context,
         manager: AppWidgetManager,
         widgetIds: IntArray,
-    ) = Widgets.requestUpdate(context)
+    ) = work(context) { Widgets.update(context, it) }
 
     override fun onAppWidgetOptionsChanged(
         context: Context,
         manager: AppWidgetManager,
         widgetId: Int,
         options: Bundle,
-    ) = Widgets.requestUpdate(context)
+    ) = work(context) { Widgets.update(context, it) }
 
     override fun onDeleted(
         context: Context,
@@ -383,14 +393,14 @@ class CalendarWidget : AppWidgetProvider() {
         context: Context,
         manager: AppWidgetManager,
         widgetIds: IntArray,
-    ) = Widgets.requestUpdate(context)
+    ) = work(context) { Widgets.update(context, it) }
 
     override fun onAppWidgetOptionsChanged(
         context: Context,
         manager: AppWidgetManager,
         widgetId: Int,
         options: Bundle,
-    ) = Widgets.requestUpdate(context)
+    ) = work(context) { Widgets.update(context, it) }
 }
 
 /** A widget's check (complete the task without opening the app) and the timed redraw. */
