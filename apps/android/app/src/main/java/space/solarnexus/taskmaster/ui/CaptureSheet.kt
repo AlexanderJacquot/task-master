@@ -109,7 +109,7 @@ fun CaptureSheet(
                         try {
                             actions.session.io { attachFile(id, file.absolutePath, name) }
                         } finally {
-                            file.delete()
+                            Attachments.discard(file)
                         }
                     }
                     id

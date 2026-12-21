@@ -77,6 +77,7 @@ import space.solarnexus.taskmaster.DockItem
 import space.solarnexus.taskmaster.Link
 import space.solarnexus.taskmaster.Prefs
 import space.solarnexus.taskmaster.Session
+import space.solarnexus.taskmaster.Shared
 import space.solarnexus.taskmaster.SignInFlow
 import space.solarnexus.taskmaster.Updater
 import space.solarnexus.taskmaster.describe
@@ -159,6 +160,11 @@ fun App(
             )
         }
     var capture by remember { mutableStateOf<String?>(null) }
+    var share by remember { mutableStateOf<Shared?>(null) }
+
+    // A capture opened from outside (the New task shortcut) goes to the Inbox, as the
+    // iPhone's Add Task shortcut; from the + button it follows the tab.
+    var captureOutside by remember { mutableStateOf(false) }
     var search by rememberSaveable { mutableStateOf<String?>(null) }
     val entry by nav.currentBackStackEntryAsState()
     val route = entry?.destination?.route
@@ -193,7 +199,11 @@ fun App(
         LaunchedEffect(link) {
             when (val l = link ?: return@LaunchedEffect) {
                 is Link.Task -> nav.navigate("task/${l.id}")
-                is Link.Capture -> capture = l.text
+                is Link.Capture -> {
+                    captureOutside = true
+                    capture = l.text
+                }
+                is Link.Share -> share = l.shared
                 is Link.Place -> {
                     search = null
                     val item = DockItem.parse(l.place)
@@ -320,6 +330,7 @@ fun App(
                                 }.onSuccess { actions.openNote(it, true) }.onFailure { snackbar.showSnackbar(describe(it)) }
                             }
                         } else {
+                            captureOutside = false
                             capture = ""
                         }
                     }) { Icon(Icons.Default.Add, if (tab == DockItem.Notes) "New note" else "Add a task") }
@@ -330,9 +341,15 @@ fun App(
                 Routes(nav, start, search)
             }
         }
+        share?.let { shared -> ShareSheet(shared, onDismiss = { share = null }) }
         capture?.let { initial ->
-            val project = (tab as? DockItem.Project)?.id
-            CaptureSheet(initial, forToday = tab == DockItem.Today, project = project, onDismiss = { capture = null })
+            val project = (tab as? DockItem.Project)?.id?.takeIf { !captureOutside }
+            CaptureSheet(
+                initial,
+                forToday = tab == DockItem.Today && !captureOutside,
+                project = project,
+                onDismiss = { capture = null },
+            )
         }
     }
 }

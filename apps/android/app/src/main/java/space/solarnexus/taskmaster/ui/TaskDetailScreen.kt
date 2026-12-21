@@ -123,7 +123,7 @@ private fun TaskDetailBody(
                     try {
                         attachFile(id, file.absolutePath, name)
                     } finally {
-                        file.delete()
+                        Attachments.discard(file)
                     }
                 }
             }
@@ -137,7 +137,7 @@ private fun TaskDetailBody(
                     try {
                         attachFile(id, file.absolutePath, name)
                     } finally {
-                        file.delete()
+                        Attachments.discard(file)
                     }
                 }
             }

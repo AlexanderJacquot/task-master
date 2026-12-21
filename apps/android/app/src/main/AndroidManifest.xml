@@ -3,6 +3,8 @@
 
     <!-- Sync with the server (crates/client, in Rust). -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Background sync waits for a network (SyncJob). -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <!-- Reminders for due tasks and planned time blocks, rescheduled after a restart. -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
@@ -29,11 +31,17 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
-            <!-- Share text or a link from another app: it becomes a task in the Inbox. -->
+            <!-- Share text, a link or images from another app: a task in the Inbox (ShareSheet). -->
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="text/plain" />
+                <data android:mimeType="image/*" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="image/*" />
             </intent-filter>
             <!-- The OpenID sign-in comes back here (the server's redirect for phones). -->
             <intent-filter>
@@ -42,7 +50,8 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="taskmaster" android:host="oidc" android:path="/callback" />
             </intent-filter>
-            <!-- Links into the app, the same as the iPhone's: task/<id>, inbox, today, day. -->
+            <!-- Links into the app, the same as the iPhone's: task/<id>, inbox, today, day,
+                 list/<key> (a widget's list); capture (a launcher shortcut) opens the sheet. -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
@@ -51,8 +60,65 @@
                 <data android:scheme="taskmaster" android:host="inbox" />
                 <data android:scheme="taskmaster" android:host="today" />
                 <data android:scheme="taskmaster" android:host="day" />
+                <data android:scheme="taskmaster" android:host="list" />
+                <data android:scheme="taskmaster" android:host="capture" />
             </intent-filter>
         </activity>
+
+        <!-- Picks the list a Tasks widget shows, when it is placed or reconfigured. -->
+        <activity
+            android:name=".ListWidgetSetup"
+            android:exported="true"
+            android:label="Tasks widget">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_CONFIGURE" />
+            </intent-filter>
+        </activity>
+
+        <!-- The home-screen widgets (Widgets.kt). -->
+        <receiver
+            android:name=".TodayWidget"
+            android:exported="true"
+            android:label="Today">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_today_info" />
+        </receiver>
+        <receiver
+            android:name=".ListWidget"
+            android:exported="true"
+            android:label="Tasks">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_list_info" />
+        </receiver>
+        <receiver
+            android:name=".CalendarWidget"
+            android:exported="true"
+            android:label="Calendar">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_calendar_info" />
+        </receiver>
+        <!-- A widget's check, and its timed redraw. -->
+        <receiver
+            android:name=".WidgetReceiver"
+            android:exported="false" />
+
+        <!-- Sync while the app is closed (Background.kt). -->
+        <service
+            android:name=".SyncJob"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
 
         <receiver
             android:name=".ReminderReceiver"

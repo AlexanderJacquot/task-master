@@ -45,8 +45,9 @@ object Attachments {
     }
 
     /**
-     * Copies a file the user picked (a content URI) to the cache under its own name, so the
-     * core can store it. The caller deletes it.
+     * Copies a file the user picked or shared (a content URI) to the cache under its own
+     * name, in a folder of its own (two shared photos are often both "image.jpg"), so the
+     * core can store it. The caller throws it away with [discard].
      */
     fun copyIn(
         context: Context,
@@ -56,9 +57,15 @@ object Attachments {
             context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
                 if (c.moveToFirst()) c.getString(0) else null
             } ?: uri.lastPathSegment ?: "file"
-        val dir = File(context.cacheDir, "incoming").apply { mkdirs() }
+        val dir = File(context.cacheDir, "incoming/${java.util.UUID.randomUUID()}").apply { mkdirs() }
         val file = File(dir, name.replace('/', '_'))
         context.contentResolver.openInputStream(uri)!!.use { input -> file.outputStream().use { input.copyTo(it) } }
         return file to name
+    }
+
+    /** Deletes a file [copyIn] made, and its folder. */
+    fun discard(file: File) {
+        file.delete()
+        file.parentFile?.delete()
     }
 }

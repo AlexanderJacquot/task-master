@@ -43,6 +43,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import space.solarnexus.taskmaster.Agenda
 import space.solarnexus.taskmaster.SearchOrder
 import space.solarnexus.taskmaster.Session
 import space.solarnexus.taskmaster.quietly
@@ -58,9 +59,6 @@ import uniffi.taskmaster_mobile.Stage
 import uniffi.taskmaster_mobile.TaskRow
 import uniffi.taskmaster_mobile.ViewLayout
 
-/** A time block or a timed calendar event, as the Now / Next card shows it. */
-private data class Slot(val title: String, val start: Long, val end: Long)
-
 /** What was picked for or falls due today: overdue first, then the rest, done ones last. */
 @Composable
 fun TodayScreen(openPlan: () -> Unit) {
@@ -71,15 +69,8 @@ fun TodayScreen(openPlan: () -> Unit) {
     // The server's calendar, when the screen opens (the core keeps it five minutes).
     LaunchedEffect(Unit) { quietly { actions.session.io { refreshCalendar() } } }
     val now = System.currentTimeMillis()
-    val slots =
-        (
-            blocks?.getOrNull().orEmpty().map { Slot(it.title, it.startAt, it.endAt) } +
-                events?.getOrNull().orEmpty().mapNotNull { e ->
-                    if (e.startAt != null && e.endAt != null) Slot(e.title, e.startAt!!, e.endAt!!) else null
-                }
-        ).filter { it.end > now }.sortedBy { it.start }
-    val next = slots.firstOrNull()
-    val then = slots.drop(1).firstOrNull { next != null && it.start >= next.end }
+    val slots = Agenda.slots(blocks?.getOrNull().orEmpty(), events?.getOrNull().orEmpty())
+    val (next, then) = Agenda.nowNext(slots, now) ?: (null to null)
     Refreshable {
         Loaded(rows) { all ->
             val tasks = all.filterIsInstance<ListRow.Task>().map { it.task }

@@ -576,7 +576,7 @@ private fun NoteEditor(
                         try {
                             name to actions.session.io { attachNoteFile(note.id, file.absolutePath, name) }
                         } finally {
-                            file.delete()
+                            Attachments.discard(file)
                         }
                     }.onSuccess { (name, id) -> body = insertLine(body, "![$name](attachment:$id)") }
                         .onFailure { actions.say(space.solarnexus.taskmaster.describe(it)) }

@@ -22,7 +22,7 @@ Metrics, backups, the calendar sync runner, textured themes) are in ADR 040.
 | Add a task from every tab (capture bar / + button) | ✅ | ✅ | |
 | Undo, and Redo from the same menu | ✅ | ✅ | |
 | Pull to refresh (sync now, calendar) on Today, Browse, lists, Plan | ✅ | ✅ | |
-| Links: `taskmaster://task/<id>`, `inbox`, `today`, `day` | ✅ | ✅ | |
+| Links: `taskmaster://task/<id>`, `inbox`, `today`, `day`, `list/<key>` (a widget's list) | ❌ | ✅ | iPhone: no `list/` yet. Android also has `capture`, which only opens the sheet (its New task shortcut). |
 | Sync state shown in the top bar, opening sync | ✅ | ✅ | |
 | Haptic tick when a task is completed or captured | ✅ | ✅ | |
 
@@ -134,8 +134,10 @@ Metrics, backups, the calendar sync runner, textured themes) are in ADR 040.
 | Feature | iPhone | Android | Notes |
 |---|---|---|---|
 | Reminders: due at 9:00, planned blocks at their start; tap opens the task | ✅ | ✅ | |
-| Sync in the background while the app is closed | ✅ | ❌ | iPhone: BGAppRefresh. |
-| Today widget, complete a task from it | ✅ | ❌ | |
-| Shortcuts: add a task, show today, complete a task | ✅ | ❌ | iPhone: App Intents and Siri. Android: launcher shortcuts. |
-| Share to Task Master: text, a link, images | ✅ | 🟡 | Android: text only, into capture. |
+| Sync in the background while the app is closed | ✅ | ✅ | iPhone: BGAppRefresh. Android: a JobScheduler job about every 15 minutes with a network; it also redoes reminders and widgets. |
+| Widget "Today": today's open tasks, complete one from it | ✅ | ✅ | |
+| Widget "Tasks": the open tasks of a list picked for it (Inbox, Today, All, a project, a tag, a saved view), complete one from it | ❌ | ✅ | Keys as `list/<key>`: `inbox`, `project:<id>`, … |
+| Widget "Calendar": today's plan from now on (all-day events, then blocks and events, "Now" first), redrawn as they start and end | ❌ | ✅ | Reads the phone's copy of the calendar; never the network. |
+| Shortcuts: add a task, show today, complete a task | ✅ | 🟡 | iPhone: App Intents and Siri. Android: launcher shortcuts New task (to the Inbox) and Today; a launcher shortcut cannot take a task, so completing one is the widgets' check. |
+| Share to Task Master: text, a link, images (up to 5): an editable title, the link and text as the description | ✅ | ✅ | The text is not read as capture syntax. |
 | Tasks in the phone's search | ✅ | — | iPhone: Spotlight. Android has no system index for apps. |

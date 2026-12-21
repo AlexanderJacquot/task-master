@@ -1,4 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Task Master</string>
+    <string name="widget_today">Today\'s open tasks; tick one off from here.</string>
+    <string name="widget_list">The open tasks of a list you pick: Inbox, a project, a tag or a saved view.</string>
+    <string name="widget_calendar">Today\'s plan: what is on now and next, blocks and events.</string>
 </resources>

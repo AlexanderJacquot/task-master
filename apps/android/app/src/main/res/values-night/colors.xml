@@ -1,4 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <color name="ground">#191919</color>
+    <!-- The widgets (Theme.kt's dark palette). -->
+    <color name="widget_ground">#2A2A2A</color>
+    <color name="widget_ink">#E8E7E4</color>
+    <color name="widget_muted">#82817D</color>
+    <color name="widget_danger">#EB6F68</color>
+    <color name="widget_accent">#5AA3EE</color>
 </resources>

@@ -127,6 +127,8 @@ class BootReceiver : BroadcastReceiver() {
             try {
                 context.getSharedPreferences("reminders", Context.MODE_PRIVATE).edit { clear() }
                 Reminders.schedule(context, session)
+                // The widgets' timed redraw was an alarm too.
+                quietly { Widgets.update(context, session) }
             } finally {
                 done.finish()
             }

@@ -16,27 +16,39 @@ class TaskMasterApplication : Application() {
     /** What the person set on this phone only: the dock, the search options. */
     val prefs: Prefs by lazy { Prefs.open(this) }
 
+    /** A screen of the app is showing; work in the background leaves the core as it is then. */
+    @Volatile
+    var onScreen = false
+        private set
+
     @OptIn(FlowPreview::class)
     override fun onCreate() {
         super.onCreate()
         val session = session.getOrNull() ?: return
         Reminders.createChannel(this)
         quietly { session.start() }
+        quietly { SyncJob.schedule(this) }
+        quietly { Shortcuts.publish(this) }
         ProcessLifecycleOwner.get().lifecycle.addObserver(
             object : DefaultLifecycleObserver {
                 override fun onStart(owner: LifecycleOwner) {
+                    onScreen = true
                     session.resume()
                     session.kick()
                 }
 
                 override fun onStop(owner: LifecycleOwner) {
+                    onScreen = false
                     session.suspend()
                 }
             },
         )
-        // Reminders follow the data: reschedule a moment after the last change.
+        // Reminders and the widgets follow the data: redone a moment after the last change.
         session.scope.launch {
-            session.dataVersion.debounce(1_500).collect { Reminders.schedule(this@TaskMasterApplication, session) }
+            session.dataVersion.debounce(1_500).collect {
+                Reminders.schedule(this@TaskMasterApplication, session)
+                quietly { Widgets.update(this@TaskMasterApplication, session) }
+            }
         }
     }
 }
