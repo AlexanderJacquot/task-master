@@ -1765,9 +1765,17 @@ fn bad_imports_change_nothing() {
     tasks[0]["project_id"] = serde_json::json!(new_id());
     assert!(invalid(s.import(&broken)).contains("broken reference"));
 
-    let mut unknown = good;
+    let mut unknown = good.clone();
     unknown.tables["tags"][0]["evil"] = serde_json::json!("x");
     assert!(invalid(s.import(&unknown)).contains("unknown column"));
+
+    // A table left out (a truncated or hand-made file) would empty it.
+    let mut partial = good.clone();
+    partial.tables.remove("tasks");
+    assert!(invalid(s.import(&partial)).contains("'tasks'"));
+    let mut empty = good;
+    empty.tables.clear();
+    assert!(s.import(&empty).is_err());
 
     assert_eq!(s.snapshot().unwrap(), before);
 }

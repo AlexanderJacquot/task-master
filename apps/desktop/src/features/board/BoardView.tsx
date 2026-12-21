@@ -109,6 +109,21 @@ export function dragGroup(cells: Cells, picked: ReadonlySet<string>, id: string)
   return ids.length > 1 ? ids : null;
 }
 
+/**
+ * Whether a drop of `ids` onto cell `to`, which then reads `order`, changes anything. Under
+ * a sort other than rank the sort places the cards, so only a move to another cell does.
+ */
+export function dropMoves(
+  cells: Cells,
+  ids: readonly string[],
+  to: string,
+  order: string[],
+  ranked: boolean,
+): boolean {
+  const unmoved = ids.every((id) => cells[to]?.includes(id));
+  return !unmoved || (ranked && !sameOrder(order, cells[to]));
+}
+
 /** The cells without the cards dragged along with `id` (they show again at the drop). */
 export function withoutOthers(cells: Cells, group: readonly string[], id: string): Cells {
   const along = new Set(group.filter((other) => other !== id));
@@ -262,9 +277,10 @@ export function BoardView({ board, selectedId, picked, onOpen, onPick, onAdd, lo
         statusId,
         order,
         laneChanges: lanesByKey.get(laneKey)?.changes ?? [],
+        keepRanks: !board.ranked,
       });
     },
-    [store, lanesByKey],
+    [store, lanesByKey, board.ranked],
   );
 
   const onDragStart = ({ active }: DragStartEvent) => {
@@ -335,8 +351,7 @@ export function BoardView({ board, selectedId, picked, onOpen, onPick, onAdd, lo
     if (columns.isCollapsed(toStatus) || laneShut) {
       order = [...ids, ...order.filter((other) => !ids.includes(other))];
     }
-    const unmoved = ids.every((other) => findCell(other, boardCells) === to);
-    if (unmoved && sameOrder(order, boardCells[to])) return;
+    if (!dropMoves(boardCells, ids, to, order, board.ranked)) return;
     drop(ids, to, order);
   };
 

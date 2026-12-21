@@ -326,15 +326,53 @@ pub struct AppConfig {
 }
 
 impl AppConfig {
-    /// A missing or unreadable file gives the defaults (and is reported on stderr).
+    /// A missing file gives the defaults. A file that does not parse whole (a newer
+    /// version's setting, a hand-edit typo) keeps every section that still parses, so the
+    /// data folder, sync account and the rest survive one bad value; the file itself is
+    /// copied aside first, since the next save rewrites it.
     pub fn load(path: &Path) -> Self {
-        match std::fs::read_to_string(path) {
-            Ok(text) => serde_json::from_str(&text).unwrap_or_else(|err| {
-                eprintln!("ignoring unreadable {}: {err}", path.display());
-                Self::default()
-            }),
-            Err(_) => Self::default(),
+        let Ok(text) = std::fs::read_to_string(path) else {
+            return Self::default();
+        };
+        match serde_json::from_str(&text) {
+            Ok(config) => config,
+            Err(err) => {
+                let aside =
+                    path.with_extension(format!("json.unreadable-{}", taskmaster_core::now_ms()));
+                let _ = std::fs::copy(path, &aside);
+                eprintln!(
+                    "{} does not parse ({err}); kept the sections that do, copy in {}",
+                    path.display(),
+                    aside.display()
+                );
+                Self::salvage(&text)
+            }
         }
+    }
+
+    /// The defaults, with each top-level section of `text` that parses on its own.
+    fn salvage(text: &str) -> Self {
+        let Ok(serde_json::Value::Object(sections)) = serde_json::from_str(text) else {
+            return Self::default();
+        };
+        let Ok(mut merged) = serde_json::to_value(Self::default()) else {
+            return Self::default();
+        };
+        for (key, value) in sections {
+            let before = merged.get(&key).cloned();
+            merged[&key] = value;
+            if serde_json::from_value::<Self>(merged.clone()).is_err() {
+                match before {
+                    Some(v) => merged[&key] = v,
+                    None => {
+                        if let Some(map) = merged.as_object_mut() {
+                            map.remove(&key);
+                        }
+                    }
+                }
+            }
+        }
+        serde_json::from_value(merged).unwrap_or_default()
     }
 
     /// Written atomically, and only readable by the user (it holds secrets and tokens).
@@ -343,12 +381,16 @@ impl AppConfig {
             std::fs::create_dir_all(dir)?;
         }
         let tmp = path.with_extension("json.tmp");
-        std::fs::write(&tmp, serde_json::to_string_pretty(self)?)?;
+        let _ = std::fs::remove_file(&tmp);
+        let mut file = std::fs::OpenOptions::new();
+        file.write(true).create_new(true);
+        // Private from its creation, not after: there is no moment others may read it.
         #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600))?;
-        }
+        std::os::unix::fs::OpenOptionsExt::mode(&mut file, 0o600);
+        std::io::Write::write_all(
+            &mut file.open(&tmp)?,
+            serde_json::to_string_pretty(self)?.as_bytes(),
+        )?;
         std::fs::rename(tmp, path)
     }
 }
@@ -529,6 +571,31 @@ mod tests {
         let off: AgentSettings =
             serde_json::from_str(r#"{"runtime":"native","edit_user_tasks":false}"#).unwrap();
         assert!(!off.edit_user_tasks);
+    }
+
+    #[test]
+    fn a_config_with_one_bad_value_keeps_the_rest() {
+        let dir = std::env::temp_dir().join(format!("tm-config-{}", taskmaster_core::new_id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.json");
+        // As a newer version writes it: an agent provider this one does not know.
+        let text = r#"{
+            "data_dir": "/data/tasks",
+            "sync": {"url": "https://tasks.example.org", "token": "tm_abc",
+                     "device_name": "Laptop", "joined": true},
+            "agents": {"runtime": "native", "provider": "from-the-future"}
+        }"#;
+        std::fs::write(&path, text).unwrap();
+        let config = AppConfig::load(&path);
+        assert_eq!(config.data_dir, Some(PathBuf::from("/data/tasks")));
+        assert_eq!(config.sync.unwrap().token.as_deref(), Some("tm_abc"));
+        assert_eq!(config.agents, AgentSettings::default());
+        let kept = std::fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .any(|e| e.file_name().to_string_lossy().contains("unreadable"));
+        assert!(kept, "the original was not copied aside");
+        assert_eq!(AppConfig::salvage("not json"), AppConfig::default());
     }
 
     #[test]

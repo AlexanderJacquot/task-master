@@ -251,4 +251,21 @@ describe("moveCards", () => {
     });
     expect(boardColumns(store)[1]).toEqual([first, x.id, y.id, second]);
   });
+
+  it("under another sort, keeps every rank and only changes the column", async () => {
+    const a = task({ rank: "a0", status_id: STATUS.todo });
+    const b = task({ rank: "a1", status_id: STATUS.todo });
+    const m = task({ rank: "a5", status_id: STATUS.backlog });
+    const { store, executed } = await setup([a, b, m]);
+
+    await moveCards(store, {
+      ids: [m.id],
+      statusId: STATUS.todo,
+      order: [b.id, m.id, a.id],
+      keepRanks: true,
+    });
+    expect(executed[0]).toEqual([
+      { type: "move_task", id: m.id, status_id: STATUS.todo, rank: "a5" },
+    ]);
+  });
 });

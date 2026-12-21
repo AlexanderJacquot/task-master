@@ -306,30 +306,25 @@ pub(crate) mod dates {
         }
         // +3d, +2w
         if let Some(rest) = lower.strip_prefix('+') {
-            let (num, unit) = rest.split_at(rest.len().checked_sub(1)?);
-            let n: i64 = num.parse().ok().filter(|n| (1..=3650).contains(n))?;
-            return match unit {
-                "d" => Some(to_iso(now + n)),
-                "w" => Some(to_iso(now + 7 * n)),
-                _ => None,
+            // By character: the unit may be any letter typed, `é` included.
+            let (per, num) = if let Some(num) = rest.strip_suffix('d') {
+                (1, num)
+            } else {
+                (7, rest.strip_suffix('w')?)
             };
+            let n: i64 = num.parse().ok().filter(|n| (1..=3650).contains(n))?;
+            return Some(to_iso(now + per * n));
         }
         // 2026-12-01
         if to_days(raw).is_some() {
             return Some(raw.to_owned());
         }
-        // 12-01: this year, or next year once the date has passed.
+        // 12-01: its next occurrence, today included (02-29: the next leap year).
         if raw.len() == 5 && raw.as_bytes()[2] == b'-' {
-            let year = &today[0..4];
-            let this_year = format!("{year}-{raw}");
-            let days = to_days(&this_year)?;
-            if days >= now {
-                return Some(this_year);
-            }
-            let next: i64 = year.parse::<i64>().ok()? + 1;
-            let next_year = format!("{next:04}-{raw}");
-            to_days(&next_year)?;
-            return Some(next_year);
+            let year: i64 = today.get(0..4)?.parse().ok()?;
+            return (year..year + 8)
+                .map(|y| format!("{y:04}-{raw}"))
+                .find(|date| to_days(date).is_some_and(|days| days >= now));
         }
         None
     }
@@ -376,6 +371,50 @@ mod tests {
         ];
         let parsed: Vec<(&str, Parsed)> = lines.iter().map(|l| (*l, parse(l, TODAY))).collect();
         insta::assert_yaml_snapshot!(parsed);
+    }
+
+    /// Typed one key at a time, capture is parsed after each: no prefix of any line may
+    /// panic, whatever characters it holds.
+    #[test]
+    fn never_panics_on_any_prefix_of_unusual_input() {
+        let lines = [
+            "buy ^+1d😀 #café @Été !high +epic:\"Ünï\"",
+            "^+é ^+3é ^+😀 ^+ ^+d ^é1-01 ^1é-01 ^aé-01 ^😀",
+            "^02-29 ^99999-01-01 ^9999-12-31 ^+0d ^+3651d ^-1d",
+            "@\" #\" +epic:\" !\u{301} ^\u{301}",
+            "\u{202e}right to left\u{202c} ^tod\u{0}ay",
+        ];
+        for line in lines {
+            for (end, _) in line.char_indices().chain([(line.len(), ' ')]) {
+                let _ = parse(&line[..end], TODAY);
+            }
+        }
+    }
+
+    #[test]
+    fn a_relative_date_with_a_non_ascii_unit_is_a_warning() {
+        for raw in ["x ^+é", "x ^+3é", "x ^+😀", "x ^+1d😀"] {
+            let p = parse(raw, TODAY);
+            assert_eq!(p.due_date, None, "{raw}");
+            assert!(!p.warnings.is_empty(), "{raw}");
+        }
+    }
+
+    #[test]
+    fn february_29_goes_to_the_next_leap_year() {
+        assert_eq!(
+            parse("x ^02-29", "2027-11-04").due_date.as_deref(),
+            Some("2028-02-29")
+        );
+        assert_eq!(
+            parse("x ^02-29", "2026-11-04").due_date.as_deref(),
+            Some("2028-02-29")
+        );
+        assert_eq!(
+            parse("x ^02-29", "2028-01-10").due_date.as_deref(),
+            Some("2028-02-29")
+        );
+        assert_eq!(parse("x ^02-30", TODAY).due_date, None);
     }
 
     #[test]

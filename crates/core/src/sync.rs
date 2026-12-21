@@ -592,6 +592,40 @@ fn repair_pass(b: &mut Batch<'_, '_>) -> Result<()> {
         ))?;
     }
 
+    // Note folders (ADR 032), as board folders: what sits in a deleted folder moves to the
+    // top level, and in a loop of moves the earliest is undone.
+    for (sql, entity, column) in [
+        (
+            "SELECT c.id FROM note_folders c JOIN note_folders f ON f.id = c.parent_id
+             WHERE c.deleted_at IS NULL AND f.deleted_at IS NOT NULL ORDER BY c.id",
+            Entity::NoteFolder,
+            "parent_id",
+        ),
+        (
+            "SELECT n.id FROM notes n JOIN note_folders f ON f.id = n.folder_id
+             WHERE n.deleted_at IS NULL AND f.deleted_at IS NOT NULL ORDER BY n.id",
+            Entity::Note,
+            "folder_id",
+        ),
+    ] {
+        for id in ids(b.tx, sql)? {
+            b.apply(Change::new(
+                entity,
+                &id,
+                OpKind::Update,
+                json!({ column: null }),
+            ))?;
+        }
+    }
+    for id in cycle_breaks(b.tx, Entity::NoteFolder, "note_folders")? {
+        b.apply(Change::new(
+            Entity::NoteFolder,
+            &id,
+            OpKind::Update,
+            json!({ "parent_id": null }),
+        ))?;
+    }
+
     // Projects nest one level: a project under a project that itself has a parent (which
     // includes cycles). The earliest of the two moves is undone.
     let nested: Vec<(Id, Id)> = rows(

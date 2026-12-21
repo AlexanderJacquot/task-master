@@ -409,7 +409,15 @@ impl Store {
             return Ok(None);
         };
         let guarded = self.author.is_some();
-        let changes = self.write(|b| history::invert_batch(b, &batch_id, guarded))?;
+        let changes = match self.write(|b| history::replay(b, &batch_id, guarded)) {
+            Ok(changes) => changes,
+            Err(e @ Error::Invalid(_)) => {
+                // It can never apply now: drop it, or every later undo stops on it.
+                self.history.did_undo(None);
+                return Err(e);
+            }
+            Err(e) => return Err(e),
+        };
         self.history.did_undo(changes.batch_id.clone());
         Ok(Some(changes))
     }
@@ -420,7 +428,14 @@ impl Store {
             return Ok(None);
         };
         let guarded = self.author.is_some();
-        let changes = self.write(|b| history::invert_batch(b, &batch_id, guarded))?;
+        let changes = match self.write(|b| history::replay(b, &batch_id, guarded)) {
+            Ok(changes) => changes,
+            Err(e @ Error::Invalid(_)) => {
+                self.history.did_redo(None);
+                return Err(e);
+            }
+            Err(e) => return Err(e),
+        };
         self.history.did_redo(changes.batch_id.clone());
         Ok(Some(changes))
     }
@@ -465,7 +480,7 @@ impl Store {
             )));
         }
         let guarded = self.author.is_some();
-        self.write(|b| history::invert_batch(b, batch_id, guarded))
+        self.write(|b| history::replay(b, batch_id, guarded))
     }
 
     /// Every live entity, for hydrating a front end.

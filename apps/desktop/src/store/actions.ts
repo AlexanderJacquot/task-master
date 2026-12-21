@@ -670,6 +670,8 @@ export interface CardDrop {
   order: string[];
   /** What the target swimlane sets (project, epic, priority or assignee); empty without lanes. */
   laneChanges?: TaskChange[];
+  /** The board is sorted by something else than rank: only the column and lane change. */
+  keepRanks?: boolean;
 }
 
 /** True when `change` would leave the task as it is. */
@@ -709,7 +711,9 @@ export function moveCards(store: TaskStore, drop: CardsDrop) {
     if (rank !== undefined) ranks[id] = rank;
   }
   const order = drop.order.filter((id) => id in ranks);
-  const newRanks = ranksForDrop(order, moved, ranks);
+  const newRanks = drop.keepRanks
+    ? Object.fromEntries(moved.map((id) => [id, ranks[id] ?? (s.tasks[id] as Task).rank]))
+    : ranksForDrop(order, moved, ranks);
 
   const now = Date.now();
   const commands: Command[] = [];

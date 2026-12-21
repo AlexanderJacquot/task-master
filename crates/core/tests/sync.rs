@@ -342,6 +342,78 @@ fn latest_link_or_unlink_wins() {
     assert_eq!(task(&a, &id).tag_ids, vec![tag]);
 }
 
+fn folder(s: &mut Store, name: &str, parent_id: Option<&str>) -> String {
+    let folder = NewNoteFolder {
+        name: name.into(),
+        parent_id: parent_id.map(Into::into),
+        ..NewNoteFolder::default()
+    };
+    s.execute(Command::CreateNoteFolder { folder })
+        .unwrap()
+        .note_folders
+        .remove(0)
+        .id
+}
+
+#[test]
+fn note_folders_moved_into_each_other_keep_the_latest_move() {
+    let (mut a, mut b, mut server) = (store(), store(), store());
+    let x = folder(&mut a, "X", None);
+    let y = folder(&mut a, "Y", None);
+    settle(&mut [&mut a, &mut b], &mut server);
+
+    let into = |id: &str, parent: &str| Command::UpdateNoteFolder {
+        id: id.into(),
+        changes: vec![NoteFolderChange::ParentId(Some(parent.into()))],
+    };
+    a.execute(into(&x, &y)).unwrap();
+    b.execute(into(&y, &x)).unwrap();
+    settle(&mut [&mut a, &mut b], &mut server);
+
+    let folders = a.snapshot().unwrap().note_folders;
+    let parent = |id: &str| {
+        folders
+            .iter()
+            .find(|f| f.id == id)
+            .unwrap()
+            .parent_id
+            .clone()
+    };
+    // The earlier move (X into Y) is undone; Y stays in X.
+    assert_eq!((parent(&x), parent(&y)), (None, Some(x.clone())));
+}
+
+#[test]
+fn what_lands_in_a_deleted_note_folder_moves_up() {
+    let (mut a, mut b, mut server) = (store(), store(), store());
+    let x = folder(&mut a, "X", None);
+    settle(&mut [&mut a, &mut b], &mut server);
+
+    a.execute(Command::DeleteNoteFolder { id: x.clone() })
+        .unwrap();
+    let inner = folder(&mut b, "Inner", Some(&x));
+    let note = NewNote {
+        title: "Late".into(),
+        folder_id: Some(x.clone()),
+        ..NewNote::default()
+    };
+    let note = b
+        .execute(Command::CreateNote { note })
+        .unwrap()
+        .notes
+        .remove(0)
+        .id;
+    settle(&mut [&mut a, &mut b], &mut server);
+
+    for s in [&a, &b, &server] {
+        let snap = s.snapshot().unwrap();
+        let n = snap.notes.iter().find(|n| n.id == note).unwrap();
+        assert_eq!(n.folder_id, None);
+        let f = snap.note_folders.iter().find(|f| f.id == inner).unwrap();
+        assert_eq!(f.parent_id, None);
+    }
+}
+
 #[test]
 fn a_subtask_added_under_a_deleted_task_is_deleted() {
     let (mut a, mut b, mut server) = (store(), store(), store());

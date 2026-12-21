@@ -318,17 +318,16 @@ function withTeam(
 function applyChanges(
   state: Entities & Pick<TaskStoreState, "board">,
   changes: Changes,
-  newer?: ReadonlyMap<string, number>,
+  newer?: ReadonlyMap<string, unknown>,
 ): Partial<Entities> {
   let next: Partial<Entities> = {};
   for (const kind of KINDS) {
     const all = (changes[kind] ?? []) as Array<{ id: string; deleted_at: number | null }>;
-    const incoming = isOnBoard(kind)
-      ? all.filter(
-          (e) =>
-            (e as BoardElement | BoardComment).board_id === state.board?.id && !newer?.get(e.id),
-        )
-      : all;
+    const incoming = all.filter(
+      (e) =>
+        !newer?.has(e.id) &&
+        (!isOnBoard(kind) || (e as BoardElement | BoardComment).board_id === state.board?.id),
+    );
     if (!incoming.length) continue;
     const map = mapOf(state, kind);
     for (const entity of incoming) {
@@ -374,12 +373,31 @@ export function createTaskStore(api: Api): TaskStore {
   const unseenBatches = new Map<string, "elements" | "comments" | "any">();
   // Meetings whose transcript was read: re-read when the data is.
   const transcripts = new Set<string>();
-  // What is on the open board with edits shown but not confirmed yet, and how many.
-  const unconfirmed = new Map<string, number>();
+  // Entities with edits shown but not confirmed yet: how many, and what the core last
+  // confirmed of each (undefined: nothing), which the last of them failing goes back to.
+  // Earlier answers are not shown over a later edit; a failed edit leaves it to the later one.
+  const unconfirmed = new Map<string, { count: number; base: unknown }>();
+  // Answers recorded so far: a snapshot read while one landed may not hold it.
+  let writes = 0;
+  // Snapshot reads started: only the latest one is shown, and older callers wait for it.
+  let hydrations = 0;
+  let latest: Promise<void> = Promise.resolve();
+
+  /** Keeps what the core confirmed of entities whose later edit is still on its way. */
+  const rebase = (changes: Changes) => {
+    for (const kind of KINDS) {
+      for (const e of (changes[kind] ?? []) as Array<{ id: string; deleted_at: number | null }>) {
+        const entry = unconfirmed.get(e.id);
+        if (entry) entry.base = e.deleted_at === null ? e : undefined;
+      }
+    }
+  };
 
   const store = createStore<TaskStoreState>()((set, get) => {
     const record = (changes: Changes | null) => {
       if (!changes) return;
+      writes += 1;
+      rebase(changes);
       if (changes.batch_id) {
         ownBatches.add(changes.batch_id);
         // Each id leaves when its event arrives; the cap only guards against lost events.
@@ -488,6 +506,7 @@ export function createTaskStore(api: Api): TaskStore {
             board_elements: content.elements,
             board_comments: content.comments,
           } as Changes;
+          rebase(changes);
           return { board, ...applyChanges(s, changes, unconfirmed) };
         });
       });
@@ -510,6 +529,50 @@ export function createTaskStore(api: Api): TaskStore {
       });
       if (changes) await get().hydrate();
       return changes;
+    };
+
+    /** Reads the snapshots and shows them (the work of `hydrate`, numbered `mine`). */
+    const load = async (mine: number): Promise<void> => {
+      const read = () =>
+        Promise.all([
+          api.snapshot(),
+          api.teamSnapshot
+            ? api.teamSnapshot().catch((err) => {
+                // Once loaded, a failure keeps the team rows shown (below). The first time,
+                // the personal space still opens.
+                if (get().ready) throw err;
+                set({ lastError: `Could not read the team space: ${message(err)}` });
+                return null;
+              })
+            : Promise.resolve(null),
+          api.sync
+            ? api.sync.status().then(
+                (s) => s.team ?? null,
+                () => null,
+              )
+            : Promise.resolve(null),
+        ]);
+      try {
+        let seen = writes;
+        let [snapshot, team, info] = await read();
+        // An edit confirmed meanwhile may have been read before it was written: read again
+        // (a few times at most, when writes keep coming).
+        for (let tries = 0; writes !== seen && tries < 3; tries++) {
+          seen = writes;
+          [snapshot, team, info] = await read();
+        }
+        // A later read is on its way: it is shown instead, once it lands.
+        if (mine !== hydrations) return latest;
+        set({ ...withTeam(fromSnapshot(snapshot), team, info), ready: true, loadError: null });
+        await readNotices();
+        // Transcripts are not in the snapshot: read the open ones again.
+        await readTranscripts([...transcripts]).catch(() => undefined);
+        if (get().board) await catchUp();
+      } catch (err) {
+        // Only a first load that fails has nothing to show; later, the data shown stays.
+        if (get().ready) set({ lastError: message(err) });
+        else set({ loadError: message(err) });
+      }
     };
 
     return {
@@ -542,42 +605,28 @@ export function createTaskStore(api: Api): TaskStore {
       lastError: null,
       pending: 0,
 
-      async hydrate() {
-        try {
-          const [snapshot, team, info] = await Promise.all([
-            api.snapshot(),
-            api.teamSnapshot ? api.teamSnapshot() : Promise.resolve(null),
-            api.sync
-              ? api.sync.status().then(
-                  (s) => s.team ?? null,
-                  () => null,
-                )
-              : Promise.resolve(null),
-          ]);
-          set({ ...withTeam(fromSnapshot(snapshot), team, info), ready: true, loadError: null });
-          await readNotices();
-          // Transcripts are not in the snapshot: read the open ones again.
-          await readTranscripts([...transcripts]).catch(() => undefined);
-          if (get().board) await catchUp();
-        } catch (err) {
-          set({ loadError: message(err) });
-        }
+      hydrate() {
+        const run = load(++hydrations);
+        latest = run;
+        return run;
       },
 
       mutate(commands, optimistic, space) {
-        // Remember what the optimistic edit replaces, entity by entity.
-        const before = new Map<string, unknown>();
-        const elements = ON_BOARD.flatMap((kind) => [
-          ...(optimistic?.upsert?.[kind] ?? []).map((e) => e.id),
-          ...(optimistic?.remove?.[kind] ?? []),
-        ]);
-        for (const id of elements) unconfirmed.set(id, (unconfirmed.get(id) ?? 0) + 1);
+        // The entities the optimistic edit touches, by kind:id.
+        const touched = new Set<string>();
+        /** Counts this edit out; returns what the core last confirmed of those it was last on. */
         const confirmed = () => {
-          for (const id of elements) {
-            const left = (unconfirmed.get(id) ?? 1) - 1;
-            if (left > 0) unconfirmed.set(id, left);
-            else unconfirmed.delete(id);
+          const settled = new Map<string, unknown>();
+          for (const key of touched) {
+            const id = key.slice(key.indexOf(":") + 1);
+            const entry = unconfirmed.get(id);
+            if (!entry) continue;
+            entry.count -= 1;
+            if (entry.count > 0) continue;
+            unconfirmed.delete(id);
+            settled.set(key, entry.base);
           }
+          return settled;
         };
         if (optimistic) {
           set((s) => {
@@ -588,12 +637,19 @@ export function createTaskStore(api: Api): TaskStore {
                 (optimistic.remove as Record<string, string[] | undefined>)?.[kind] ?? [];
               if (!upserts.length && !removals.length) continue;
               const map = mapOf(s, kind) as ById<unknown>;
+              const touch = (id: string) => {
+                if (touched.has(`${kind}:${id}`)) return;
+                touched.add(`${kind}:${id}`);
+                const entry = unconfirmed.get(id);
+                if (entry) entry.count += 1;
+                else unconfirmed.set(id, { count: 1, base: map[id] });
+              };
               for (const entity of upserts) {
-                before.set(`${kind}:${entity.id}`, map[entity.id]);
+                touch(entity.id);
                 map[entity.id] = entity;
               }
               for (const id of removals) {
-                before.set(`${kind}:${id}`, map[id]);
+                touch(id);
                 delete map[id];
               }
               next = { ...next, ...fromMap(kind, map) };
@@ -622,15 +678,16 @@ export function createTaskStore(api: Api): TaskStore {
             record(changes);
             return changes;
           } catch (err) {
-            confirmed();
+            // Entities a later edit is still on are left to that one.
+            const settled = confirmed();
             set((s) => {
               const maps: Partial<Record<Kind, ById<unknown>>> = {};
-              for (const [key, value] of before) {
+              for (const [key, value] of settled) {
                 const [kind, id] = key.split(":") as [Kind, string];
-                // The board it was on has closed, or a later edit is shown: left to that one.
+                // The board it was on has closed.
                 if (isOnBoard(kind)) {
                   const row = value as BoardElement | BoardComment | undefined;
-                  if (unconfirmed.has(id) || (row && row.board_id !== s.board?.id)) continue;
+                  if (row && row.board_id !== s.board?.id) continue;
                 }
                 const map = maps[kind] ?? (mapOf(s, kind) as ById<unknown>);
                 maps[kind] = map;

@@ -174,6 +174,30 @@ impl TaskServer {
         self.with_store(f)
     }
 
+    /// A file a tool may read by path. A session reads only inside its own folder: in its
+    /// stricter modes Claude Code refuses to read elsewhere, and attaching a file would get
+    /// around that (and sync the copy out). Both paths are resolved first, so `..` and
+    /// links cannot leave the folder; a folder this process cannot see allows nothing.
+    fn check_may_read(&self, path: &str) -> Result<(), String> {
+        let Some(session) = &self.session else {
+            return Ok(());
+        };
+        let refused = || {
+            format!(
+                "this session may attach files only from its folder {}; send other content \
+                 as text or base64",
+                session.folder
+            )
+        };
+        let folder = std::fs::canonicalize(&session.folder).map_err(|_| refused())?;
+        let file = std::fs::canonicalize(path).map_err(|_| refused())?;
+        if file.starts_with(&folder) {
+            Ok(())
+        } else {
+            Err(refused())
+        }
+    }
+
     fn session(&self) -> Result<&AgentSession, String> {
         self.session.as_ref().ok_or_else(|| {
             "this MCP server was started without a session; notes and summaries need one".to_owned()
@@ -301,10 +325,18 @@ impl TaskServer {
                 "this would delete the task this session works on; only the user deletes it".into(),
             );
         }
-        if task.owner == TaskOwner::Agent {
-            Ok(())
+        if task.owner != TaskOwner::Agent {
+            return self.check_may_edit_users("this task");
+        }
+        // The delete takes its subtasks along: the user's own among them count as theirs.
+        let users_below = snapshot
+            .tasks
+            .iter()
+            .any(|t| t.owner != TaskOwner::Agent && is_within(snapshot, &t.id, &task.id));
+        if users_below {
+            self.check_may_edit_users("the user's own subtasks under this task")
         } else {
-            self.check_may_edit_users("this task")
+            Ok(())
         }
     }
 }

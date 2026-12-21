@@ -111,6 +111,15 @@ export const CaptureBox = forwardRef<
   const [pick, setPick] = useState<CapturePick>({});
   const seq = useRef(0);
   const root = useRef<HTMLDivElement>(null);
+  // What the input holds now, for a write that lands after more was typed.
+  const typed = useRef("");
+  // Set from Enter until the line leaves the input: a second Enter would save it twice.
+  const submitting = useRef(false);
+
+  const changeText = (value: string) => {
+    typed.current = value;
+    setText(value);
+  };
   const today = isoDate();
 
   const parse = useCallback(
@@ -128,9 +137,17 @@ export const CaptureBox = forwardRef<
   );
 
   const submit = async (open = false, timer = false) => {
-    // Parse the exact text being saved, even if a keystroke's parse is still in flight.
-    if (!text.trim()) return;
-    const result = await parse(text);
+    // Parse the exact text being saved, even if a keystroke's parse is still in flight
+    // (read from the ref: a handler from an older render would see an older line).
+    const line = typed.current;
+    if (!line.trim() || submitting.current) return;
+    submitting.current = true;
+    let result: Capture | null;
+    try {
+      result = await parse(line);
+    } finally {
+      submitting.current = false;
+    }
     if (!result) {
       setError("Could not read this line. Try again, or check the markers.");
       return;
@@ -145,12 +162,27 @@ export const CaptureBox = forwardRef<
       setConfirming(true);
       return;
     }
-    const id = await captureTask(store, withPick(result, pick), defaultsWithPick(p.defaults, pick));
-    setText("");
+    // Empty the input at once so the next line can be typed while this one is saved.
+    const chosen = pick;
+    changeText("");
     setPick({});
     setCapture(null);
     setConfirming(false);
-    if (id) p.onCaptured?.(id, { open, timer: timer && !!p.withTimer });
+    const id = await captureTask(
+      store,
+      withPick(result, chosen),
+      defaultsWithPick(p.defaults, chosen),
+    );
+    if (id) {
+      p.onCaptured?.(id, { open, timer: timer && !!p.withTimer });
+      return;
+    }
+    // Refused (the toast says why): give the line back, unless a new one is being typed.
+    if (typed.current === "") {
+      changeText(line);
+      setPick(chosen);
+      void parse(line);
+    }
   };
 
   const missing = capture ? missingContainers(capture) : [];
@@ -209,7 +241,7 @@ export const CaptureBox = forwardRef<
             big ? "text-[19px]" : "py-0.5",
           )}
           onChange={(e) => {
-            setText(e.target.value);
+            changeText(e.target.value);
             setConfirming(false);
             setError(null);
             if (e.target.value.trim()) void parse(e.target.value);
