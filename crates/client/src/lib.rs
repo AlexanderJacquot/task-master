@@ -43,13 +43,18 @@ const LIVE_SEND: Duration = Duration::from_secs(4);
 /// against the operating system's trust store, not a list built into the binary, so a
 /// company root installed on the machine (a TLS-inspecting proxy) is trusted as the
 /// browser trusts it (docs/adr/050-system-trust-store.md).
+///
+/// Android is the exception: the platform verifier needs the app's JVM context handed to
+/// it over JNI first, so there the agent checks against the list built into the binary
+/// (docs/adr/053-android-app.md).
 pub fn http_config() -> ureq::config::ConfigBuilder<ureq::typestate::AgentScope> {
     use ureq::tls::{RootCerts, TlsConfig};
-    ureq::Agent::config_builder().tls_config(
-        TlsConfig::builder()
-            .root_certs(RootCerts::PlatformVerifier)
-            .build(),
-    )
+    let roots = if cfg!(target_os = "android") {
+        RootCerts::WebPki
+    } else {
+        RootCerts::PlatformVerifier
+    };
+    ureq::Agent::config_builder().tls_config(TlsConfig::builder().root_certs(roots).build())
 }
 
 /// What the stream of a team board's live layer says ([`Client::watch_live`]).

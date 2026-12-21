@@ -4,6 +4,46 @@ Running log for task-master. Read at the start of every session; update at the e
 
 ## Current milestone
 
+**Android app, phase 1: sideloaded APK** (2026-12-21, branch `feat/android-app`, uncommitted;
+ADR 053, docs/android.md; task "Make android application" `01a29307`, plan note `01a295fc`).
+Kotlin + Jetpack Compose in `apps/android` over `crates/mobile` (UniFFI Kotlin bindings, JNA),
+arm64 only, minSdk 29, targetSdk 36, compileSdk 37.2.
+- Tooling in devenv: `android-nixpkgs` input (nixpkgs' androidenv had stale hashes),
+  `allowUnfree` for the SDK license, SDK + NDK 29 + emulator + API 36 arm64 image, JDK 21,
+  Gradle 9.9.1, Rust target `aarch64-linux-android`. `scripts/android/build-rust.sh` builds the
+  `.so` with NDK clang and generates the bindings; Gradle's `buildRust` runs it before `preBuild`.
+- Rust: `AppError` is `#[uniffi(flat_error)]` (field `message` clashed with
+  `Throwable.message` in Kotlin; Swift keeps `.Invalid(message:)`); `crates/client`
+  `http_config()` uses the bundled webpki roots on Android.
+- Screens: Today (now/next block), Inbox, Plan (day switcher, blocks, outcomes), Browse
+  (projects, epics, views, tags, team) → list or board (status pager, long-press Move to),
+  Notes (folders, markdown view, edit), task detail (all fields, subtasks, waiting-on, blocks,
+  files, history, delete), capture sheet with live preview, search, Settings (sync: address,
+  token or OIDC via Custom Tab, merge/replace join; updates; about). Undo snackbars, swipe to
+  complete, share-to-capture, reminders through AlarmManager (re-armed at boot), in-app
+  updater (`android.json` on the latest GitHub release, SHA-256 checked, PackageInstaller).
+- Release key made outside the repo: `~/.config/task-master/android-release.jks` +
+  `android-signing.properties` (mode 600). **Back them up.** Signed `assembleRelease` checked
+  with apksigner.
+- CI: `.github/workflows/android.yml` on pull requests and pushes to `main` touching the app
+  or the Rust (debug build + unit tests; signed release when the four `ANDROID_*` secrets
+  exist). Release build shrunk by R8 with JNA/UniFFI keep rules: 58 MB → 11.5 MB, sync and
+  capture checked on the emulator.
+- Checked on the API 36 emulator against a local server (`TM_AUTH=none`, `adb reverse`):
+  merge join, two-way sync (capture reached the server), status edit + undo, board + move,
+  plan a block, notes create/edit/markdown, search, swipe complete + undo, release build
+  launch, update check (no manifest yet → "the latest release has no Android build yet").
+- Checks: `cargo fmt --check`, `cargo clippy --workspace --all-targets -D warnings`,
+  `cargo test --workspace` (691 passed), `pnpm biome check`, `pnpm test` (1157 passed),
+  Android `testDebugUnitTest` (MarkdownTest, 3), iOS `scripts/ios/test-kit.sh` on the
+  simulator (22 passed, after `flat_error`), HTTPS from the release build (github.com → 404,
+  so the webpki roots work).
+- Later (Android): publish the APK and `android.json` from `release.yml` on tags; background sync while
+  closed (WorkManager); widgets, quick settings tile, shortcuts; drag to reorder; textured
+  themes; x86-64 emulator slice; OIDC sign-in and reminders firing not yet tried on a device;
+  register the key for Google's developer verification (a manual step); phase 2 Play Store (AAB,
+  closed test with 12 testers for 14 days).
+
 **iPhone app WIP merged to `main`** (2026-12-21, merged `p2-ios-ui` + the 3 patch worktrees
 `ios-capture-close`, `ios-notification-open`, `ios-task-epic`):
 Merged the iOS app (`apps/ios/`, `crates/mobile/`, `crates/core/src/views.rs`,

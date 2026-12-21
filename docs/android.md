@@ -1,0 +1,91 @@
+# The Android app
+
+Kotlin and Jetpack Compose over `crates/mobile` (ADR 053, after ADR 040's iPhone app).
+The code is in `apps/android`. Logic goes in Rust first; the app only draws and calls `Core`.
+
+## Build and run
+
+Everything comes from the devenv shell: the SDK, NDK, emulator, JDK 21 and Gradle 9.
+
+```bash
+devenv shell
+cd apps/android
+gradle assembleDebug          # runs scripts/android/build-rust.sh first
+adb install -r app/build/outputs/apk/debug/app-debug.apk
+adb shell am start -n space.solarnexus.taskmaster.debug/space.solarnexus.taskmaster.MainActivity
+```
+
+`gradle assembleDebug -PskipRust` reuses the last Rust build. The Kotlin bindings
+(`app/src/main/java/uniffi/`) and the library (`app/src/main/jniLibs/`) are generated, so
+they are not checked in.
+
+The emulator: `avdmanager create avd -n tm-api36 -k "system-images;android-36;google_apis;arm64-v8a" -d pixel_8`
+once, then `emulator -avd tm-api36`. Its devices are kept in `.android/` in the checkout.
+From the emulator, the Mac is `10.0.2.2`; a local sync server is also reachable after
+`adb reverse tcp:8787 tcp:8787` as `http://127.0.0.1:8787`.
+
+The debug build is `space.solarnexus.taskmaster.debug`, installed beside the release
+build with its own data, and it never checks for updates.
+
+The release build is shrunk by R8 (`app/proguard-rules.pro` keeps JNA and the UniFFI
+bindings, which are reached by reflection): about 11.5 MB. Anything new that JNA or the
+bindings reach by name needs a keep rule; try `assembleRelease` on a device after such a
+change.
+
+## Testing on a phone
+
+The pull request's `android` workflow keeps the APKs as the `task-master-android`
+artifact. On the phone: allow installing from the browser or file manager, open the APK
+and install. Without the release key's secrets, CI builds only the debug APK, signed with
+a throwaway key that changes every run, so uninstall the previous one first. With the
+secrets set, the signed release APK installs over itself and keeps its data.
+
+## The release key
+
+One key signs every release, for the app's whole life: Android refuses an update signed
+with another key, and reinstalling loses the phone's data. **Back up both files below**
+(password manager).
+
+- `~/.config/task-master/android-release.jks`: the keystore.
+- `~/.config/task-master/android-signing.properties`: `storeFile`, `storePassword`,
+  `keyAlias`, `keyPassword`. Gradle reads it (or the file named by `TM_ANDROID_SIGNING`);
+  without it, `gradle assembleRelease` leaves the APK unsigned.
+
+The key was made on 2026-12-21 with `keytool -genkeypair -storetype PKCS12 -alias
+task-master -keyalg RSA -keysize 4096 -validity 10950` (valid until 2056). Its certificate
+SHA-256, which Google's verification asks for:
+`68:03:06:30:34:D5:23:AB:20:00:8E:AE:19:95:62:FE:49:CC:8D:E8:4F:9C:3D:31:14:F6:F4:88:45:61:86:31`.
+`apksigner verify --print-certs <apk>` shows the same digest for a release APK.
+
+For CI (`.github/workflows/android.yml`), the same values as secrets:
+`ANDROID_KEYSTORE_BASE64` (`base64 < android-release.jks`), `ANDROID_KEYSTORE_PASSWORD`,
+`ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`.
+
+Google's developer verification (from 2027): register the free limited distribution
+account and this key's certificate, so installs and updates go through without warnings.
+
+## Updates
+
+A release build reads
+`https://github.com/AlexanderJacquot/task-master/releases/latest/download/android.json`:
+
+```json
+{
+  "version": "0.42.0",
+  "versionCode": 4200,
+  "url": "https://github.com/AlexanderJacquot/task-master/releases/download/v0.42.0/task-master-0.42.0.apk",
+  "sha256": "…",
+  "notes": "One line for the update card."
+}
+```
+
+When `versionCode` is above its own it offers the update, downloads the APK, checks the
+hash and hands it to Android's installer. `versionCode` is `major * 10000 + minor * 100 +
+patch` of the workspace version. Publishing the APK and `android.json` with each tag is
+not automated yet (ADR 053).
+
+## Not there yet
+
+Widgets, a quick settings tile, app shortcuts, drag to reorder, background sync while the
+app is closed, the textured themes, x86-64 emulators, and certificates from the phone's
+own trust store (ADR 053).

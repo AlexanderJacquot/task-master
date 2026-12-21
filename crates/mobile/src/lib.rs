@@ -49,7 +49,12 @@ const BACKUPS: &str = "backups";
 const SYNC_MINUTES: u32 = 5;
 
 /// What went wrong, in words the app can show.
+///
+/// Flat: each case carries its sentence (the `Display` text) as `message`. With fields,
+/// UniFFI's Kotlin bindings declared a `message` field beside `Throwable.message` and did
+/// not compile (ADR 053); Swift sees the same cases either way.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Error)]
+#[uniffi(flat_error)]
 pub enum AppError {
     /// The user can fix it (bad input, wrong token, an app or server to update).
     Invalid {
