@@ -65,9 +65,7 @@ afterEach(() => {
 describe("the Epics page", () => {
   it("lists epics across projects first, then by home project, finished ones folded", async () => {
     await open("/epics");
-    const main = (await screen.findByRole("heading", { name: /Epics/, level: 1 })).closest(
-      "div.overflow-y-auto",
-    ) as HTMLElement;
+    const main = await screen.findByRole("region", { name: "Epic list" });
     const headings = within(main)
       .getAllByRole("heading", { level: 2 })
       .map((h) => h.textContent);

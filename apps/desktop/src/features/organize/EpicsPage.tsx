@@ -19,7 +19,6 @@ import {
   NO_TASKS,
   placesLabel,
 } from "../../lib/epics";
-import { useIsClean } from "../../lib/theme";
 import type { Epic, EpicState, Project } from "../../lib/types";
 import { createEpic, updateEpic } from "../../store/actions";
 import { useStoreState, useTaskStore } from "../../store/context";
@@ -44,9 +43,8 @@ export function EpicsPage() {
   const tasks = useStoreState((s) => s.tasks);
   const statuses = useStoreState((s) => s.statuses);
   const order = useProjectOrder();
-  const clean = useIsClean();
   const [showFinished, setShowFinished] = useState(false);
-  const scrollRef = useRef<HTMLDivElement>(null);
+  const scrollRef = useRef<HTMLElement>(null);
 
   const stats = useMemo(
     () => epicStats(Object.values(tasks), Object.fromEntries(statuses.map((s) => [s.id, s]))),
@@ -65,8 +63,8 @@ export function EpicsPage() {
   });
 
   return (
-    <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto px-10 py-7">
-      <header className="mb-4 flex flex-wrap items-end justify-between gap-4">
+    <div className="flex min-h-0 flex-1 flex-col">
+      <header className="flex flex-wrap items-end justify-between gap-4 px-10 pt-7 pb-4">
         <div>
           <h1 className="flex items-center gap-3 font-display text-[34px] leading-tight font-normal tracking-wide">
             <TitleCrest />
@@ -75,54 +73,61 @@ export function EpicsPage() {
           </h1>
           <TitleFlourish />
           <p className="mt-1 max-w-2xl text-sm text-ink-3">
-            {clean ? "An epic" : "A quest"} groups tasks toward one outcome. {HOME_HINT}
+            An epic groups tasks toward one outcome. {HOME_HINT}
           </p>
         </div>
         <NewEpicPopover />
       </header>
-      {rows.length === 0 ? (
-        <p className="py-6 text-sm text-ink-3">
-          No epics yet. Create one here, from a project's page, or by typing{" "}
-          <code className="rounded bg-hover px-1">+epic:Name</code> in a new task.
-        </p>
-      ) : (
-        <div className="relative" style={{ height: virtualizer.getTotalSize() }}>
-          {virtualizer.getVirtualItems().map((item) => {
-            const row = rows[item.index];
-            if (!row) return null;
-            return (
-              <div
-                key={item.key}
-                className="absolute inset-x-0 top-0"
-                style={{ height: item.size, transform: `translateY(${item.start}px)` }}
-              >
-                {row.kind === "group" ? (
-                  <GroupHeading project={row.project} count={row.count} />
-                ) : row.kind === "finished" ? (
-                  <button
-                    type="button"
-                    aria-expanded={row.open}
-                    onClick={() => setShowFinished(!row.open)}
-                    className={cx(
-                      "relative mt-3 flex items-center gap-1.5 rounded-md px-2 py-1 pl-5 text-[13px] text-ink-3 hover:text-ink",
-                      FOCUS,
-                    )}
-                  >
-                    <FoldChevron open={row.open} size={12} />
-                    Done & dropped ({row.count})
-                  </button>
-                ) : (
-                  <EpicLine
-                    epic={row.epic}
-                    stats={stats.get(row.epic.id) ?? NO_TASKS}
-                    projects={projects}
-                  />
-                )}
-              </div>
-            );
-          })}
-        </div>
-      )}
+      {/* Only the list scrolls, so the virtualizer's offsets start at its first row. */}
+      <section
+        ref={scrollRef}
+        aria-label="Epic list"
+        className="min-h-0 flex-1 overflow-y-auto px-10 pb-7"
+      >
+        {rows.length === 0 ? (
+          <p className="py-6 text-sm text-ink-3">
+            No epics yet. Create one here, from a project's page, or by typing{" "}
+            <code className="rounded bg-hover px-1">+epic:Name</code> in a new task.
+          </p>
+        ) : (
+          <div className="relative" style={{ height: virtualizer.getTotalSize() }}>
+            {virtualizer.getVirtualItems().map((item) => {
+              const row = rows[item.index];
+              if (!row) return null;
+              return (
+                <div
+                  key={item.key}
+                  className="absolute inset-x-0 top-0"
+                  style={{ height: item.size, transform: `translateY(${item.start}px)` }}
+                >
+                  {row.kind === "group" ? (
+                    <GroupHeading project={row.project} count={row.count} />
+                  ) : row.kind === "finished" ? (
+                    <button
+                      type="button"
+                      aria-expanded={row.open}
+                      onClick={() => setShowFinished(!row.open)}
+                      className={cx(
+                        "relative mt-3 flex items-center gap-1.5 rounded-md px-2 py-1 pl-5 text-[13px] text-ink-3 hover:text-ink",
+                        FOCUS,
+                      )}
+                    >
+                      <FoldChevron open={row.open} size={12} />
+                      Done & dropped ({row.count})
+                    </button>
+                  ) : (
+                    <EpicLine
+                      epic={row.epic}
+                      stats={stats.get(row.epic.id) ?? NO_TASKS}
+                      projects={projects}
+                    />
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </section>
     </div>
   );
 }
