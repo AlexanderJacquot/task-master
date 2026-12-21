@@ -95,6 +95,23 @@ describe("Jira on a task", () => {
     await waitFor(() => expect(jira.calls).toContain("send t-send OPS 10002"));
   });
 
+  it("chooses the first project even when a later status call is slow", async () => {
+    // The picker once loaded the status a second time and opened empty if clicked first.
+    const jira = fakeJira(connected);
+    const status = jira.api.status;
+    let calls = 0;
+    jira.api.status = async () => {
+      calls += 1;
+      if (calls > 1) await new Promise((r) => setTimeout(r, 30));
+      return status();
+    };
+    await renderWith(task({ id: "t-slow" }), jira);
+    fireEvent.click(await screen.findByRole("button", { name: "Send to Jira" }));
+    const project = await screen.findByRole("combobox", { name: "Jira project" });
+    expect(project.textContent).toContain("DATA · Data platform");
+    await waitFor(() => expect(jira.calls).toContain("types DATA"));
+  });
+
   it("filters a long project list and lists at most 100", async () => {
     const many = Array.from({ length: 150 }, (_, i) =>
       jiraProject({ id: String(1000 + i), key: `P${i}`, name: `Project ${i}` }),
