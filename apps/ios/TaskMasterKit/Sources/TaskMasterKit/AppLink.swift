@@ -8,6 +8,8 @@ public enum AppLink: Equatable, Sendable {
     case inbox
     case today
     case dayPlan
+    /// A list a widget shows (`ListKey`), with the name to title it.
+    case list(key: String, title: String)
 
     public static let scheme = "taskmaster"
 
@@ -19,6 +21,10 @@ public enum AppLink: Equatable, Sendable {
         case ("inbox", 0): self = .inbox
         case ("today", 0): self = .today
         case ("day", 0): self = .dayPlan
+        case ("list", 1):
+            let title = URLComponents(url: url, resolvingAgainstBaseURL: false)?
+                .queryItems?.first { $0.name == "title" }?.value ?? ""
+            self = .list(key: parts[0], title: title)
         default: return nil
         }
     }
@@ -31,6 +37,13 @@ public enum AppLink: Equatable, Sendable {
         case .inbox: return URL(string: "\(AppLink.scheme)://inbox")!
         case .today: return URL(string: "\(AppLink.scheme)://today")!
         case .dayPlan: return URL(string: "\(AppLink.scheme)://day")!
+        case .list(let key, let title):
+            var parts = URLComponents()
+            parts.scheme = AppLink.scheme
+            parts.host = "list"
+            parts.path = "/" + key
+            parts.queryItems = [URLQueryItem(name: "title", value: title)]
+            return parts.url!
         }
     }
 }
