@@ -31,7 +31,7 @@ sha2 = "0.11.1"
 getrandom = "0.3.4"
 # Nightly backup upload to an S3-compatible bucket, as the desktop does (backups.rs).
 rusty-s3 = "0.10.2"
-ureq = "3.4.3"
+ureq = "3.5.2"
 url = "2.5"
 
 taskmaster-client = { path = "../client" }

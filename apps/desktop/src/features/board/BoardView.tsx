@@ -455,7 +455,7 @@ export function BoardView({ board, selectedId, picked, onOpen, onPick, onAdd, lo
     >
       <div
         ref={panRef}
-        className={cx("min-h-0 flex-1 overflow-auto", lanes ? "" : "flex")}
+        className={cx("min-h-0 flex-1 overflow-auto overscroll-x-contain", lanes ? "" : "flex")}
         data-testid="board"
       >
         <div className={cx("flex min-w-max flex-col", !lanes && "flex-1")}>

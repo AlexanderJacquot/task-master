@@ -40,13 +40,29 @@ the sync server must be updated together with the desktops.
   `store/actions.ts`.
 - **Already on `main`** (`01a22d16`): immediate typing in `MultiPick` filter popovers shipped
   in `c9db9c4` (v0.41.0).
+- **macOS Escape in full-screen** (`01a29623`): `useShortcuts` now calls `e.preventDefault()` on
+  unhandled `Escape` so WKWebView consumes it (closing the task panel / going back / blurring an
+  input) instead of forwarding it to `NSWindow` to exit native full-screen.
+- **macOS swipe navigation gestures** (`01a29622`): added
+  `taskmaster_macos_panel::enable_swipe_navigation` (enables `allowsBackForwardNavigationGestures`
+  on the main window's `WKWebView` via `with_webview`, requiring `wry` feature on
+  `taskmaster-macos-panel`), called from Tauri `setup`; added `overscroll-x-contain` on
+  `BoardView` and `RoadmapChart` horizontal scroll containers.
+- **Flaky sync server tests** (`01a23dff`): reproduced live on macOS as
+  `Io(Os { code: 22, kind: InvalidInput, message: "Invalid argument" })` in `ureq 3.4.3`
+  (`mcp_without_a_token_points_claude_to_the_sign_in`, line 959) — known macOS XNU `EINVAL` on
+  `SO_RCVTIMEO` after TCP `RST`. Upgraded `ureq` to `3.5.2` (`ureq-proto` `0.6.5` → `0.7.2`,
+  without pulling in `aws-lc-sys`). Passed **20/20** consecutive parallel runs of
+  `cargo test -p taskmaster-server --test server` (600/600 test executions).
 - Checked: `cargo test -p taskmaster-desktop --lib export_bindings`,
-  `cargo clippy -p taskmaster-core -p taskmaster-mcp -p taskmaster-client -p taskmaster-server --all-targets -- -D warnings`,
-  `cargo test -p taskmaster-core -p taskmaster-mcp -p taskmaster-client -p taskmaster-server`,
-  `pnpm biome check`, `tsc --noEmit`, `pnpm test` (128 passed / 1 skipped, 1,113 passed).
+  `cargo clippy -p taskmaster-core -p taskmaster-mcp -p taskmaster-client -p taskmaster-server -p taskmaster-macos-panel --all-targets -- -D warnings`,
+  `cargo test -p taskmaster-core -p taskmaster-mcp -p taskmaster-client -p taskmaster-server` (plus
+  20/20 parallel runs of `server`),
+  `pnpm biome check`, `tsc --noEmit`, `pnpm test` (128 passed / 1 skipped, 1,113 passed; affected
+  14 files / 108 tests re-run after macOS edits).
 - Not checked: full workspace clippy/test for `taskmaster-desktop` (`whisper-rs-sys` CMake error
-  on this machine when running concurrently after `export_bindings`), and visual inspection in a
-  live Tauri window.
+  on this machine when running concurrently after `export_bindings`), and visual inspection / live
+  fullscreen Escape & swipe gestures in a running Tauri macOS window.
 
 **Release 0.41.0** (2026-12-20, on `main`, tag `v0.41.0`; notes `docs/releases/0.41.0.md`):
 PR #25 (quick capture centred on the screen in use), PR #26 (Google Antigravity agent support,
