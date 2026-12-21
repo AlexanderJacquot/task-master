@@ -4,6 +4,18 @@ Running log for task-master. Read at the start of every session; update at the e
 
 ## Current milestone
 
+**Epics across projects or in one, ADR 053** (2026-12-21, branch `feat/epic-management`, off
+`main`; task `01a2961d`). UI only, no schema change. New `/epics` page (Cmd+K → Epics, the
+sidebar's "All epics"): active epics across projects first, then by home project, with
+progress, where their tasks are, target date, home project and state editable in the row;
+done and dropped fold away; New epic picks a name and a home. The project page lists its
+epics and the cross-project epics with tasks in it (`ProjectEpics`). Sidebar Epics: "All
+epics" link, an "Across projects" label, done/dropped folded into "Done & dropped (n)". The
+Home project pickers say "Across projects" (was "No home project") and explain what a home
+does; one shared `HomeProjectSelect`. Helpers `epicStats`, `isLate`, `placesLabel`,
+`epicRows` in `lib/epics.ts`, with tests; component tests in `epicsPage.test.tsx`.
+**Not tried** in the Tauri app (only Vitest/jsdom).
+
 **iPhone app WIP merged to `main`** (2026-12-21, merged `p2-ios-ui` + the 3 patch worktrees
 `ios-capture-close`, `ios-notification-open`, `ios-task-epic`):
 Merged the iOS app (`apps/ios/`, `crates/mobile/`, `crates/core/src/views.rs`,

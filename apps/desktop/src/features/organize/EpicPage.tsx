@@ -4,6 +4,7 @@ import { useMemo } from "react";
 import { DatePicker } from "../../components/DatePicker";
 import { cx, MENU, Select } from "../../components/ui";
 import { isoDate } from "../../lib/dates";
+import { epicStats, HOME_HINT, isLate, placesLabel } from "../../lib/epics";
 import type { Epic, EpicState } from "../../lib/types";
 import { categoryOf } from "../../lib/views";
 import { deleteEpic, updateEpic } from "../../store/actions";
@@ -14,7 +15,7 @@ import { MeetingsSection } from "../scribe/MeetingsSection";
 import { EditableTitle } from "../shell/EditableTitle";
 import { HeaderButton, ViewPage } from "../shell/ViewPage";
 import { EPIC_SHAPES, EpicMark } from "./EpicMark";
-import { ProjectMark } from "./ProjectMark";
+import { HomeProjectSelect } from "./HomeProjectSelect";
 import { PROJECT_COLORS } from "./projectColors";
 
 const STATES: Array<{ value: EpicState; label: string }> = [
@@ -40,6 +41,19 @@ export function useEpicProgress(epicId: string): { done: number; total: number }
     }
     return { done, total };
   }, [tasks, statuses, epicId]);
+}
+
+/** Where the epic's tasks are, as `placesLabel` says it ("Tasks in Web (3)"). */
+function useEpicPlaces(epic: Epic): string {
+  const tasks = useStoreState((s) => s.tasks);
+  const statuses = useStoreState((s) => s.statuses);
+  const projects = useStoreState((s) => s.projects);
+  return useMemo(() => {
+    const byId = Object.fromEntries(statuses.map((s) => [s.id, s]));
+    const mine = Object.values(tasks).filter((t) => t.epic_id === epic.id);
+    const places = epicStats(mine, byId).get(epic.id)?.places ?? [];
+    return placesLabel(epic, places, projects);
+  }, [tasks, statuses, projects, epic]);
 }
 
 /** The mark beside the epic's name; click to pick its color and shape (like a project's). */
@@ -104,10 +118,9 @@ function EpicIconPicker({ epic }: { epic: Epic }) {
 function EpicDetails({ epic }: { epic: Epic }) {
   const owner = useMemo(() => ({ epic: epic.id }), [epic.id]);
   const store = useTaskStore();
-  const projects = useStoreState((s) => s.projects);
-  const teamIds = useStoreState((s) => s.teamIds);
   const { done, total } = useEpicProgress(epic.id);
-  const late = epic.state === "active" && epic.target_date !== null && epic.target_date < isoDate();
+  const late = isLate(epic, isoDate());
+  const places = useEpicPlaces(epic);
 
   return (
     <div className="flex flex-col gap-2 px-10 pb-3 text-[13px]">
@@ -127,24 +140,7 @@ function EpicDetails({ epic }: { epic: Epic }) {
             className={late ? "text-danger" : undefined}
           />
         </div>
-        <Select
-          aria-label="Home project"
-          value={epic.project_id ?? ""}
-          onValueChange={(id) => void updateEpic(store, epic.id, [{ project_id: id || null }])}
-          options={[
-            { value: "", label: "No home project" },
-            // Open projects of the epic's own space (ADR 033: the other one is another
-            // database, which cannot take it), and the home it has.
-            ...Object.values(projects)
-              .filter(
-                (p) =>
-                  p.id === epic.project_id ||
-                  (p.archived_at === null && Boolean(teamIds[p.id]) === Boolean(teamIds[epic.id])),
-              )
-              .sort((a, b) => (a.rank < b.rank ? -1 : 1))
-              .map((p) => ({ value: p.id, label: p.name, icon: <ProjectMark project={p} /> })),
-          ]}
-        />
+        <HomeProjectSelect epic={epic} />
         <span className="ml-auto flex items-center gap-2" title={`${done} of ${total} done`}>
           <span className="block h-1.5 w-32 overflow-hidden rounded-full bg-line-strong">
             <span
@@ -155,6 +151,10 @@ function EpicDetails({ epic }: { epic: Epic }) {
           {done}/{total} done
         </span>
       </div>
+      <p className="text-[12.5px] text-ink-3">
+        {HOME_HINT}
+        {places && <> {places}.</>}
+      </p>
       <textarea
         aria-label="Epic description"
         defaultValue={epic.description ?? ""}

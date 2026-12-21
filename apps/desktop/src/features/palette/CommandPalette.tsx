@@ -227,6 +227,13 @@ export function CommandPalette({
         run: () => go("/metrics"),
       },
       {
+        key: "view:epics",
+        group: "Views",
+        label: "Epics",
+        keywords: "outcomes goals quests all epics manage home project across",
+        run: () => go("/epics"),
+      },
+      {
         key: "view:settings",
         group: "Views",
         label: "Settings",

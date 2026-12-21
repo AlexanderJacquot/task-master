@@ -69,10 +69,10 @@ afterEach(() => {
 
 describe("the epic page's Home project picker", () => {
   it("offers a personal epic personal projects only, its archived home included", async () => {
-    expect((await offered("beds")).sort()).toEqual(["Garden", "No home project", "Old shed"]);
+    expect((await offered("beds")).sort()).toEqual(["Across projects", "Garden", "Old shed"]);
   });
 
   it("offers a team epic team projects only", async () => {
-    expect((await offered("api")).sort()).toEqual(["No home project", "Platform"]);
+    expect((await offered("api")).sort()).toEqual(["Across projects", "Platform"]);
   });
 });

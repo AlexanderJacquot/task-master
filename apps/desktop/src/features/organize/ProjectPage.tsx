@@ -28,6 +28,7 @@ import { MeetingsSection } from "../scribe/MeetingsSection";
 import { EditableTitle } from "../shell/EditableTitle";
 import { ViewPage } from "../shell/ViewPage";
 import { NewEpicButton } from "./NewEpic";
+import { ProjectEpics } from "./ProjectEpics";
 import { PROJECT_ENGRAVINGS, ProjectMark } from "./ProjectMark";
 import { PROJECT_COLORS } from "./projectColors";
 
@@ -121,6 +122,7 @@ export function ProjectPage({ project }: { project: Project }) {
       eyebrow={area?.name}
       details={
         <>
+          <ProjectEpics project={project} className="px-10 pb-3" />
           <BoardsSection owner={owner} title={project.name} className="px-10 pb-3" />
           <ProjectNotes project={project} className="px-10 pb-3" />
           <MeetingsSection

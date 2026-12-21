@@ -33,6 +33,7 @@ import {
   TagIcon as Hash,
   InboxIcon as Inbox,
   AllTasksIcon as Layers,
+  ListIcon,
   SpinnerIcon as Loader2,
   MoreIcon as MoreHorizontal,
   EditIcon as Pencil,
@@ -57,7 +58,7 @@ import {
   MENU_SEPARATOR,
 } from "../../components/ui";
 import { isoDate } from "../../lib/dates";
-import { epicFolders } from "../../lib/epics";
+import { ACROSS_PROJECTS, epicFolders } from "../../lib/epics";
 import { useKeymap, withKeys } from "../../lib/keymap";
 import {
   type SidebarPage,
@@ -968,11 +969,13 @@ export function Sidebar({
     const sorted = Object.values(epics).sort((a, b) => (a.rank < b.rank ? -1 : 1));
     return [sorted.filter((e) => e.state === "active"), sorted.filter((e) => e.state !== "active")];
   }, [epics]);
-  // Epics without a home project first, then a folder per project (active ones first).
+  // Active epics: those across projects (no home) first, then a folder per home project.
+  // Done and dropped ones fold away below them.
   const epicGroups = useMemo(
-    () => epicFolders([...epicList, ...finishedEpics], projects, order),
-    [epicList, finishedEpics, projects, order],
+    () => epicFolders(epicList, projects, order),
+    [epicList, projects, order],
   );
+  const [showFinishedEpics, setShowFinishedEpics] = useOpenSection("epics:finished", false);
   const [addingEpicIn, setAddingEpicIn] = useState<string | null>(null);
 
   const viewList = useMemo(
@@ -1421,8 +1424,27 @@ export function Sidebar({
           onAdd={() => setAdding("epic")}
           addLabel="New epic"
           defaultOpen={false}
+          actions={
+            <MenuAction
+              icon={<ExternalIcon size={14} />}
+              onSelect={() => void navigate({ to: "/epics", search: {} })}
+            >
+              All epics
+            </MenuAction>
+          }
         >
+          <NavItem to="/epics" icon={<ListIcon size={17} className="shrink-0" />}>
+            All epics
+          </NavItem>
           <EpicDnd>
+            {epicGroups.loose.length > 0 && (
+              <p
+                className="mt-1 px-2.5 text-[12px] text-ink-3"
+                title="Epics without a home project: any task can join them"
+              >
+                {ACROSS_PROJECTS}
+              </p>
+            )}
             {epicGroups.loose.map(epicRow)}
             {epicGroups.folders.map(({ project, epics: inFolder }) => (
               <EpicFolder
@@ -1447,6 +1469,20 @@ export function Sidebar({
                 )}
               </EpicFolder>
             ))}
+            {finishedEpics.length > 0 && (
+              <>
+                <button
+                  type="button"
+                  aria-expanded={showFinishedEpics}
+                  onClick={() => setShowFinishedEpics(!showFinishedEpics)}
+                  className="relative mt-1 flex items-center gap-1.5 px-2.5 py-0.5 text-left text-[12.5px] text-ink-3 hover:text-ink"
+                >
+                  <FoldChevron open={showFinishedEpics} size={12} />
+                  Done & dropped ({finishedEpics.length})
+                </button>
+                {showFinishedEpics && finishedEpics.map(epicRow)}
+              </>
+            )}
           </EpicDnd>
           {!epicList.length && !finishedEpics.length && (
             <p className="px-2.5 py-1 text-[12.5px] text-ink-3">No epics yet</p>
