@@ -61,6 +61,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -193,7 +194,7 @@ fun PlanScreen() {
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(
-                day.format(DateTimeFormatter.ofPattern("EEEE d MMMM", Locale.getDefault())),
+                day.format(DateTimeFormatter.ofPattern("EEEE d MMMM", LocalConfiguration.current.locales[0])),
                 style = MaterialTheme.typography.titleMedium,
                 modifier = Modifier.weight(1f),
             )
@@ -285,7 +286,7 @@ private fun WeekStrip(
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 Text(
-                    d.dayOfWeek.getDisplayName(TextStyle.SHORT, Locale.getDefault()),
+                    d.dayOfWeek.getDisplayName(TextStyle.SHORT, LocalConfiguration.current.locales[0]),
                     style = MaterialTheme.typography.labelSmall,
                     color = c.ink2,
                 )

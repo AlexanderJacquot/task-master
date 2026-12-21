@@ -83,13 +83,31 @@ detail (every field, markdown description, subtasks, waiting-on, files, planning
 history, delete), quick capture with the desktop's parser previewed as it is typed,
 search, notes (read, edit, create, delete), undo, sync setup (token or OpenID sign-in in
 a Custom Tab back to `taskmaster://oidc/callback`, merge or replace), reminders for due
-dates and planned blocks (exact alarms, rescheduled after a reboot or an update), and
-text shared from other apps captured into the Inbox.
+dates and planned blocks (exact alarms, rescheduled after a reboot or an update).
 
-**Not on Android yet:** home screen widgets, quick settings tile, app shortcuts, a
-theming pass on the textured themes, drag to reorder, background sync while the app is
-closed (WorkManager), and the system trust store. As on the iPhone, never: agent
-sessions, the Lineage canvas, Metrics, backups and the calendar sync runner.
+**Parity with the iPhone (2026-12-21):** the two phones do the same things, tracked row
+by row in docs/phone-features.md (the ledger CLAUDE.md asks every phone change to update).
+The system features use Android's own APIs, so they add no dependency:
+- Background sync is a periodic `JobScheduler` job (about 15 minutes, network required,
+  persisted) rather than WorkManager. It syncs, then reschedules the reminders and redraws
+  the widgets. Work with no screen open resumes nothing: it runs on the process's one core
+  and leaves it suspended (checkpointed) again unless the app came to the front.
+- The widgets (Today, Tasks of a picked list, Calendar) are `AppWidgetProvider`s drawing
+  `RemoteViews` with a fixed set of rows, rather than Glance or a collection view: each
+  row then carries its own two intents, a broadcast that completes the task without
+  opening the app and an activity link that opens it. They redraw after every change,
+  after background sync, at each block or event start and end (an alarm), and after
+  midnight. The Tasks widget's list is picked in `ListWidgetSetup`; list keys
+  (`inbox`, `project:<id>`, …) are the same as the iPhone widget's.
+- Launcher shortcuts (New task, Today) are set from code with `ShortcutManagerCompat`, so
+  the debug build (another package id) has them too. A launcher shortcut cannot take a
+  task, so completing one from outside the app is the widgets' check.
+- Text, a link or up to 5 images shared from other apps open a share sheet like the
+  iPhone's share extension (title, link and text, images attached).
+
+**Not on Android yet:** a quick settings tile, a theming pass on the textured themes, and
+the system trust store. As on the iPhone, never: agent sessions, the Lineage canvas,
+Metrics, backups and the calendar sync runner.
 
 **CI:** `.github/workflows/android.yml` builds the APK on Linux for pull requests and
 pushes to `main` that touch the app or the Rust under it (and on demand), keeps the APKs

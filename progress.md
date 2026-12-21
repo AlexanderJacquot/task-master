@@ -4,7 +4,32 @@ Running log for task-master. Read at the start of every session; update at the e
 
 ## Current milestone
 
-**Android app, phase 1: sideloaded APK** (2026-12-21, branch `feat/android-app`, uncommitted;
+**Android app: iPhone parity, widgets on both phones** (2026-12-21, branch `feat/android-app`,
+draft PR #31; task "Make widgets for phone apps" `01a29325`).
+- Ledger: docs/phone-features.md lists what a person can do on a phone and where each app
+  stands; CLAUDE.md asks every phone change to update it. All rows ✅ on both except: About
+  (iPhone ❌), in-app updates (iPhone —, the App Store does it), Spotlight (Android —),
+  shortcuts (Android 🟡: launcher shortcuts New task and Today; completing is the widgets'
+  check).
+- Phase 2 (commit 2fd6fe4): dock and its editor, Notes (folders, checklists, live links,
+  embeds, autosave, `[[`), Plan timeline (week strip, drag, ±15 min), board (WIP warning,
+  drag to reorder), capture (project/epic/photo/"More fields"), search sort and filter,
+  pull to refresh, Undo/Redo, links, haptics.
+- This round (Android 9cb3d4a, iPhone a164295): Android background sync (`SyncJob`,
+  JobScheduler), widgets Today / Tasks / Calendar (RemoteViews, fixed rows, complete by
+  broadcast, list picker `ListWidgetSetup`), launcher shortcuts, share sheet for text,
+  links and up to 5 images; iPhone Tasks widget (`TaskListConfiguration` over `ListEntity`)
+  and Calendar widget (timeline entry at each start and end); `taskmaster://list/<key>` on
+  both. No new dependency (ADR 053 updated). The Calendar widget's content (today's plan
+  from now on: all-day, then blocks and events) was my choice: the task had no description.
+- Checked: on the API 36 emulator every widget placed and drawn, a task completed from the
+  Today widget, the list picker, the Calendar widget following a new block, the sync job
+  forced with `cmd jobscheduler`, shortcuts in `dumpsys shortcut`, a link and a photo shared
+  from Photos; on the iPhone 18 Pro simulator all three widgets placed, the Tasks widget set
+  to a project, its title opening the list, the Calendar widget following a new block.
+  Android unit tests 17, kit tests 24.
+
+**Android app, phase 1: sideloaded APK** (2026-12-21, branch `feat/android-app`;
 ADR 053, docs/android.md; task "Make android application" `01a29307`, plan note `01a295fc`).
 Kotlin + Jetpack Compose in `apps/android` over `crates/mobile` (UniFFI Kotlin bindings, JNA),
 arm64 only, minSdk 29, targetSdk 36, compileSdk 37.2.
@@ -38,9 +63,8 @@ arm64 only, minSdk 29, targetSdk 36, compileSdk 37.2.
   Android `testDebugUnitTest` (MarkdownTest, 3), iOS `scripts/ios/test-kit.sh` on the
   simulator (22 passed, after `flat_error`), HTTPS from the release build (github.com → 404,
   so the webpki roots work).
-- Later (Android): publish the APK and `android.json` from `release.yml` on tags; background sync while
-  closed (WorkManager); widgets, quick settings tile, shortcuts; drag to reorder; textured
-  themes; x86-64 emulator slice; OIDC sign-in and reminders firing not yet tried on a device;
+- Later (Android): publish the APK and `android.json` from `release.yml` on tags; quick
+  settings tile; textured themes; the iPhone's About row; x86-64 emulator slice; OIDC sign-in and reminders firing not yet tried on a device;
   register the key for Google's developer verification (a manual step); phase 2 Play Store (AAB,
   closed test with 12 testers for 14 days).
 

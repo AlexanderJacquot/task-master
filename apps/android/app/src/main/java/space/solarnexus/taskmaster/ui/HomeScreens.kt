@@ -39,6 +39,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
@@ -81,7 +82,7 @@ fun TodayScreen(openPlan: () -> Unit) {
             LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 96.dp)) {
                 item("date") {
                     Text(
-                        Session.today().format(java.time.format.DateTimeFormatter.ofPattern("EEEE d MMMM", java.util.Locale.getDefault())),
+                        Session.today().format(java.time.format.DateTimeFormatter.ofPattern("EEEE d MMMM", LocalConfiguration.current.locales[0])),
                         style = MaterialTheme.typography.bodyMedium,
                         color = Theme.colors.ink2,
                         modifier = Modifier.padding(horizontal = 16.dp),
