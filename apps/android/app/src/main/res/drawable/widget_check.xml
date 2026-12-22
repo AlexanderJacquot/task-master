@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A widget row's check: an empty circle, as on the iPhone's widget. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="20dp"
+    android:height="20dp"
+    android:viewportWidth="20"
+    android:viewportHeight="20">
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="@color/widget_muted"
+        android:strokeWidth="1.6"
+        android:pathData="M10,2.2a7.8,7.8 0,1 1,0 15.6a7.8,7.8 0,1 1,0 -15.6z" />
+</vector>

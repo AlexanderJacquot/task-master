@@ -276,6 +276,16 @@ impl Inner {
         if !self.follow_team(info.team.as_ref())? {
             return Ok(());
         }
+        self.team_round(client)
+    }
+
+    /// The team space's ops alone, when its server announced new ones (ADR 043): what
+    /// [`Self::sync_team`] does once the team space is open, without asking the server
+    /// about the team first.
+    pub(crate) fn team_round(&self, client: &Client) -> Result<(), String> {
+        if lock(&self.team).is_none() {
+            return Ok(());
+        }
         match taskmaster_client::sync_with(&client.team(), &self.team, Files::OnDemand) {
             Ok(_) => Ok(()),
             Err(taskmaster_client::Error::Unauthorized(_)) => {
@@ -293,6 +303,13 @@ impl Inner {
         } else {
             lock(&self.store).files().ok().cloned()
         }
+    }
+
+    /// The team space's sync cursor, when one is open.
+    pub(crate) fn team_sync_cursor(&self) -> Option<i64> {
+        lock(&self.team)
+            .as_ref()
+            .map(|t| t.sync_cursor().unwrap_or(0))
     }
 
     /// Local team changes not on the server yet.

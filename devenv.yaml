@@ -3,8 +3,19 @@
 inputs:
   nixpkgs:
     url: github:cachix/devenv-nixpkgs/rolling
+  # The Android SDK (ADR 053), regenerated daily from Google's repository. nixpkgs'
+  # androidenv pins archives Google no longer serves (only the newest platform-tools is
+  # kept, and it was replaced under the same name). `devenv update` follows it.
+  android-nixpkgs:
+    url: github:tadfisher/android-nixpkgs/stable
+    inputs:
+      nixpkgs:
+        follows: nixpkgs
   rust-overlay:
     url: github:oxalica/rust-overlay
     inputs:
       nixpkgs:
         follows: nixpkgs
+# The Android SDK, NDK and emulator (ADR 053) are under Google's Android Software
+# Development Kit License Agreement, accepted for this repository's shell (devenv.nix).
+allowUnfree: true

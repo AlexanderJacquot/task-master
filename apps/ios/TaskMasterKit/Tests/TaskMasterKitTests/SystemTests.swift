@@ -7,13 +7,43 @@ import Testing
 // and the data folder shared with the extensions.
 
 @Test func linksRoundTripAndIgnoreTheSignInCallback() throws {
-    for link in [AppLink.task(id: "0190a8f2-7c1d-7000-8000-000000000001"), .inbox, .today, .dayPlan] {
+    for link in [
+        AppLink.task(id: "0190a8f2-7c1d-7000-8000-000000000001"), .inbox, .today, .dayPlan,
+        .list(key: "project:0190a8f2-7c1d-7000-8000-000000000002", title: "Home & garden"),
+    ] {
         #expect(AppLink(url: link.url) == link)
     }
     #expect(AppLink.task(id: "abc").url.absoluteString == "taskmaster://task/abc")
     #expect(AppLink(url: URL(string: "taskmaster://oidc/callback?code=x")!) == nil)
     #expect(AppLink(url: URL(string: "https://example.org/task/abc")!) == nil)
     #expect(AppLink(url: URL(string: "taskmaster://task")!) == nil)
+    // Android writes the key percent-encoded (`project%3Ap1`): the same link.
+    #expect(
+        AppLink(url: URL(string: "taskmaster://list/project%3Ap1?title=Home")!)
+            == .list(key: "project:p1", title: "Home"))
+}
+
+@Test func listKeysAreTheSameOnBothPhones() {
+    let scopes: [Scope] = [
+        .inbox, .today, .all, .project(id: "p1"), .epic(id: "e1"), .tag(id: "t1"), .view(id: "v1"),
+    ]
+    for scope in scopes {
+        #expect(Scope(listKey: scope.listKey) == scope)
+    }
+    #expect(Scope.project(id: "p1").listKey == "project:p1")
+    #expect(Scope(listKey: "project:") == nil)
+    #expect(Scope(listKey: "folder:x") == nil)
+    #expect(Scope(listKey: "") == nil)
+}
+
+@Test func agendaKeepsWhatIsStillOnAndWhenItChanges() {
+    let standup = AgendaSlot(title: "Standup", start: 9_000, end: 9_500)
+    let write = AgendaSlot(title: "Write", start: 10_000, end: 12_000, taskId: "t1")
+    let lunch = AgendaSlot(title: "Lunch", start: 12_000, end: 13_000)
+    let day = [lunch, standup, write]
+    #expect(Agenda.ahead(day, now: 9_600) == [write, lunch])
+    #expect(Agenda.ahead(day, now: 13_000).isEmpty)
+    #expect(Agenda.changes(day, after: 9_600) == [10_000, 12_000, 13_000])
 }
 
 @Test func dataMovesIntoTheGroupContainerOnce() throws {

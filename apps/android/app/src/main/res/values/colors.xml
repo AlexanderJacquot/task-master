@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="ground">#FFFFFF</color>
+    <color name="icon_tile">#282725</color>
+    <!-- The widgets (Theme.kt's light palette). -->
+    <color name="widget_ground">#FFFFFF</color>
+    <color name="widget_ink">#37352F</color>
+    <color name="widget_muted">#8A8984</color>
+    <color name="widget_danger">#C23F3A</color>
+    <color name="widget_accent">#1A6FC4</color>
+</resources>

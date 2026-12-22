@@ -1,7 +1,23 @@
-{ pkgs, lib, config, ... }:
+{ pkgs, lib, config, inputs, ... }:
 
 let
   state = config.devenv.state;
+  # The Android app (ADR 053, apps/android): one SDK with the NDK and an arm64 emulator,
+  # read-only in the Nix store. apps/android/app/build.gradle.kts names exactly these
+  # versions (compileSdk, buildToolsVersion, ndkVersion): Gradle cannot download anything
+  # into the store. The Rust library is built with the NDK's clang by
+  # scripts/android/build-rust.sh.
+  androidSdk = inputs.android-nixpkgs.sdk.${pkgs.stdenv.hostPlatform.system} (sdk: with sdk; [
+    cmdline-tools-latest
+    platform-tools
+    build-tools-37-0-0
+    # Compiling against 37: current AndroidX libraries require it. The app targets 36.
+    platforms-android-37-2
+    ndk-29-0-14206865
+    emulator
+    system-images-android-36-google-apis-arm64-v8a
+  ]);
+  androidHome = "${androidSdk}/share/android-sdk";
   # cc-rs (and the cmake crate through it) and cargo read these per target, so nothing
   # else in the shell changes: CC_<target>, CXX_<target>, AR_<target>, and the linker.
   appleToolchain = targets: lib.foldl' (env: target:
@@ -30,6 +46,11 @@ in
     pnpm_config_state_dir = "${state}/pnpm/state";
     PNPM_HOME = "${state}/pnpm/home";
     XDG_CACHE_HOME = "${state}/cache";
+    GRADLE_USER_HOME = "${state}/gradle";
+    ANDROID_HOME = androidHome;
+    ANDROID_NDK_ROOT = "${androidHome}/ndk/29.0.14206865";
+    # aapt2 from the SDK, not the one Gradle downloads from Maven (which NixOS cannot run).
+    GRADLE_OPTS = "-Dorg.gradle.project.android.aapt2FromMavenOverride=${androidHome}/build-tools/37.0.0/aapt2";
   } // lib.optionalAttrs pkgs.stdenv.isDarwin (appleToolchain [
     # Every Apple target builds its C and C++ (SQLite, ring, whisper.cpp) and links with
     # Xcode's toolchain (the /usr/bin shims follow xcode-select), the same one as CI's
@@ -54,8 +75,9 @@ in
     version = "1.99.1";
     components = [ "rustc" "cargo" "clippy" "rustfmt" "rust-analyzer" "rust-src" ];
     # macOS: Apple silicon (no Intel build after 0.39.1, ADR 051), plus iPhone and the iOS
-    # simulator for crates/mobile.
-    targets = lib.optionals pkgs.stdenv.isDarwin [
+    # simulator for crates/mobile. Everywhere: 64-bit ARM Android, phones and the emulator
+    # on an Apple silicon Mac alike (ADR 053).
+    targets = [ "aarch64-linux-android" ] ++ lib.optionals pkgs.stdenv.isDarwin [
       "aarch64-apple-darwin"
       "aarch64-apple-ios"
       "aarch64-apple-ios-sim"
@@ -83,9 +105,19 @@ in
     corepack.enable = true;
   };
 
+  # JDK 21 for Gradle 9 and the Android Gradle plugin 9; Gradle from nixpkgs (no wrapper
+  # jar in the repo), the same major version CI sets up.
+  languages.java = {
+    enable = true;
+    jdk.package = pkgs.jdk21;
+    gradle.enable = true;
+    gradle.package = pkgs.gradle_9.override { java = pkgs.jdk21; };
+    lsp.enable = false;
+  };
+
   # whisper-rs-sys builds whisper.cpp with CMake on every platform. Tauri on Linux needs
   # WebKitGTK and friends; macOS uses the system frameworks.
-  packages = [ pkgs.cmake ] ++ lib.optionals pkgs.stdenv.isLinux (with pkgs; [
+  packages = [ pkgs.cmake androidSdk ] ++ lib.optionals pkgs.stdenv.isLinux (with pkgs; [
     pkg-config
     openssl
     webkitgtk_4_1
@@ -95,7 +127,13 @@ in
     xdotool
   ]);
 
-  enterShell = lib.optionalString pkgs.stdenv.isDarwin ''
+  enterShell = ''
+    # adb, the emulator and avdmanager; the emulator's virtual devices live in .android/
+    # in this checkout, not in ~/.android.
+    export PATH="$PATH:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$ANDROID_HOME/cmdline-tools/latest/bin"
+    export ANDROID_USER_HOME="$DEVENV_ROOT/.android" ANDROID_AVD_HOME="$DEVENV_ROOT/.android/avd"
+    mkdir -p "$ANDROID_AVD_HOME"
+  '' + lib.optionalString pkgs.stdenv.isDarwin ''
     PATH=$(printf '%s' "$PATH" | tr ':' '\n' \
       | grep -v -E '/nix/store/[^/]*-(clang-wrapper|clang|cctools-binutils-darwin|cctools-binutils-darwin-wrapper)-[0-9]' \
       | paste -s -d: -)

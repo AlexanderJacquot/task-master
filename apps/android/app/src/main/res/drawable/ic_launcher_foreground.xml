@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The bars and check of assets/brand/logo.svg (as apps/ios/AppIcon.svg), on the 108 dp
+     adaptive icon canvas: the logo's 448-unit tile is the 72 dp a launcher shows. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="672"
+    android:viewportHeight="672">
+    <group android:translateX="80" android:translateY="80">
+        <path
+            android:fillColor="#FFFFFF"
+            android:fillAlpha="0.32"
+            android:pathData="M141,307 L371,307 A29,29 0 0,1 371,365 L141,365 A29,29 0 0,1 141,307 Z" />
+        <path
+            android:fillColor="#FFFFFF"
+            android:fillAlpha="0.64"
+            android:pathData="M179,227 L333,227 A29,29 0 0,1 333,285 L179,285 A29,29 0 0,1 179,227 Z" />
+        <path
+            android:fillColor="#3B91EA"
+            android:pathData="M217,147 L295,147 A29,29 0 0,1 295,205 L217,205 A29,29 0 0,1 217,147 Z" />
+        <path
+            android:strokeColor="#FFFFFF"
+            android:strokeWidth="14"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round"
+            android:pathData="M234,177 L249,191 L279,160" />
+    </group>
+</vector>

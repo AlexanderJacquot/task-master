@@ -76,6 +76,76 @@ walk through every page of the showcase. Every fix ships with a test that failed
   schemes, the `tm:` protocol, CSP, shell quoting of agent launches, every route with a
   missing id.
 
+**Android app: iPhone parity, widgets on both phones** (2026-12-21, branch `feat/android-app`,
+draft PR #31; task "Make widgets for phone apps" `01a29325`).
+- Ledger: docs/phone-features.md lists what a person can do on a phone and where each app
+  stands; CLAUDE.md asks every phone change to update it. All rows ✅ on both except: About
+  (iPhone ❌), in-app updates (iPhone —, the App Store does it), Spotlight (Android —),
+  shortcuts (Android 🟡: launcher shortcuts New task and Today; completing is the widgets'
+  check).
+- Phase 2 (commit 2fd6fe4): dock and its editor, Notes (folders, checklists, live links,
+  embeds, autosave, `[[`), Plan timeline (week strip, drag, ±15 min), board (WIP warning,
+  drag to reorder), capture (project/epic/photo/"More fields"), search sort and filter,
+  pull to refresh, Undo/Redo, links, haptics.
+- This round (Android 9cb3d4a, iPhone a164295): Android background sync (`SyncJob`,
+  JobScheduler), widgets Today / Tasks / Calendar (RemoteViews, fixed rows, complete by
+  broadcast, list picker `ListWidgetSetup`), launcher shortcuts, share sheet for text,
+  links and up to 5 images; iPhone Tasks widget (`TaskListConfiguration` over `ListEntity`)
+  and Calendar widget (timeline entry at each start and end); `taskmaster://list/<key>` on
+  both. No new dependency (ADR 053 updated). The Calendar widget's content (today's plan
+  from now on: all-day, then blocks and events) was my choice: the task had no description.
+- Fixed (CI): a teammate's edit announced by the team stream never reached a phone unless a
+  whole round happened to follow. `crates/mobile` had no `team_only_round` (the default did
+  nothing) and no `team_cursor`. Both now do what the desktop's do. The team test waits for
+  sync to go quiet before Bob's edit, so it fails every time without the fix (it failed now and
+  then on CI, "the team edit never arrived"). The Android workflow retries Gradle once: with
+  no cache from main, a network blip failed plugin resolution.
+- Checked: on the API 36 emulator every widget placed and drawn, a task completed from the
+  Today widget, the list picker, the Calendar widget following a new block, the sync job
+  forced with `cmd jobscheduler`, shortcuts in `dumpsys shortcut`, a link and a photo shared
+  from Photos; on the iPhone 18 Pro simulator all three widgets placed, the Tasks widget set
+  to a project, its title opening the list, the Calendar widget following a new block.
+  Android unit tests 17, kit tests 24.
+
+**Android app, phase 1: sideloaded APK** (2026-12-21, branch `feat/android-app`;
+ADR 053, docs/android.md; task "Make android application" `01a29307`, plan note `01a295fc`).
+Kotlin + Jetpack Compose in `apps/android` over `crates/mobile` (UniFFI Kotlin bindings, JNA),
+arm64 only, minSdk 29, targetSdk 36, compileSdk 37.2.
+- Tooling in devenv: `android-nixpkgs` input (nixpkgs' androidenv had stale hashes),
+  `allowUnfree` for the SDK license, SDK + NDK 29 + emulator + API 36 arm64 image, JDK 21,
+  Gradle 9.9.1, Rust target `aarch64-linux-android`. `scripts/android/build-rust.sh` builds the
+  `.so` with NDK clang and generates the bindings; Gradle's `buildRust` runs it before `preBuild`.
+- Rust: `AppError` is `#[uniffi(flat_error)]` (field `message` clashed with
+  `Throwable.message` in Kotlin; Swift keeps `.Invalid(message:)`); `crates/client`
+  `http_config()` uses the bundled webpki roots on Android.
+- Screens: Today (now/next block), Inbox, Plan (day switcher, blocks, outcomes), Browse
+  (projects, epics, views, tags, team) → list or board (status pager, long-press Move to),
+  Notes (folders, markdown view, edit), task detail (all fields, subtasks, waiting-on, blocks,
+  files, history, delete), capture sheet with live preview, search, Settings (sync: address,
+  token or OIDC via Custom Tab, merge/replace join; updates; about). Undo snackbars, swipe to
+  complete, share-to-capture, reminders through AlarmManager (re-armed at boot), in-app
+  updater (`android.json` on the latest GitHub release, SHA-256 checked, PackageInstaller).
+- Release key made outside the repo: `~/.config/task-master/android-release.jks` +
+  `android-signing.properties` (mode 600). **Back them up.** Signed `assembleRelease` checked
+  with apksigner.
+- CI: `.github/workflows/android.yml` on pull requests and pushes to `main` touching the app
+  or the Rust (debug build + unit tests; signed release when the four `ANDROID_*` secrets
+  exist; set on 2026-12-21, and CI run 50900252626 signed with the release certificate). Release build shrunk by R8 with JNA/UniFFI keep rules: 58 MB → 11.5 MB, sync and
+  capture checked on the emulator.
+- Checked on the API 36 emulator against a local server (`TM_AUTH=none`, `adb reverse`):
+  merge join, two-way sync (capture reached the server), status edit + undo, board + move,
+  plan a block, notes create/edit/markdown, search, swipe complete + undo, release build
+  launch, update check (no manifest yet → "the latest release has no Android build yet").
+- Checks: `cargo fmt --check`, `cargo clippy --workspace --all-targets -D warnings`,
+  `cargo test --workspace` (691 passed), `pnpm biome check`, `pnpm test` (1157 passed),
+  Android `testDebugUnitTest` (MarkdownTest, 3), iOS `scripts/ios/test-kit.sh` on the
+  simulator (22 passed, after `flat_error`), HTTPS from the release build (github.com → 404,
+  so the webpki roots work).
+- Later (Android): publish the APK and `android.json` from `release.yml` on tags; quick
+  settings tile; textured themes; the iPhone's About row; x86-64 emulator slice; OIDC sign-in and reminders firing not yet tried on a device;
+  register the key for Google's developer verification (a manual step); phase 2 Play Store (AAB,
+  closed test with 12 testers for 14 days).
+
 **iPhone app WIP merged to `main`** (2026-12-21, merged `p2-ios-ui` + the 3 patch worktrees
 `ios-capture-close`, `ios-notification-open`, `ios-task-epic`):
 Merged the iOS app (`apps/ios/`, `crates/mobile/`, `crates/core/src/views.rs`,

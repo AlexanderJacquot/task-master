@@ -1,6 +1,7 @@
 import AppIntents
 import Foundation
 import TaskMasterKit
+import WidgetKit
 
 // Shortcuts, Siri, the Action button and widget buttons (docs/ios-plan.md P5). Compiled
 // into the app and the widget extension: an intent runs in whichever process asks for it,
@@ -71,6 +72,7 @@ struct AddTaskIntent: AppIntent {
 
     func perform() async throws -> some IntentResult & ProvidesDialog {
         _ = try IntentStore.core().capture(text: text, day: IntentStore.day)
+        WidgetCenter.shared.reloadAllTimelines()
         return .result(dialog: "Added to the Inbox.")
     }
 }
@@ -89,6 +91,8 @@ struct CompleteTaskIntent: AppIntent {
 
     func perform() async throws -> some IntentResult {
         try IntentStore.core().setDone(taskId: task.id, done: true)
+        // The same task can be in several widgets (Today and a list): redraw them all.
+        WidgetCenter.shared.reloadAllTimelines()
         return .result()
     }
 }
@@ -100,4 +104,56 @@ struct ShowTodayIntent: AppIntent {
     func perform() async throws -> some IntentResult & OpensIntent {
         .result(opensIntent: OpenURLIntent(AppLink.today.url))
     }
+}
+
+/// A list, as the Tasks widget's settings pick it. Its id is the list key both phones
+/// share (`Scope(listKey:)`): `inbox`, `project:<id>`, `tag:<id>`, `view:<id>`, …
+struct ListEntity: AppEntity {
+    static let typeDisplayRepresentation: TypeDisplayRepresentation = "List"
+    static let defaultQuery = ListQuery()
+    static let inbox = ListEntity(id: "inbox", name: "Inbox")
+
+    let id: String
+    @Property(title: "Name")
+    var name: String
+
+    init(id: String, name: String) {
+        self.id = id
+        self.name = name
+    }
+
+    var displayRepresentation: DisplayRepresentation { DisplayRepresentation(title: "\(name)") }
+}
+
+struct ListQuery: EntityQuery {
+    /// Every list in Browse's order: Inbox, Today, All tasks, projects, tags, saved views.
+    static func all() throws -> [ListEntity] {
+        let nav = try IntentStore.core().navigation(day: IntentStore.day)
+        return [ListEntity.inbox, ListEntity(id: "today", name: "Today"), ListEntity(id: "all", name: "All tasks")]
+            + nav.projects.map { ListEntity(id: Scope.project(id: $0.id).listKey, name: $0.name) }
+            + nav.tags.map { ListEntity(id: Scope.tag(id: $0.id).listKey, name: "#\($0.name)") }
+            + nav.views.map { ListEntity(id: Scope.view(id: $0.id).listKey, name: $0.name) }
+    }
+
+    func entities(for identifiers: [String]) async throws -> [ListEntity] {
+        let all = try Self.all()
+        return identifiers.compactMap { id in all.first { $0.id == id } }
+    }
+
+    func suggestedEntities() async throws -> [ListEntity] { try Self.all() }
+
+    func defaultResult() async -> ListEntity? { .inbox }
+}
+
+/// The Tasks widget's settings: which list it shows.
+struct TaskListConfiguration: WidgetConfigurationIntent {
+    static let title: LocalizedStringResource = "Tasks"
+    static let description = IntentDescription("The open tasks of a list.")
+
+    @Parameter(title: "List")
+    var list: ListEntity?
+
+    init() {}
+
+    init(list: ListEntity) { self.list = list }
 }
