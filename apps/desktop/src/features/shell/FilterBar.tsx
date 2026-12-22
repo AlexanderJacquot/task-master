@@ -1,9 +1,12 @@
 import { Popover } from "radix-ui";
 import { useRef, useState } from "react";
+import { AddIcon as Plus } from "../../components/TaskIcons";
 import { cx, Dot, MENU, MENU_ITEM, MENU_LABEL, PRIORITIES, Select } from "../../components/ui";
 import { epicFitsProject } from "../../lib/epics";
 import type { DueFilter, Epic, Priority, Project, Status, Tag, ViewFilter } from "../../lib/types";
 import { EMPTY_FILTER, FILTER_NONE, filterIsEmpty } from "../../lib/views";
+import { createEpic, createProject, createTag } from "../../store/actions";
+import { useTaskStore } from "../../store/context";
 
 interface Option {
   value: string;
@@ -18,6 +21,9 @@ export function MultiPick({
   options,
   selected,
   onChange,
+  createLabel,
+  onCreate,
+  disallowSpaces,
 }: {
   label: string;
   /** Defaults to "Filter by <label>". */
@@ -25,14 +31,31 @@ export function MultiPick({
   options: Option[];
   selected: string[];
   onChange(next: string[]): void;
+  /** Button prefix when creating a missing option, e.g. "project". */
+  createLabel?: string;
+  /** Optional creator: offers creating the typed query when no option matches exactly. */
+  onCreate?(name: string): Promise<string | null> | undefined;
+  /** Reject whitespace when creating (tags). */
+  disallowSpaces?: boolean;
 }) {
   const [query, setQuery] = useState("");
   const inputRef = useRef<HTMLInputElement>(null);
   const toggle = (value: string) =>
     onChange(selected.includes(value) ? selected.filter((v) => v !== value) : [...selected, value]);
   const names = options.filter((o) => selected.includes(o.value)).map((o) => o.label);
-  const needle = query.trim().toLowerCase();
+  const trimmed = query.trim();
+  const cleanName = disallowSpaces ? trimmed.replace(/^#/, "") : trimmed;
+  const needle = cleanName.toLowerCase();
   const visible = needle ? options.filter((o) => o.label.toLowerCase().includes(needle)) : options;
+  const exact = options.some((o) => o.label.replace(/^#/, "").toLowerCase() === needle);
+  const invalidSpaces = Boolean(disallowSpaces && /\s/.test(cleanName));
+  const canCreate = Boolean(onCreate && cleanName && !exact);
+  const runCreate = async () => {
+    if (!onCreate || !cleanName || exact || invalidSpaces) return;
+    const id = await onCreate(cleanName);
+    setQuery("");
+    if (id && !selected.includes(id)) onChange([...selected, id]);
+  };
   return (
     <Popover.Root
       onOpenChange={(open) => {
@@ -64,7 +87,7 @@ export function MultiPick({
           }}
           className={cx(MENU, "flex max-h-72 w-56 flex-col")}
         >
-          {options.length > 0 && (
+          {(options.length > 0 || onCreate) && (
             <div className="border-b border-line p-1 pb-1.5">
               <input
                 ref={inputRef}
@@ -72,20 +95,23 @@ export function MultiPick({
                 value={query}
                 onChange={(event) => setQuery(event.target.value)}
                 onKeyDown={(event) => {
-                  if (event.key === "Enter" && needle && visible[0]) {
+                  if (event.key === "Enter" && needle) {
                     event.preventDefault();
-                    toggle(visible[0].value);
+                    if (visible[0]) toggle(visible[0].value);
+                    else if (canCreate) void runCreate();
                   }
                 }}
-                placeholder="Type to filter…"
+                placeholder={onCreate ? "Type to filter or create…" : "Type to filter…"}
                 aria-label={`Search ${label.toLowerCase()}`}
                 className="w-full rounded-md bg-transparent px-2 py-1 text-[13px] text-ink outline-none placeholder:text-ink-3 focus:bg-hover/60"
               />
             </div>
           )}
           <div className="overflow-y-auto pt-1">
-            {options.length === 0 && <p className={MENU_LABEL}>Nothing yet</p>}
-            {options.length > 0 && visible.length === 0 && <p className={MENU_LABEL}>No match</p>}
+            {options.length === 0 && !canCreate && <p className={MENU_LABEL}>Nothing yet</p>}
+            {options.length > 0 && visible.length === 0 && !canCreate && (
+              <p className={MENU_LABEL}>No match</p>
+            )}
             {visible.map((o) => (
               <label key={o.value} className={cx(MENU_ITEM, "cursor-pointer hover:bg-accent/10")}>
                 <input
@@ -97,7 +123,39 @@ export function MultiPick({
                 <span className="truncate">{o.label}</span>
               </label>
             ))}
+            {canCreate && (
+              <button
+                type="button"
+                disabled={invalidSpaces}
+                onClick={() => void runCreate()}
+                className={cx(
+                  MENU_ITEM,
+                  "w-full cursor-pointer text-accent hover:bg-accent/10 disabled:cursor-default disabled:text-ink-3",
+                )}
+              >
+                <Plus size={14} className="text-accent!" />
+                <span className="truncate">
+                  {invalidSpaces
+                    ? "Tags cannot contain spaces"
+                    : `Create ${createLabel ?? label.toLowerCase()} “${cleanName}”`}
+                </span>
+              </button>
+            )}
           </div>
+          {selected.length > 0 && (
+            <div className="border-t border-line pt-1">
+              <button
+                type="button"
+                onClick={() => onChange([])}
+                className={cx(
+                  MENU_ITEM,
+                  "w-full cursor-pointer text-xs text-ink-2 hover:bg-accent/10 hover:text-ink",
+                )}
+              >
+                Unselect all
+              </button>
+            </div>
+          )}
         </Popover.Content>
       </Popover.Portal>
     </Popover.Root>
@@ -147,6 +205,7 @@ export function FilterBar({
   /** The project the view is scoped to, if any: its epics (and loose ones) are offered. */
   projectId?: string;
 }) {
+  const store = useTaskStore();
   const set = (patch: Partial<ViewFilter>) => onChange({ ...filter, ...patch });
   const byRank = <T extends { rank: string }>(a: T, b: T) => (a.rank < b.rank ? -1 : 1);
   return (
@@ -166,6 +225,8 @@ export function FilterBar({
       />
       <MultiPick
         label="Project"
+        createLabel="project"
+        onCreate={(name) => createProject(store, name)}
         options={Object.values(projects)
           .filter((p) => p.archived_at === null)
           .sort(byRank)
@@ -175,6 +236,14 @@ export function FilterBar({
       />
       <MultiPick
         label="Epic"
+        createLabel="epic"
+        onCreate={(name) =>
+          createEpic(
+            store,
+            name,
+            filter.project_ids.length === 1 ? (filter.project_ids[0] ?? null) : (projectId ?? null),
+          )
+        }
         options={[
           { value: FILTER_NONE, label: "No epic" },
           ...Object.values(epics)
@@ -187,6 +256,9 @@ export function FilterBar({
       />
       <MultiPick
         label="Tags"
+        createLabel="tag"
+        disallowSpaces
+        onCreate={(name) => createTag(store, name)}
         options={[
           { value: FILTER_NONE, label: "No tag" },
           ...Object.values(tags)

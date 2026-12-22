@@ -13,6 +13,9 @@ import type { Task, View } from "../../lib/types";
 import { FILTER_NONE } from "../../lib/views";
 import {
   copyBelonging,
+  createEpic,
+  createProject,
+  createTag,
   createTask,
   createView,
   deleteView,
@@ -643,6 +646,15 @@ export function LineagePage({
             aria-label="Filter lineage by project"
             className={cx(control, FOCUS)}
             value={project}
+            create={{
+              label: "New project…",
+              placeholder: "Project name",
+              onCreate: async (name) => {
+                const id = await createProject(store, name);
+                if (id) changeFilter({ project: id, epics: [] });
+                return id;
+              },
+            }}
             onValueChange={(value) =>
               changeFilter({
                 project: value,
@@ -658,6 +670,8 @@ export function LineagePage({
           <MultiPick
             label="Epic"
             ariaLabel="Filter lineage by epic"
+            createLabel="epic"
+            onCreate={(name) => createEpic(store, name, project || null)}
             options={[
               { value: FILTER_NONE, label: "No epic" },
               ...Object.values(epics)
@@ -671,6 +685,9 @@ export function LineagePage({
           <MultiPick
             label="Tags"
             ariaLabel="Filter lineage by tag"
+            createLabel="tag"
+            disallowSpaces
+            onCreate={(name) => createTag(store, name)}
             options={[
               { value: FILTER_NONE, label: "No tag" },
               ...Object.values(tags)

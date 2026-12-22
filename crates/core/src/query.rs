@@ -21,7 +21,7 @@ const EPIC_COLS: &str = "id, project_id, name, description, target_date, state, 
     created_at, updated_at, deleted_at, color, icon";
 const TAG_COLS: &str = "id, name, color, created_at, updated_at, deleted_at";
 const STATUS_COLS: &str =
-    "id, name, category, color, rank, wip_limit, created_at, updated_at, deleted_at";
+    "id, name, category, color, rank, wip_limit, created_at, updated_at, deleted_at, project_id";
 const VIEW_COLS: &str = "id, name, spec, rank, created_at, updated_at, deleted_at";
 const ATTACHMENT_COLS: &str = "id, task_id, hash, name, mime, size, created_at, updated_at, deleted_at, meeting_id, note_id, \
     board_id";
@@ -486,10 +486,21 @@ pub(crate) fn project_folders(conn: &Connection) -> Result<Vec<ProjectFolder>> {
     )
 }
 
+/// Every live column, the global ones and each project's own, by rank.
+pub(crate) fn live_statuses(conn: &Connection) -> Result<Vec<Status>> {
+    query(
+        conn,
+        &format!("SELECT {STATUS_COLS} FROM statuses WHERE deleted_at IS NULL ORDER BY rank, id"),
+        &[],
+        status_row,
+    )
+}
+
 fn status_row(r: &Row<'_>) -> rusqlite::Result<Status> {
     let category: String = r.get(2)?;
     Ok(Status {
         id: r.get(0)?,
+        project_id: r.get(9)?,
         name: r.get(1)?,
         category: StatusCategory::parse(&category).ok_or_else(|| bad_value(2, category))?,
         color: r.get(3)?,
@@ -796,14 +807,7 @@ pub(crate) fn snapshot_with(conn: &Connection, keep_task_rows: bool) -> Result<S
             &[],
             epic_row,
         )?,
-        statuses: query(
-            conn,
-            &format!(
-                "SELECT {STATUS_COLS} FROM statuses WHERE deleted_at IS NULL ORDER BY rank, id"
-            ),
-            &[],
-            status_row,
-        )?,
+        statuses: live_statuses(conn)?,
         tags: query(
             conn,
             &format!("SELECT {TAG_COLS} FROM tags WHERE deleted_at IS NULL ORDER BY name, id"),

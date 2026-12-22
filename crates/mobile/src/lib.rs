@@ -808,9 +808,15 @@ impl Core {
         } else {
             StatusCategory::Todo
         };
-        // A team task takes the team's workflow (ordered as its board).
+        // A team task takes the team's workflow, a project with its own steps those (ordered
+        // as its board).
         let data = self.inner.data()?;
-        let mut statuses = data.statuses_for(&task_id);
+        let task = data
+            .tasks
+            .iter()
+            .find(|t| t.id == task_id)
+            .ok_or_else(|| not_found("task"))?;
+        let mut statuses = data.statuses_for(task);
         statuses.sort_by(|a, b| a.rank.cmp(&b.rank));
         let status = statuses
             .into_iter()

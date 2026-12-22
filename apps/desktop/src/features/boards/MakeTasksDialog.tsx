@@ -1,8 +1,16 @@
 import { Dialog } from "radix-ui";
 import { useMemo, useState } from "react";
-import { Button, cx, FOCUS, Select } from "../../components/ui";
+import { Button, cx, FOCUS, InlineInput, Select } from "../../components/ui";
+import { statusesForProject } from "../../lib/statuses";
 import type { Board } from "../../lib/types";
-import { makeTasks, type TaskFields, taskDefaults } from "../../store/actions";
+import {
+  createEpic,
+  createProject,
+  createTag,
+  makeTasks,
+  type TaskFields,
+  taskDefaults,
+} from "../../store/actions";
 import { useStoreState, useTaskStore } from "../../store/context";
 
 /** Turns stickies into tasks, as one step: where they go, then one click. */
@@ -23,10 +31,14 @@ export function MakeTasksDialog({
   const tags = useStoreState((s) => s.tags);
   const teamIds = useStoreState((s) => s.teamIds);
   const [fields, setFields] = useState<TaskFields>(() => taskDefaults(store, board.id));
+  const [creatingTag, setCreatingTag] = useState(false);
   const teamBoard = teamIds[board.id] === true;
   // A team board's cards are team tasks (ADR 033).
   const team = teamBoard || (fields.project_id !== null && teamIds[fields.project_id] === true);
-  const statuses = (team && teamStatuses) || personalStatuses;
+  const statuses = statusesForProject(
+    (team && teamStatuses) || personalStatuses,
+    fields.project_id,
+  );
 
   const projectOptions = useMemo(() => {
     const list = Object.values(projects)
@@ -65,6 +77,15 @@ export function MakeTasksDialog({
               aria-label="Project"
               value={fields.project_id ?? ""}
               options={projectOptions}
+              create={{
+                label: "New project…",
+                placeholder: "Project name",
+                onCreate: async (name) => {
+                  const id = await createProject(store, name, null, teamBoard ? "team" : undefined);
+                  if (id) setFields((f) => ({ ...f, project_id: id, epic_id: null }));
+                  return id;
+                },
+              }}
               onValueChange={(id) =>
                 setFields((f) => ({ ...f, project_id: id || null, epic_id: null, tag_ids: [] }))
               }
@@ -74,6 +95,15 @@ export function MakeTasksDialog({
               aria-label="Epic"
               value={fields.epic_id ?? ""}
               options={epicOptions}
+              create={{
+                label: "New epic…",
+                placeholder: "Epic name",
+                onCreate: async (name) => {
+                  const id = await createEpic(store, name, fields.project_id);
+                  if (id) setFields((f) => ({ ...f, epic_id: id }));
+                  return id;
+                },
+              }}
               onValueChange={(id) => setFields((f) => ({ ...f, epic_id: id || null }))}
             />
             <span className="text-ink-3">Status</span>
@@ -88,36 +118,60 @@ export function MakeTasksDialog({
               onValueChange={(status_id) => setFields((f) => ({ ...f, status_id }))}
             />
           </div>
-          {shownTags.length > 0 && (
-            <fieldset className="mt-3 flex max-h-28 flex-wrap gap-1 overflow-y-auto">
-              <legend className="mb-1 text-[13px] text-ink-3">Tags</legend>
-              {shownTags.map((tag) => {
-                const on = fields.tag_ids.includes(tag.id);
-                return (
-                  <button
-                    key={tag.id}
-                    type="button"
-                    aria-pressed={on}
-                    onClick={() =>
-                      setFields((f) => ({
-                        ...f,
-                        tag_ids: on
-                          ? f.tag_ids.filter((x) => x !== tag.id)
-                          : [...f.tag_ids, tag.id],
-                      }))
-                    }
-                    className={cx(
-                      "rounded-md px-2 py-0.5 text-[12.5px]",
-                      on ? "bg-accent text-accent-ink" : "bg-hover text-ink-2 hover:text-ink",
-                      FOCUS,
-                    )}
-                  >
-                    #{tag.name}
-                  </button>
-                );
-              })}
-            </fieldset>
-          )}
+          <fieldset className="mt-3 flex max-h-28 flex-wrap items-center gap-1 overflow-y-auto">
+            <legend className="mb-1 text-[13px] text-ink-3">Tags</legend>
+            {shownTags.map((tag) => {
+              const on = fields.tag_ids.includes(tag.id);
+              return (
+                <button
+                  key={tag.id}
+                  type="button"
+                  aria-pressed={on}
+                  onClick={() =>
+                    setFields((f) => ({
+                      ...f,
+                      tag_ids: on ? f.tag_ids.filter((x) => x !== tag.id) : [...f.tag_ids, tag.id],
+                    }))
+                  }
+                  className={cx(
+                    "rounded-md px-2 py-0.5 text-[12.5px]",
+                    on ? "bg-accent text-accent-ink" : "bg-hover text-ink-2 hover:text-ink",
+                    FOCUS,
+                  )}
+                >
+                  #{tag.name}
+                </button>
+              );
+            })}
+            {creatingTag ? (
+              <InlineInput
+                initial=""
+                autoFocus
+                placeholder="Tag name"
+                className="h-6 w-28 py-0 text-[12.5px]"
+                onCommit={async (raw) => {
+                  setCreatingTag(false);
+                  const id = await createTag(store, raw, team ? "team" : undefined);
+                  if (id)
+                    setFields((f) =>
+                      f.tag_ids.includes(id) ? f : { ...f, tag_ids: [...f.tag_ids, id] },
+                    );
+                }}
+                onCancel={() => setCreatingTag(false)}
+              />
+            ) : (
+              <button
+                type="button"
+                onClick={() => setCreatingTag(true)}
+                className={cx(
+                  "rounded-md border border-dashed border-line-strong px-2 py-0.5 text-[12.5px] text-accent hover:bg-hover",
+                  FOCUS,
+                )}
+              >
+                + New tag
+              </button>
+            )}
+          </fieldset>
           <p className="mt-3 text-[12.5px] text-ink-3">
             The first line becomes the title, the rest the description. Undo puts the notes back.
           </p>

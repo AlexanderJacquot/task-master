@@ -1066,3 +1066,77 @@ fn new_projects_go_at_the_end_one_level_deep() {
             .any(|p| p.name == "Shed")
     );
 }
+
+/// A project with its own columns (board steps, made on the desktop): the phone's board,
+/// its pickers and the check use them, and other boards hide none of its tasks.
+#[test]
+fn a_project_with_its_own_steps_uses_them_on_the_phone() {
+    use taskmaster_core::{Command, NewProject, NewStatus, NewTask, StatusCategory};
+    let dir = temp_dir("steps");
+    let mut store = Store::open(dir.join("tasks.sqlite")).unwrap();
+    let project = taskmaster_core::new_id();
+    let step = |name: &str, category| Command::CreateStatus {
+        status: NewStatus {
+            id: None,
+            project_id: Some(project.clone()),
+            name: name.into(),
+            category,
+            color: None,
+            rank: None,
+            wip_limit: None,
+        },
+    };
+    let made = store
+        .execute_all(vec![
+            Command::CreateProject {
+                project: NewProject {
+                    id: Some(project.clone()),
+                    name: "Alpha".into(),
+                    ..NewProject::default()
+                },
+            },
+            step("Ideas", StatusCategory::Todo),
+            step("Building", StatusCategory::InProgress),
+            step("Shipped", StatusCategory::Done),
+            Command::CreateTask {
+                task: NewTask {
+                    title: "Wire it".into(),
+                    project_id: Some(project.clone()),
+                    ..NewTask::default()
+                },
+            },
+        ])
+        .unwrap();
+    let task = made.tasks[0].id.clone();
+    drop(store);
+
+    let app = open(&dir);
+    let columns = |scope| -> Vec<(String, u32)> {
+        app.board(scope, day())
+            .unwrap()
+            .into_iter()
+            .map(|c| (c.status.name, c.count))
+            .collect()
+    };
+    let own = |id: &str| Scope::Project { id: id.into() };
+    let names: Vec<String> = columns(own(&project)).into_iter().map(|c| c.0).collect();
+    assert_eq!(names, ["Ideas", "Building", "Shipped"]);
+    let detail = app.task(task.clone(), day()).unwrap();
+    let choices: Vec<_> = detail.statuses.iter().map(|s| s.name.as_str()).collect();
+    assert_eq!(choices, ["Ideas", "Building", "Shipped"]);
+    let nav = app.navigation(day()).unwrap();
+    assert!(nav.statuses.iter().all(|s| s.name != "Ideas"));
+
+    // On a board over everything its column comes along, and only the one in use.
+    let all = columns(Scope::All);
+    assert!(all.contains(&("Ideas".into(), 1)), "{all:?}");
+    assert!(all.iter().all(|c| c.0 != "Building"), "{all:?}");
+
+    app.set_done(task.clone(), true).unwrap();
+    assert_eq!(
+        app.task(task.clone(), day()).unwrap().row.status_name,
+        "Shipped"
+    );
+    app.set_done(task.clone(), false).unwrap();
+    assert_eq!(app.task(task, day()).unwrap().row.status_name, "Ideas");
+}

@@ -246,7 +246,7 @@ struct TaskDetailView: View {
         FlowLayout(spacing: 8) {
             Menu {
                 Picker("Status", selection: Binding(get: { detail.statusId }, set: { model.setStatus($0) })) {
-                    ForEach(nav.statuses(team: detail.row.team)) { Text($0.name).tag($0.id) }
+                    ForEach(detail.statuses) { Text($0.name).tag($0.id) }
                 }
             } label: {
                 Chip(

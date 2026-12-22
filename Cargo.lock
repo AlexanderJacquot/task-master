@@ -1151,7 +1151,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d045de693cb712d0b22c6a64be5b953f67b3ce00ab5ad3dd5d8b441886ab8e1a"
 dependencies = [
  "quote",
- "syn 2.0.119",
+ "syn 3.0.9",
 ]
 
 [[package]]
@@ -5719,7 +5719,7 @@ dependencies = [
  "sha2 0.11.1",
  "specta",
  "taskmaster-core",
- "ureq 3.4.3",
+ "ureq 3.5.2",
  "url",
 ]
 
@@ -5767,7 +5767,7 @@ dependencies = [
  "tauri-plugin-process",
  "tauri-plugin-updater",
  "tauri-specta",
- "ureq 3.4.3",
+ "ureq 3.5.2",
  "url",
  "whisper-rs",
 ]
@@ -5839,7 +5839,7 @@ dependencies = [
  "taskmaster-core",
  "taskmaster-mcp",
  "tokio",
- "ureq 3.4.3",
+ "ureq 3.5.2",
  "url",
 ]
 
@@ -6848,9 +6848,9 @@ dependencies = [
 
 [[package]]
 name = "ureq"
-version = "3.4.3"
+version = "3.5.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "71a613995874d87599dc425d9d6da30b237ec89044efa7845909f4755931ddfd"
+checksum = "3ac5cecf619ca81f66a96482db09687c9f7465af65f4300a8c30cca05bd5a59d"
 dependencies = [
  "base64 0.23.1",
  "flate2",
@@ -6866,9 +6866,9 @@ dependencies = [
 
 [[package]]
 name = "ureq-proto"
-version = "0.6.5"
+version = "0.7.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "841583fc36089d7d59419568ae157f43a5a03a2e5a81ba87c77d1596ef46e922"
+checksum = "cab9375d563e483ef4fa1268fbd7c0fefc0e39598920872e1e7eff4f05210b57"
 dependencies = [
  "base64 0.23.1",
  "http",

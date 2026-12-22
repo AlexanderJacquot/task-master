@@ -15,7 +15,7 @@
 use std::sync::atomic::AtomicBool;
 
 use objc2::runtime::{AnyObject, NSObject};
-use objc2::{ClassType, MainThreadMarker, MainThreadOnly, define_class};
+use objc2::{ClassType, MainThreadMarker, MainThreadOnly, define_class, msg_send};
 use objc2_app_kit::{
     NSPanel, NSResponder, NSStatusWindowLevel, NSWindow, NSWindowCollectionBehavior,
     NSWindowStyleMask,
@@ -95,4 +95,27 @@ pub fn make_panel<R: tauri::Runtime>(window: &tauri::WebviewWindow<R>) -> Result
             | NSWindowCollectionBehavior::FullScreenAuxiliary,
     );
     Ok(())
+}
+
+/// Enables native macOS two-finger swipe back/forward navigation gestures on `window`'s
+/// `WKWebView`. Call once on the main thread (Tauri's `setup`).
+pub fn enable_swipe_navigation<R: tauri::Runtime>(
+    window: &tauri::WebviewWindow<R>,
+) -> Result<(), String> {
+    MainThreadMarker::new().ok_or("not on the main thread")?;
+    window
+        .with_webview(|webview| {
+            let wk = webview.inner();
+            if wk.is_null() {
+                return;
+            }
+            // SAFETY: On macOS, Tauri's `PlatformWebview::inner()` returns the live
+            // `WKWebView*`, and `with_webview` runs on the main thread (checked above).
+            // `setAllowsBackForwardNavigationGestures:` is a standard public WKWebView setter.
+            unsafe {
+                let obj: &AnyObject = &*wk.cast::<AnyObject>();
+                let _: () = msg_send![obj, setAllowsBackForwardNavigationGestures: true];
+            }
+        })
+        .map_err(|e| e.to_string())
 }

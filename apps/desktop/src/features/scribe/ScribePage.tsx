@@ -21,7 +21,8 @@ import {
 } from "../../lib/meetings";
 import { useScribe, useScribeStore } from "../../lib/scribe";
 import type { Meeting } from "../../lib/types";
-import { useStoreState } from "../../store/context";
+import { createProject } from "../../store/actions";
+import { useStoreState, useTaskStore } from "../../store/context";
 import { useNow } from "../calendar/TimeGrid";
 import { ProjectMark } from "../organize/ProjectMark";
 import { dayLabel, useNewMeeting } from "./newMeeting";
@@ -175,6 +176,7 @@ function UpNext({ meeting, now }: { meeting: Meeting; now: number }) {
 
 export function ScribePage() {
   const meetings = useStoreState((s) => s.meetings);
+  const store = useTaskStore();
   const projects = useStoreState((s) => s.projects);
   const now = useNow();
   const newMeeting = useNewMeeting();
@@ -252,6 +254,15 @@ export function ScribePage() {
             aria-label="Project"
             value={filter.project}
             onValueChange={(project) => setFilter({ ...filter, project })}
+            create={{
+              label: "New project…",
+              placeholder: "Project name",
+              onCreate: async (name) => {
+                const id = await createProject(store, name);
+                if (id) setFilter({ ...filter, project: id });
+                return id;
+              },
+            }}
             options={projectOptions}
           />
         </div>

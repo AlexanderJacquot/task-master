@@ -3,7 +3,7 @@
 import { Select } from "../../components/ui";
 import { ACROSS_PROJECTS } from "../../lib/epics";
 import type { Epic, Project } from "../../lib/types";
-import { updateEpic } from "../../store/actions";
+import { createProject, updateEpic } from "../../store/actions";
 import { useStoreState, useTaskStore } from "../../store/context";
 import { ProjectMark } from "./ProjectMark";
 
@@ -35,6 +35,17 @@ export function HomeProjectSelect({ epic, className }: { epic: Epic; className?:
       aria-label="Home project"
       value={epic.project_id ?? ""}
       onValueChange={(id) => void updateEpic(store, epic.id, [{ project_id: id || null }])}
+      create={{
+        label: "New project…",
+        placeholder: "Project name",
+        // In the epic's own space: it cannot have a home in the other one (ADR 033).
+        onCreate: async (name) => {
+          const space = teamIds[epic.id] ? "team" : undefined;
+          const id = await createProject(store, name, null, space);
+          if (id) void updateEpic(store, epic.id, [{ project_id: id }]);
+          return id;
+        },
+      }}
       {...(className && { className })}
       options={[
         { value: "", label: ACROSS_PROJECTS },

@@ -9,6 +9,8 @@ import { atMinute, formatDuration, formatHour, formatTime } from "../../lib/cale
 import { INBOX, type Plan, type PlanFocus, type PlanHours } from "../../lib/planner";
 import type { Epic, Project, Status } from "../../lib/types";
 import { FILTER_NONE } from "../../lib/views";
+import { createEpic, createProject } from "../../store/actions";
+import { useTaskStore } from "../../store/context";
 import { MultiPick } from "../shell/FilterBar";
 
 /** The focus picklists (project, epic, open status); each takes several values. Shown in the calendar's tray. */
@@ -25,6 +27,7 @@ export function FocusFilter({
   epics: Epic[];
   statuses: Status[];
 }) {
+  const store = useTaskStore();
   // With projects picked, offer their epics and the epics without a project (and any picked).
   const picked = focus.projectIds.filter((id) => id !== INBOX);
   const epicOptions = epics
@@ -40,6 +43,8 @@ export function FocusFilter({
     <div className="flex flex-wrap gap-1.5">
       <MultiPick
         label="Project"
+        createLabel="project"
+        onCreate={(name) => createProject(store, name)}
         options={[
           { value: INBOX, label: "Inbox" },
           ...projects.map((p) => ({ value: p.id, label: p.name, color: p.color })),
@@ -49,6 +54,10 @@ export function FocusFilter({
       />
       <MultiPick
         label="Epic"
+        createLabel="epic"
+        onCreate={(name) =>
+          createEpic(store, name, picked.length === 1 ? (picked[0] ?? null) : null)
+        }
         options={[{ value: FILTER_NONE, label: "No epic" }, ...epicOptions]}
         selected={focus.epicIds}
         onChange={(epicIds) => onFocus({ ...focus, epicIds })}

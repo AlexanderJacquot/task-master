@@ -6,6 +6,7 @@ import { useVirtualizer } from "@tanstack/react-virtual";
 import { useMemo, useRef, useState } from "react";
 import { Button, Checkbox, cx, Dot, INPUT, Select } from "../../components/ui";
 import { formatAgo } from "../../lib/dates";
+import { globalStatuses } from "../../lib/statuses";
 import type {
   JiraProject,
   JiraProjectChoice,
@@ -515,7 +516,7 @@ function Statuses({
   const api = useApi().jira;
   const statuses = useStoreState((s) => s.statuses);
   const teamIds = useStoreState((s) => s.teamIds);
-  const own = statuses.filter((s) => !teamIds[s.id] && !s.deleted_at);
+  const own = globalStatuses(statuses).filter((s) => !teamIds[s.id]);
   if (!api || status.statuses.length === 0) return null;
   const name = (id: string | null) => own.find((s) => s.id === id)?.name ?? "—";
   return (

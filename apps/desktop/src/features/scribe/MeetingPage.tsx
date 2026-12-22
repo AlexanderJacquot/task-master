@@ -29,7 +29,7 @@ import {
 import { PRIVACY_OPTIONS, SHOW_AS_OPTIONS } from "../../lib/showAs";
 import { createPlayerControl } from "../../lib/transcript";
 import type { Meeting, MeetingChange } from "../../lib/types";
-import { deleteMeeting, updateMeeting } from "../../store/actions";
+import { createEpic, createProject, deleteMeeting, updateMeeting } from "../../store/actions";
 import { useStoreState, useTaskStore } from "../../store/context";
 import { useNow } from "../calendar/TimeGrid";
 import { MeetingNotes } from "../notes/MeetingNotes";
@@ -152,6 +152,15 @@ function LinkFields({
         aria-label="Project"
         value={meeting.project_id ?? ""}
         onValueChange={(id) => change([{ project_id: id || null }])}
+        create={{
+          label: "New project…",
+          placeholder: "Project name",
+          onCreate: async (name) => {
+            const id = await createProject(store, name);
+            if (id) change([{ project_id: id }]);
+            return id;
+          },
+        }}
         options={projectOptions}
       />
       <Select
@@ -163,6 +172,15 @@ function LinkFields({
           const project =
             epic?.project_id && !meeting.project_id ? [{ project_id: epic.project_id }] : [];
           change([{ epic_id: id || null }, ...project]);
+        }}
+        create={{
+          label: "New epic…",
+          placeholder: "Epic name",
+          onCreate: async (name) => {
+            const id = await createEpic(store, name, meeting.project_id);
+            if (id) change([{ epic_id: id }]);
+            return id;
+          },
         }}
         options={epicOptions}
       />

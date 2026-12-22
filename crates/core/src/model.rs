@@ -52,9 +52,14 @@ impl Priority {
 pub const REVIEW_STATUS_ID: &str = "00000000-0000-7000-8000-000000000007";
 
 /// The workflow's Review status: the seeded one, else a live status named "Review" (a
-/// workflow that had one before the seed). `None` when the user removed it.
+/// workflow that had one before the seed). `None` when the user removed it. A project's own
+/// columns are not looked at: moving a task there finds the matching one.
 pub fn review_status(statuses: &[Status]) -> Option<&Status> {
-    let live = || statuses.iter().filter(|s| s.deleted_at.is_none());
+    let live = || {
+        statuses
+            .iter()
+            .filter(|s| s.deleted_at.is_none() && s.project_id.is_none())
+    };
     live()
         .find(|s| s.id == REVIEW_STATUS_ID)
         .or_else(|| live().find(|s| s.name.trim().eq_ignore_ascii_case("review")))
@@ -236,11 +241,14 @@ pub struct Epic {
     pub deleted_at: Option<Timestamp>,
 }
 
-/// A workflow column.
+/// A workflow column. `project_id` is `None` for the global default workflow; when set,
+/// the column belongs to that project's custom board steps.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct Status {
     pub id: Id,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_id: Option<Id>,
     pub name: String,
     pub category: StatusCategory,
     pub color: Option<String>,

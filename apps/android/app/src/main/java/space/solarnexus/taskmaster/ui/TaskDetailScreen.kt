@@ -108,8 +108,9 @@ private fun TaskDetailBody(
         vararg edits: TaskEdit,
     ) = actions.run(undo) { editTask(id, edits.toList(), Session.day()) }
 
-    // A team task takes the team's statuses, members and spaces; a personal one the user's.
-    val statuses: List<StatusItem> = if (row.team) nav.team?.statuses ?: nav.statuses else nav.statuses
+    // A team task takes the team's members and spaces; a personal one the user's. Its columns
+    // (its project's own steps, or the shared ones) come with it.
+    val statuses: List<StatusItem> = task.statuses
     val projects = nav.projects.filter { it.team == row.team }
     val project = nav.projects.firstOrNull { it.id == task.projectId }
     val epics = (project?.epics ?: nav.looseEpics).filter { it.team == row.team }

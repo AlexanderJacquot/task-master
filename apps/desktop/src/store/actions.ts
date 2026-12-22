@@ -15,6 +15,12 @@ import { applyMeetingChanges, cleanParticipants } from "../lib/meetings";
 import { applyNoteChanges, type NotePlace, tidy } from "../lib/notes";
 import { rankBetween } from "../lib/rank";
 import { playSound } from "../lib/sounds";
+import {
+  globalStatuses,
+  statusesForProject,
+  statusForCategory,
+  statusInWorkflow,
+} from "../lib/statuses";
 import { isTeamTask } from "../lib/team";
 import {
   dropTimer,
@@ -129,10 +135,13 @@ export async function createTask(
   // The team has its own workflow (ADR 033).
   const team = input.space === "team";
   const statuses = (team && s.team?.statuses) || s.statuses;
+  const project = input.project_id ?? parent?.project_id ?? null;
+  const columns = statusesForProject(statuses, project);
+  const picked = input.status_id && statusInWorkflow(statuses, project, input.status_id);
   const status =
-    (input.status_id && statuses.find((st) => st.id === input.status_id)) ||
-    firstStatus(statuses, "todo") ||
-    statuses[0];
+    (picked && statuses.find((st) => st.id === picked)) ||
+    firstStatus(columns, "todo") ||
+    columns[0];
   if (!status) return null;
   const now = Date.now();
   const id = uuidv7(now);
@@ -257,6 +266,7 @@ export function applyTaskChanges(
 ): Task {
   const next: Task = { ...task, updated_at: now };
   const categoryOf = (id: string) => statuses.find((s) => s.id === id)?.category;
+  let moved = false;
   for (const change of changes) {
     if ("dependency_ids" in change && change.dependency_ids !== undefined)
       next.dependency_ids = [...new Set(change.dependency_ids)].sort();
@@ -274,16 +284,23 @@ export function applyTaskChanges(
     else if ("jira_key" in change) next.jira_key = change.jira_key ?? undefined;
     else if ("assignee_id" in change) next.assignee_id = change.assignee_id ?? undefined;
     else if ("estimate_min" in change) next.estimate_min = change.estimate_min ?? null;
-    else if ("project_id" in change) next.project_id = change.project_id ?? null;
-    else if ("epic_id" in change) next.epic_id = change.epic_id ?? null;
+    else if ("project_id" in change) {
+      next.project_id = change.project_id ?? null;
+      moved = true;
+    } else if ("epic_id" in change) next.epic_id = change.epic_id ?? null;
     else if ("rank" in change && change.rank !== undefined) next.rank = change.rank;
     else if ("status_id" in change && change.status_id !== undefined) {
-      const wasDone = categoryOf(next.status_id) === "done";
-      const isDone = categoryOf(change.status_id) === "done";
-      if (isDone && !wasDone) next.completed_at = now;
-      if (!isDone && wasDone) next.completed_at = null;
       next.status_id = change.status_id;
+      moved = true;
     }
+  }
+  if (moved) {
+    // The core does the same: the project it ends up in may have columns of its own.
+    next.status_id = statusInWorkflow(statuses, next.project_id, next.status_id);
+    const wasDone = categoryOf(task.status_id) === "done";
+    const isDone = categoryOf(next.status_id) === "done";
+    if (isDone && !wasDone) next.completed_at = now;
+    if (!isDone && wasDone) next.completed_at = null;
   }
   return next;
 }
@@ -345,14 +362,17 @@ export function copyBelonging(store: TaskStore, sourceId: string, targetIds: str
   return s.mutate(commands, { upsert: { tasks: updated } });
 }
 
-/** Checkbox: open → first `done` status; done → first `todo` status. */
+/** Checkbox: open → first `done` status; done → first `todo` status in the task's workflow. */
 export function toggleDone(store: TaskStore, id: string) {
   const s = store.getState();
   const task = s.tasks[id];
   if (!task) return Promise.resolve(null);
+  const workflow = statusesForProject(s.statuses, task.project_id);
   const current = s.statuses.find((st) => st.id === task.status_id)?.category;
   const target =
-    current === "done" ? firstStatus(s.statuses, "todo") : firstStatus(s.statuses, "done");
+    current === "done"
+      ? (firstStatus(workflow, "todo") ?? firstStatus(s.statuses, "todo"))
+      : (firstStatus(workflow, "done") ?? firstStatus(s.statuses, "done"));
   if (!target) return Promise.resolve(null);
   return updateTask(store, id, [{ status_id: target.id }]);
 }
@@ -386,7 +406,7 @@ export function setParents(store: TaskStore, ids: Iterable<string>, parentId: st
   const updated: Task[] = [];
   for (const id of roots) {
     commands.push({ type: "set_parent", id, parent_id: parentId });
-    updated.push(...reparented(s.tasks, children, id, parentId, now));
+    updated.push(...reparented(s.tasks, children, id, parentId, s.statuses, now));
   }
   return s.mutate(commands, { upsert: { tasks: updated } });
 }
@@ -406,18 +426,14 @@ function reparented(
   children: ReturnType<typeof childrenByParent>,
   id: string,
   parentId: string | null,
+  statuses: Status[],
   now: number,
 ): Task[] {
   const task = tasks[id] as Task;
   const parent = parentId ? tasks[parentId] : undefined;
+  const belonging = parent ? [{ project_id: parent.project_id }, { epic_id: parent.epic_id }] : [];
   const updated: Task[] = [
-    {
-      ...task,
-      parent_id: parentId,
-      project_id: parent ? parent.project_id : task.project_id,
-      epic_id: parent ? parent.epic_id : task.epic_id,
-      updated_at: now,
-    },
+    { ...applyTaskChanges(task, belonging, statuses, now), parent_id: parentId },
   ];
   // As the core does: subtasks that shared the task's project or epic follow it.
   if (parent) {
@@ -427,7 +443,9 @@ function reparented(
       const project = sub.project_id === task.project_id ? parent.project_id : sub.project_id;
       const epic = sub.epic_id === task.epic_id ? parent.epic_id : sub.epic_id;
       if (project !== sub.project_id || epic !== sub.epic_id) {
-        updated.push({ ...sub, project_id: project, epic_id: epic, updated_at: now });
+        updated.push(
+          applyTaskChanges(sub, [{ project_id: project }, { epic_id: epic }], statuses, now),
+        );
       }
     }
   }
@@ -559,6 +577,72 @@ export function deleteTag(store: TaskStore, id: string) {
     remove: { tags: [id] },
     upsert: { tasks: untagged },
   });
+}
+
+/** Creates a tag (without attaching it to a task); returns its id or null. */
+export async function createTag(
+  store: TaskStore,
+  rawName: string,
+  space?: Space,
+): Promise<string | null> {
+  const name = rawName.trim().replace(/^#/, "");
+  const s = store.getState();
+  if (!name || /\s/.test(name)) return null;
+  const existing = Object.values(s.tags).find((t) => t.name.toLowerCase() === name.toLowerCase());
+  if (existing) return existing.id;
+  const now = Date.now();
+  const tag: Tag = {
+    id: uuidv7(now),
+    name,
+    color: null,
+    created_at: now,
+    updated_at: now,
+    deleted_at: null,
+  };
+  const changes = await s.mutate(
+    [{ type: "create_tag", tag: { id: tag.id, name } }],
+    { upsert: { tags: [tag] } },
+    space,
+  );
+  return changes ? tag.id : null;
+}
+
+/** Creates a tag and adds it to every task in `taskIds` in one undoable batch. */
+export async function createTagOnTasks(
+  store: TaskStore,
+  taskIds: Iterable<string>,
+  rawName: string,
+) {
+  const name = rawName.trim().replace(/^#/, "");
+  const s = store.getState();
+  if (!name || /\s/.test(name)) return null;
+  const targets = [...taskIds].flatMap((id) => (s.tasks[id] ? [s.tasks[id] as Task] : []));
+  if (!targets.length) return null;
+  const now = Date.now();
+  const tag: Tag = {
+    id: uuidv7(now),
+    name,
+    color: null,
+    created_at: now,
+    updated_at: now,
+    deleted_at: null,
+  };
+  return s.mutate(
+    [
+      { type: "create_tag", tag: { id: tag.id, name } },
+      ...targets.map((t) => ({ type: "tag_task" as const, task_id: t.id, tag_id: tag.id })),
+    ],
+    {
+      upsert: {
+        tags: [tag],
+        tasks: targets.map((t) => ({
+          ...t,
+          tag_ids: [...t.tag_ids, tag.id].sort(),
+          updated_at: now,
+        })),
+      },
+    },
+  );
 }
 
 /** Creates a tag and adds it to a task in one undoable batch. */
@@ -1014,17 +1098,24 @@ export async function captureTask(
 // ---------------------------------------------------------------------------------------
 // Statuses (settings)
 
-export function createStatus(store: TaskStore, rawName: string, category: Status["category"]) {
+export function createStatus(
+  store: TaskStore,
+  rawName: string,
+  category: Status["category"],
+  projectId: string | null = null,
+) {
   const name = rawName.trim();
   const s = store.getState();
   if (!name) return Promise.resolve(null);
   const now = Date.now();
+  const peerStatuses = s.statuses.filter((st) => (st.project_id ?? null) === projectId);
   const rank = rankBetween(
-    lastRank(s.statuses, () => true),
+    lastRank(peerStatuses, () => true),
     null,
   );
   const status: Status = {
     id: uuidv7(now),
+    ...(projectId ? { project_id: projectId } : {}),
     name,
     category,
     color: null,
@@ -1034,8 +1125,110 @@ export function createStatus(store: TaskStore, rawName: string, category: Status
     updated_at: now,
     deleted_at: null,
   };
-  return s.mutate([{ type: "create_status", status: { id: status.id, name, category, rank } }], {
-    upsert: { statuses: [status] },
+  return s.mutate(
+    [
+      {
+        type: "create_status",
+        status: { id: status.id, project_id: projectId, name, category, rank },
+      },
+    ],
+    { upsert: { statuses: [status] } },
+  );
+}
+
+/**
+ * Copies the global default workflow into `projectId` and moves every live task in that
+ * project to the matching new column, in one undoable batch.
+ */
+export function customizeProjectWorkflow(store: TaskStore, projectId: string) {
+  const s = store.getState();
+  if (!s.projects[projectId]) return Promise.resolve(null);
+  if (s.statuses.some((st) => st.project_id === projectId && st.deleted_at === null)) {
+    return Promise.resolve(null);
+  }
+  const source = globalStatuses(s.statuses);
+  if (!source.length) return Promise.resolve(null);
+  const now = Date.now();
+  const commands: Command[] = [];
+  const created: Status[] = [];
+  const oldToNew = new Map<string, string>();
+  let prevRank: string | null = null;
+  for (const st of source) {
+    const id = uuidv7(now);
+    const rank = rankBetween(prevRank, null);
+    prevRank = rank;
+    oldToNew.set(st.id, id);
+    const copy: Status = {
+      id,
+      project_id: projectId,
+      name: st.name,
+      category: st.category,
+      color: st.color,
+      rank,
+      wip_limit: st.wip_limit,
+      created_at: now,
+      updated_at: now,
+      deleted_at: null,
+    };
+    created.push(copy);
+    commands.push({
+      type: "create_status",
+      status: {
+        id,
+        project_id: projectId,
+        name: st.name,
+        category: st.category,
+        color: st.color,
+        rank,
+        wip_limit: st.wip_limit,
+      },
+    });
+  }
+  const updatedTasks: Task[] = [];
+  for (const task of Object.values(s.tasks)) {
+    if (task.project_id !== projectId || task.deleted_at !== null) continue;
+    const mapped =
+      oldToNew.get(task.status_id) ??
+      statusForCategory(
+        created,
+        s.statuses.find((st) => st.id === task.status_id)?.category ?? "todo",
+      )?.id;
+    if (mapped && mapped !== task.status_id) {
+      commands.push({ type: "update_task", id: task.id, changes: [{ status_id: mapped }] });
+      updatedTasks.push({ ...task, status_id: mapped, updated_at: now });
+    }
+  }
+  return s.mutate(commands, { upsert: { statuses: created, tasks: updatedTasks } });
+}
+
+/** Moves a project's tasks back to global statuses and deletes its custom columns. */
+export function resetProjectWorkflow(store: TaskStore, projectId: string) {
+  const s = store.getState();
+  const custom = s.statuses.filter((st) => st.project_id === projectId && st.deleted_at === null);
+  if (!custom.length) return Promise.resolve(null);
+  const globals = globalStatuses(s.statuses);
+  const now = Date.now();
+  const updatedTasks: Task[] = [];
+  for (const task of Object.values(s.tasks)) {
+    if (task.deleted_at !== null) continue;
+    const st = custom.find((c) => c.id === task.status_id);
+    if (!st) continue;
+    const mapped = statusInWorkflow(s.statuses, null, st.id);
+    const target = globals.find((g) => g.id === mapped) ?? statusForCategory(globals, st.category);
+    if (target) {
+      const wasDone = st.category === "done";
+      const isDone = target.category === "done";
+      updatedTasks.push({
+        ...task,
+        status_id: target.id,
+        completed_at: isDone ? (wasDone ? task.completed_at : now) : null,
+        updated_at: now,
+      });
+    }
+  }
+  return s.mutate([{ type: "reset_project_workflow", project_id: projectId }], {
+    remove: { statuses: custom.map((c) => c.id) },
+    upsert: { tasks: updatedTasks },
   });
 }
 
@@ -1054,9 +1247,12 @@ export function updateStatus(store: TaskStore, id: string, changes: StatusChange
   return s.mutate([{ type: "update_status", id, changes }], { upsert: { statuses: [next] } });
 }
 
-/** Moves a column one step left (-1) or right (1) in the workflow. */
+/** Moves a column one step left (-1) or right (1) within its workflow. */
 export function moveStatus(store: TaskStore, id: string, direction: -1 | 1) {
-  const list = store.getState().statuses;
+  const all = store.getState().statuses;
+  const current = all.find((st) => st.id === id);
+  if (!current) return Promise.resolve(null);
+  const list = all.filter((st) => (st.project_id ?? null) === (current.project_id ?? null));
   const index = list.findIndex((st) => st.id === id);
   const target = index + direction;
   if (index < 0 || target < 0 || target >= list.length) return Promise.resolve(null);
@@ -1334,7 +1530,10 @@ export async function startTimer(
   const s = store.getState();
   const task = s.tasks[taskId];
   const category = task && s.statuses.find((st) => st.id === task.status_id)?.category;
-  const doing = firstStatus(s.statuses, "in_progress");
+  const doing = firstStatus(
+    statusesForProject(s.statuses, task?.project_id ?? null),
+    "in_progress",
+  );
   if (task && doing && (category === "todo" || category === "backlog")) {
     await updateTask(store, taskId, [{ status_id: doing.id }]);
   }
@@ -1461,7 +1660,7 @@ export function setBlockOutcome(store: TaskStore, id: string, outcome: BlockOutc
   const now = Date.now();
   const commands: Command[] = [{ type: "update_time_block", id, changes: [{ outcome }] }];
   let task = s.tasks[block.task_id];
-  const done = firstStatus(s.statuses, "done");
+  const done = firstStatus(statusesForProject(s.statuses, task?.project_id ?? null), "done");
   const category = task && s.statuses.find((st) => st.id === task?.status_id)?.category;
   if (task && outcome === "done" && done && category !== "done" && category !== "cancelled") {
     const change: TaskChange = { status_id: done.id };
@@ -2392,8 +2591,9 @@ export function makeTasks(
     s.teamIds[boardId] === true ||
     (fields.project_id !== null && s.teamIds[fields.project_id] === true);
   const statuses = (team && s.team?.statuses) || s.statuses;
+  const columns = statusesForProject(statuses, fields.project_id);
   const status =
-    statuses.find((x) => x.id === fields.status_id) ?? firstStatus(statuses, "todo") ?? statuses[0];
+    columns.find((x) => x.id === fields.status_id) ?? firstStatus(columns, "todo") ?? columns[0];
   if (s.board?.id !== boardId || !status) return Promise.resolve(null);
   const now = Date.now();
   const reporter = team ? s.team?.info?.me?.id : undefined;

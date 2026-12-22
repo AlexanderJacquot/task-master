@@ -30,6 +30,7 @@ fn add_status(s: &mut Store, name: &str, category: StatusCategory) -> Status {
     s.execute(Command::CreateStatus {
         status: NewStatus {
             id: None,
+            project_id: None,
             name: name.into(),
             category,
             color: None,

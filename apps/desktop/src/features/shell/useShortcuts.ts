@@ -86,6 +86,8 @@ export function useShortcuts(actions: ShortcutActions) {
       const mod = e.ctrlKey || e.metaKey;
       if (e.key === "Escape") {
         if (e.defaultPrevented) return;
+        // Prevent macOS WKWebView from forwarding Escape to NSWindow and exiting full-screen.
+        e.preventDefault();
         pending = null;
         if (editing && e.target instanceof HTMLElement) e.target.blur();
         else a.closeDetail();

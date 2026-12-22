@@ -3,6 +3,7 @@
 
 import { DropdownMenu } from "radix-ui";
 import { cx, Dot, MENU_ITEM } from "../../components/ui";
+import { statusesForProject } from "../../lib/statuses";
 import { isTeamTask, memberName } from "../../lib/team";
 import type { BoardElement, Task } from "../../lib/types";
 import { updateTasks } from "../../store/actions";
@@ -25,8 +26,11 @@ export function TaskMenus({ selected, onDone }: { selected: BoardElement[]; onDo
   const teamTasks = chosen.filter((t) => isTeamTask(t, teamIds));
   // The team has its own workflow (ADR 033): a mixed selection has no common one.
   const mixed = teamTasks.length > 0 && teamTasks.length < chosen.length;
-  const statuses = (teamTasks.length > 0 && teams) || own;
   const first = chosen[0] as Task;
+  // Cards of one project take its own columns; of several, the global ones, which stand for
+  // each project's matching one.
+  const project = chosen.every((t) => t.project_id === first.project_id) ? first.project_id : null;
+  const statuses = statusesForProject((teamTasks.length > 0 && teams) || own, project);
   const same = chosen.every((t) => t.status_id === first.status_id);
   const status = same ? statuses.find((x) => x.id === first.status_id) : undefined;
   const assigned = chosen.every((t) => t.assignee_id === first.assignee_id)

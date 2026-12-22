@@ -2093,3 +2093,69 @@ fn a_refused_team_part_puts_back_the_personal_part() {
     assert!(spaces.team_snapshot().unwrap().unwrap().projects.is_empty());
     assert!(spaces.snapshot().unwrap().tasks.is_empty());
 }
+
+#[test]
+fn a_projects_own_columns_go_to_the_team_with_it() {
+    let mut s = spaces();
+    let p = add_project(&mut s, "Alpha", Space::Personal);
+    let step = |project: &str, name: &str, category| Command::CreateStatus {
+        status: NewStatus {
+            id: None,
+            project_id: Some(project.into()),
+            name: name.into(),
+            category,
+            color: None,
+            rank: None,
+            wip_limit: None,
+        },
+    };
+    let made = s
+        .execute(
+            vec![
+                step(&p.id, "Ideas", StatusCategory::Todo),
+                step(&p.id, "Building", StatusCategory::InProgress),
+                step(&p.id, "Shipped", StatusCategory::Done),
+            ],
+            None,
+        )
+        .unwrap()
+        .statuses;
+    let building = made.iter().find(|x| x.name == "Building").unwrap().clone();
+    let task = add_task(&mut s, "Wire it", Some(&p.id));
+    let to_building = vec![Command::UpdateTask {
+        id: task.id.clone(),
+        changes: vec![TaskChange::StatusId(building.id.clone())],
+    }];
+    s.execute(to_building, None).unwrap();
+
+    s.share_project(&p.id).unwrap();
+    let team = s.team_snapshot().unwrap().unwrap();
+    assert_eq!(workflow_of(&team.statuses, Some(&p.id)).len(), 3);
+    assert_eq!(team.tasks[0].status_id, building.id);
+    assert!(
+        workflow_of(&s.snapshot().unwrap().statuses, Some(&p.id))
+            .iter()
+            .all(|x| x.project_id.is_none()),
+        "gone from the personal space"
+    );
+
+    // An edit of the column goes to the team without being told the space.
+    let rename = vec![Command::UpdateStatus {
+        id: building.id.clone(),
+        changes: vec![StatusChange::Name("In the works".into())],
+    }];
+    s.execute(rename, None).unwrap();
+    let team = s.team_snapshot().unwrap().unwrap();
+    assert!(team.statuses.iter().any(|x| x.name == "In the works"));
+
+    // Both edits undone, and the share: it is all personal again.
+    s.undo().unwrap().unwrap();
+    s.undo().unwrap().unwrap();
+    let mine = s.snapshot().unwrap();
+    assert_eq!(mine.tasks[0].status_id, building.id);
+    assert!(
+        workflow_of(&mine.statuses, Some(&p.id))
+            .iter()
+            .any(|x| x.id == building.id)
+    );
+}

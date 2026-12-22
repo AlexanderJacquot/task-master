@@ -17,7 +17,9 @@ use crate::clock::{Hlc, check_id};
 use crate::error::{Error, Result};
 use crate::model::{Id, Timestamp};
 use crate::ops::{self, Batch, Change, Entity, EntityKind, OpKind, Patch, Sql};
+use crate::query;
 use crate::store::Changes;
+use crate::workflow::status_in_workflow;
 
 /// `sync_state` key: the last local op the server has acknowledged.
 pub(crate) const PUSHED_SEQ: &str = "pushed_seq";
@@ -730,24 +732,23 @@ fn repair_pass(b: &mut Batch<'_, '_>) -> Result<()> {
         }
     }
 
-    // A live task on a deleted status: the first live status of the same category, else
-    // the first live status.
-    let stranded: Vec<(Id, String)> = rows(
+    // A live task on a deleted status: the matching live column of its project's workflow
+    // (same name and category, same category, to do: `workflow.rs`).
+    let stranded: Vec<(Id, Option<Id>, Id)> = rows(
         b.tx,
-        "SELECT t.id, s.category FROM tasks t JOIN statuses s ON s.id = t.status_id
+        "SELECT t.id, t.project_id, t.status_id FROM tasks t JOIN statuses s ON s.id = t.status_id
          WHERE t.deleted_at IS NULL AND s.deleted_at IS NOT NULL ORDER BY t.id",
-        |r| Ok((r.get(0)?, r.get(1)?)),
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
     )?;
-    for (id, category) in stranded {
-        let target: Option<Id> =
-            b.tx.query_row(
-                "SELECT id FROM statuses WHERE deleted_at IS NULL
-                 ORDER BY category <> ?1, rank, id LIMIT 1",
-                [&category],
-                |r| r.get(0),
-            )
-            .optional()?;
-        if let Some(target) = target {
+    let statuses = if stranded.is_empty() {
+        Vec::new()
+    } else {
+        query::live_statuses(b.tx)?
+    };
+    for (id, project, status_id) in stranded {
+        let gone = query::status(b.tx, &status_id)?;
+        let target = &status_in_workflow(&statuses, project.as_deref(), &gone).id;
+        if *target != status_id {
             b.apply(Change::new(
                 Entity::Task,
                 &id,

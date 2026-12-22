@@ -24,6 +24,7 @@ import type {
 import { isOpen } from "../../lib/views";
 import {
   adoptTask,
+  createProject,
   removeTerminalSession,
   setTerminalSessionProject,
   toggleDone,
@@ -103,6 +104,7 @@ function useLimits(): SpendLimits | null {
 }
 
 export function AgentsPage() {
+  const store = useTaskStore();
   const sessions = useStoreState((s) => s.agent_sessions);
   const terminal = useStoreState((s) => s.terminal_sessions);
   const tasks = useStoreState((s) => s.tasks);
@@ -202,6 +204,15 @@ export function AgentsPage() {
               aria-label="Project"
               value={project}
               onValueChange={(p) => setFilter({ project: p })}
+              create={{
+                label: "New project…",
+                placeholder: "Project name",
+                onCreate: async (name) => {
+                  const id = await createProject(store, name);
+                  if (id) setFilter({ project: id });
+                  return id;
+                },
+              }}
               options={[
                 { value: "", label: "All projects" },
                 { value: "inbox", label: NO_PROJECT },

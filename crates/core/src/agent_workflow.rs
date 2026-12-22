@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::commands::{Command, TaskChange};
 use crate::model::{Id, Status, StatusCategory, Task, TaskOwner, review_status};
+use crate::workflow::status_in_workflow;
 
 /// The baseline In progress status (migration 0001).
 pub const IN_PROGRESS_STATUS_ID: &str = "00000000-0000-7000-8000-000000000003";
@@ -54,6 +55,7 @@ impl AgentWorkflow {
             .iter()
             .filter(|s| {
                 s.deleted_at.is_none()
+                    && s.project_id.is_none()
                     && s.category == StatusCategory::InProgress
                     && Some(s.id.as_str()) != done
             })
@@ -84,7 +86,14 @@ impl AgentWorkflow {
     }
 }
 
-fn move_to(task: &Task, target: &Status, statuses: &[Status], reopen: bool) -> Option<Command> {
+fn move_to<'a>(
+    task: &Task,
+    target: &'a Status,
+    statuses: &'a [Status],
+    reopen: bool,
+) -> Option<Command> {
+    // The picks are global columns: a project with its own has a matching one.
+    let target = status_in_workflow(statuses, task.project_id.as_deref(), target);
     if task.owner != TaskOwner::Me || task.deleted_at.is_some() || task.status_id == target.id {
         return None;
     }

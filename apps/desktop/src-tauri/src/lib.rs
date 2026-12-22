@@ -1201,6 +1201,13 @@ pub fn run() {
             {
                 eprintln!("quick capture panel unavailable: {err}");
             }
+            // Native macOS two-finger trackpad swipe back/forward gestures.
+            #[cfg(target_os = "macos")]
+            if let Some(window) = app.get_webview_window(MAIN_WINDOW)
+                && let Err(err) = taskmaster_macos_panel::enable_swipe_navigation(&window)
+            {
+                eprintln!("macOS swipe navigation unavailable: {err}");
+            }
 
             let config_path = app.path().app_config_dir()?.join(CONFIG_FILE);
             // Debug builds can keep their settings apart as well (with `TASK_MASTER_DB`, a

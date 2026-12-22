@@ -31,7 +31,9 @@ export default function TeamPage() {
   const ctx: ViewContext = useMemo(
     () => ({
       today: isoDate(),
-      statuses: Object.fromEntries((team?.statuses ?? statusList).map((s) => [s.id, s])),
+      statuses: Object.fromEntries(
+        [...statusList, ...(team?.statuses ?? [])].map((s) => [s.id, s]),
+      ),
       projects,
       teamIds,
     }),

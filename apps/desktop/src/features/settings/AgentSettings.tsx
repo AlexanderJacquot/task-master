@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { Button, Checkbox, cx, INPUT, Select } from "../../components/ui";
+import { globalStatuses } from "../../lib/statuses";
 import type { AgentProvider, ClaudeCheck, AgentSettings as Settings } from "../../lib/types";
 import { useApi, useStoreState } from "../../store/context";
 import { PERMISSION_MODES, PROVIDER_LABEL } from "../agents/sessions";
@@ -52,7 +53,7 @@ export function AgentSettings() {
   if (!api || !draft) return null;
   const statusOptions = (fallback: string) => [
     { value: "", label: `Default (${fallback})` },
-    ...statuses.map((s) => ({ value: s.id, label: s.name })),
+    ...globalStatuses(statuses).map((s) => ({ value: s.id, label: s.name })),
   ];
   const edit = (patch: Partial<Settings>) => {
     setDraft({ ...draft, ...patch });

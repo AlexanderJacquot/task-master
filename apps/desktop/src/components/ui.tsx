@@ -6,9 +6,10 @@ import {
   type KeyboardEvent,
   type ReactNode,
   useRef,
+  useState,
 } from "react";
 import type { Priority } from "../lib/types";
-import { CheckIcon as Check } from "./TaskIcons";
+import { CheckIcon as Check, AddIcon as Plus } from "./TaskIcons";
 
 export function cx(...classes: Array<string | false | null | undefined>): string {
   return classes.filter(Boolean).join(" ");
@@ -75,6 +76,18 @@ export type SelectOption<T extends string = string> = {
   className?: string;
 };
 
+/** Optional footer action to create a new entity straight from a dropdown. */
+export type SelectCreate = {
+  /** Footer button label, e.g. "New project…". */
+  label: string;
+  /** Placeholder shown in the inline input. */
+  placeholder?: string;
+  /** Reject names containing whitespace (tags). */
+  disallowSpaces?: boolean;
+  /** Creates the item (and optionally selects it in the caller). */
+  onCreate(name: string): Promise<string | null> | undefined;
+};
+
 /** Radix refuses "" as an item value; the empty choice ("None", "Inbox") maps to this. */
 const NONE = "\u0000none";
 
@@ -92,13 +105,19 @@ export function SelectRoot<T extends string>({
   value,
   onValueChange,
   options,
+  create,
+  onStartCreate,
   children,
 }: {
   value: T;
   onValueChange(value: T): void;
   options: SelectOption<T>[];
+  create?: SelectCreate;
+  onStartCreate?(): void;
   children: ReactNode;
 }) {
+  const [open, setOpen] = useState(false);
+  const startingCreate = useRef(false);
   const typed = useRef({ text: "", at: 0 });
   const onTypeahead = (e: KeyboardEvent<HTMLDivElement>) => {
     if (e.key.length !== 1 || e.ctrlKey || e.metaKey || e.altKey) return;
@@ -117,6 +136,11 @@ export function SelectRoot<T extends string>({
   };
   return (
     <RadixSelect.Root
+      open={open}
+      onOpenChange={(next) => {
+        if (next) startingCreate.current = false;
+        setOpen(next);
+      }}
       value={value === "" ? NONE : value}
       onValueChange={(v) => {
         const next = (v === NONE ? "" : v) as T;
@@ -130,6 +154,9 @@ export function SelectRoot<T extends string>({
           sideOffset={6}
           collisionPadding={12}
           onKeyDownCapture={onTypeahead}
+          onCloseAutoFocus={(e) => {
+            if (startingCreate.current) e.preventDefault();
+          }}
           className={cx(
             MENU,
             "max-h-[min(20rem,var(--radix-select-content-available-height))] min-w-[max(11rem,var(--radix-select-trigger-width))] max-w-[calc(100vw-1.5rem)]",
@@ -158,6 +185,22 @@ export function SelectRoot<T extends string>({
           <RadixSelect.ScrollDownButton className="flex h-6 items-center justify-center text-ink-3">
             <ChevronDown size={14} />
           </RadixSelect.ScrollDownButton>
+          {create && onStartCreate && (
+            <div className="mt-1 border-t border-line pt-1">
+              <button
+                type="button"
+                onClick={() => {
+                  startingCreate.current = true;
+                  setOpen(false);
+                  onStartCreate();
+                }}
+                className={cx(MENU_ITEM, "w-full cursor-pointer text-accent hover:bg-accent/10")}
+              >
+                <Plus size={14} className="text-accent!" />
+                <span className="truncate">{create.label}</span>
+              </button>
+            </div>
+          )}
         </RadixSelect.Content>
       </RadixSelect.Portal>
     </RadixSelect.Root>
@@ -169,6 +212,7 @@ export function Select<T extends string>({
   value,
   onValueChange,
   options,
+  create,
   className,
   style,
   title,
@@ -177,14 +221,40 @@ export function Select<T extends string>({
   value: T;
   onValueChange(value: T): void;
   options: SelectOption<T>[];
+  /** Optional inline creation footer (Project, Epic, Tag dropdowns). */
+  create?: SelectCreate;
   className?: string;
   style?: CSSProperties;
   title?: string;
   "aria-label": string;
 }) {
+  const [creating, setCreating] = useState(false);
   const current = options.find((o) => o.value === value);
+  if (creating && create) {
+    return (
+      <InlineInput
+        initial=""
+        autoFocus
+        placeholder={create.placeholder ?? create.label}
+        className={cx("h-7 py-0.5 text-[13px]", className)}
+        onCommit={async (raw) => {
+          const trimmed = raw.trim();
+          setCreating(false);
+          if (!trimmed || (create.disallowSpaces && /\s/.test(trimmed))) return;
+          await create.onCreate(trimmed);
+        }}
+        onCancel={() => setCreating(false)}
+      />
+    );
+  }
   return (
-    <SelectRoot value={value} onValueChange={onValueChange} options={options}>
+    <SelectRoot
+      value={value}
+      onValueChange={onValueChange}
+      options={options}
+      create={create}
+      onStartCreate={create ? () => setCreating(true) : undefined}
+    >
       <RadixSelect.Trigger
         aria-label={ariaLabel}
         title={title}

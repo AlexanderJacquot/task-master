@@ -530,7 +530,9 @@ describe("multi-select", () => {
 
 describe("reset view", () => {
   it("clears filters, search and display choices in the list, keeping the layout", async () => {
-    fireEvent.click(screen.getByRole("button", { name: "Filter" }));
+    expect(screen.getByRole("button", { name: "Filter" }).getAttribute("aria-pressed")).toBe(
+      "true",
+    );
     await pickOption("Filter by due date", "Overdue");
     fireEvent.click(screen.getByRole("button", { name: "Display" }));
     fireEvent.keyDown(screen.getByRole("combobox", { name: "Group by" }), { key: "ArrowDown" });
@@ -539,7 +541,9 @@ describe("reset view", () => {
     fireEvent.change(search, { target: { value: "passport" } });
     fireEvent.click(await screen.findByRole("button", { name: "Reset view" }));
 
-    await waitFor(() => expect(screen.queryByLabelText("Filter by due date")).toBeNull());
+    await waitFor(() =>
+      expect(screen.getByLabelText("Filter by due date").textContent).toContain("Any due date"),
+    );
     expect(search.value).toBe("");
     expect(JSON.parse(localStorage.getItem("task-master.view.inbox") ?? "{}")).toMatchObject({
       layout: "list",
@@ -573,7 +577,6 @@ describe("saved views", () => {
     expect(within(nav).getByRole("link", { name: "Triage board" })).toBeTruthy();
 
     // Edits are a draft until saved.
-    fireEvent.click(screen.getByRole("button", { name: "Filter" }));
     await pickOption("Filter by due date", "Overdue");
     fireEvent.click(await screen.findByRole("button", { name: "Save view" }));
     await waitFor(() => expect(fake.executed.at(-1)?.[0]).toMatchObject({ type: "update_view" }));

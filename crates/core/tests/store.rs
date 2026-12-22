@@ -1556,6 +1556,7 @@ fn new_status(name: &str, category: StatusCategory) -> Command {
     Command::CreateStatus {
         status: NewStatus {
             id: None,
+            project_id: None,
             name: name.into(),
             category,
             color: Some("#0ea5e9".into()),
@@ -1679,6 +1680,111 @@ fn status_rules_protect_the_workflow_and_its_tasks() {
         fresh.status_id, next.id,
         "new tasks go to the remaining todo column"
     );
+}
+
+#[test]
+fn project_board_steps_roundtrip() {
+    let mut s = store();
+    let proj = s
+        .execute(Command::CreateProject {
+            project: NewProject {
+                id: None,
+                parent_id: None,
+                name: "Alpha".into(),
+                color: None,
+                icon: None,
+                rank: None,
+            },
+        })
+        .unwrap()
+        .projects
+        .remove(0);
+
+    // Same name as a global status is allowed inside a project's custom workflow.
+    let todo = s
+        .execute(Command::CreateStatus {
+            status: NewStatus {
+                id: None,
+                project_id: Some(proj.id.clone()),
+                name: "To do".into(),
+                category: StatusCategory::Todo,
+                color: None,
+                rank: None,
+                wip_limit: None,
+            },
+        })
+        .unwrap()
+        .statuses
+        .remove(0);
+    assert_eq!(todo.project_id.as_deref(), Some(proj.id.as_str()));
+
+    let done = s
+        .execute(Command::CreateStatus {
+            status: NewStatus {
+                id: None,
+                project_id: Some(proj.id.clone()),
+                name: "Shipped".into(),
+                category: StatusCategory::Done,
+                color: None,
+                rank: None,
+                wip_limit: None,
+            },
+        })
+        .unwrap()
+        .statuses
+        .remove(0);
+
+    // Duplicate name within the same project is rejected.
+    assert!(
+        invalid(s.execute(Command::CreateStatus {
+            status: NewStatus {
+                id: None,
+                project_id: Some(proj.id.clone()),
+                name: "shipped".into(),
+                category: StatusCategory::Done,
+                color: None,
+                rank: None,
+                wip_limit: None,
+            },
+        }))
+        .contains("already exists")
+    );
+
+    // Cannot delete the project's last todo column.
+    assert!(
+        invalid(s.execute(Command::DeleteStatus {
+            id: todo.id.clone()
+        }))
+        .contains("last todo")
+    );
+
+    // New task in that project lands in the project's own todo column.
+    let mut t = new_task("In custom workflow");
+    t.project_id = Some(proj.id.clone());
+    let task = add_task(&mut s, t);
+    assert_eq!(task.status_id, todo.id);
+
+    // Resetting the project workflow moves its task to the matching global status and deletes custom columns.
+    s.execute(Command::ResetProjectWorkflow {
+        project_id: proj.id.clone(),
+    })
+    .unwrap();
+    let snap = s.snapshot().unwrap();
+    assert!(snap.statuses.iter().all(|st| st.project_id.is_none()));
+    assert_eq!(snap.tasks[0].status_id, TODO);
+
+    // Undo restores the custom columns and puts the task back.
+    s.undo().unwrap();
+    let snap = s.snapshot().unwrap();
+    assert_eq!(
+        snap.statuses
+            .iter()
+            .filter(|st| st.project_id.as_deref() == Some(proj.id.as_str()))
+            .count(),
+        2
+    );
+    assert_eq!(snap.tasks[0].status_id, todo.id);
+    assert_ne!(done.id, DONE);
 }
 
 // ---------------------------------------------------------------------------------------

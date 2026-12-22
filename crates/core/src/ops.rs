@@ -253,6 +253,7 @@ impl Entity {
             ],
             Self::Status => &[
                 "id",
+                "project_id",
                 "name",
                 "category",
                 "color",

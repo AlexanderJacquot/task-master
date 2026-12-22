@@ -4,6 +4,80 @@ Running log for task-master. Read at the start of every session; update at the e
 
 ## Current milestone
 
+**Board view, settings & UX batch** (2026-12-21, branch `feat/board-view-settings-ux`, off `main`
+at `d567269`). **Schema 30** (migration `0030_project_statuses.sql`, `statuses.project_id`):
+the sync server must be updated together with the desktops.
+- **Project-based board steps** (`01a29616`): `statuses.project_id` (NULL = global default).
+  Core scopes name uniqueness, workflow guards (`todo`/`done`), `default_status`, and rank to
+  each workflow; adds `Command::ResetProjectWorkflow` (moves tasks back to matching global
+  statuses and soft-deletes custom columns atomically); `delete_project` soft-deletes custom
+  statuses; `spaces.rs` follows the project's space; `jira.rs` and `sync.rs` stranded-task
+  recovery use global statuses. `apps/desktop/src/bindings.ts` regenerated. Frontend adds
+  `lib/statuses.ts`, `customizeProjectWorkflow` / `resetProjectWorkflow`, cross-project status
+  remapping on `updateTask`, Settings → Workflow scope picker (`Global (default)` | each project
+  with `Customize steps` / `Use global workflow`), `ProjectPage` `⋯ → Board steps…` link
+  (`/settings?project=<id>#workflow`), and per-project status lists across `ViewPage`, `TaskRow`,
+  `TaskDetail`, `PropertyPills`, `BulkBar`, and `FilterBar`. Tests in `store.rs` and
+  `statuses.test.ts`.
+- **Every writer keeps to a project's steps** (2026-12-22, merging #29): only the desktop's
+  pickers knew about them, so a phone, an agent, Jira or a project change left tasks in
+  another workflow's column. The rule is now in the core, `workflow.rs` (`workflow_of`,
+  `status_in_workflow`): a status of another workflow stands for the project's column of the
+  same name, else of the same category; a cancelled task with no such column stays as it is.
+  Task create, update, move, set parent (and the subtasks that follow), the sync repair, agent
+  moves, MCP status names and Jira's two directions go through it; `lib/statuses.ts` mirrors
+  it for optimistic edits. Also fixed: going back to the global columns reset the completion
+  date of done tasks; a team project's own columns were gone after a reload; sharing a project
+  to the team dropped its columns (they go along under the same ids), and editing a team
+  project's column went to the personal space. Phones: the board and the status picker
+  (`TaskDetail.statuses`) use the project's steps, and other boards bring along the column of
+  a task that would otherwise be hidden. Tests: `board_steps.rs`, and one each in `spaces.rs`,
+  `jira_sync.rs`, mobile `plumbing.rs`, MCP `tools.rs`; `boardSteps.test.ts`.
+- **Roadmap view in project view** (`01a29615`): `ViewPage` accepts a `roadmap` prop next to
+  `List` and `Board` (remembered per scope in `localStorage`). `RoadmapPage` gains `projectId`
+  and `embedded` mode (compact toolbar without duplicate title, locked to the project's epics).
+- **Collapsible project top row** (`01a2961c`): `ProjectTopRow` wraps `BoardsSection`,
+  `ProjectNotes`, and `MeetingsSection` with a persisted per-project toggle showing counts
+  when collapsed (`task-master.project-top-collapsed.<id>`).
+- **Unselect all in roadmap selection pickers** (`01a29306`): `MultiPick` shows an
+  `Unselect all` footer button whenever items are selected (covers Roadmap Projects & Tags and
+  every other `MultiPick`). Tests in `FilterBar.test.tsx`.
+- **Filter button on by default & active white style** (`01a2961d-0da8`): `ViewPage` starts
+  with `showFilters` true (also kept true on `Reset view`) and renders the `Filter` button with
+  `bg-white text-ink shadow-sm dark:bg-selected` when open.
+- **Create project, epic, and tag from dropdowns** (`01a2961d-af06`): added optional `create`
+  footer + inline input to `Select` / `SelectRoot`, `SelectPill`, `BulkBar` `PickMenu` (and Tags
+  menu), and `MultiPick` (type to filter or create). Wired across `TaskDetail`, `PropertyPills`,
+  `CapturePickers` (Project), `EpicPage`, `ProjectPage`, `BulkBar`, `FilterBar`, `RoadmapPage`,
+  `LineagePage`, `PlanBar`, `MeetingPage`, `MakeTasksDialog`, `ScribePage`, `MetricsPage`,
+  `AgentsPage`, and `SettingsPage` (Default project). Added `createTag` / `createTagOnTasks` in
+  `store/actions.ts`.
+- **Already on `main`** (`01a22d16`): immediate typing in `MultiPick` filter popovers shipped
+  in `c9db9c4` (v0.41.0).
+- **macOS Escape in full-screen** (`01a29623`): `useShortcuts` now calls `e.preventDefault()` on
+  unhandled `Escape` so WKWebView consumes it (closing the task panel / going back / blurring an
+  input) instead of forwarding it to `NSWindow` to exit native full-screen.
+- **macOS swipe navigation gestures** (`01a29622`): added
+  `taskmaster_macos_panel::enable_swipe_navigation` (enables `allowsBackForwardNavigationGestures`
+  on the main window's `WKWebView` via `with_webview`, requiring `wry` feature on
+  `taskmaster-macos-panel`), called from Tauri `setup`; added `overscroll-x-contain` on
+  `BoardView` and `RoadmapChart` horizontal scroll containers.
+- **Flaky sync server tests** (`01a23dff`): reproduced live on macOS as
+  `Io(Os { code: 22, kind: InvalidInput, message: "Invalid argument" })` in `ureq 3.4.3`
+  (`mcp_without_a_token_points_claude_to_the_sign_in`, line 959) — known macOS XNU `EINVAL` on
+  `SO_RCVTIMEO` after TCP `RST`. Upgraded `ureq` to `3.5.2` (`ureq-proto` `0.6.5` → `0.7.2`,
+  without pulling in `aws-lc-sys`). Passed **20/20** consecutive parallel runs of
+  `cargo test -p taskmaster-server --test server` (600/600 test executions).
+- Checked: `cargo test -p taskmaster-desktop --lib export_bindings`,
+  `cargo clippy -p taskmaster-core -p taskmaster-mcp -p taskmaster-client -p taskmaster-server -p taskmaster-macos-panel --all-targets -- -D warnings`,
+  `cargo test -p taskmaster-core -p taskmaster-mcp -p taskmaster-client -p taskmaster-server` (plus
+  20/20 parallel runs of `server`),
+  `pnpm biome check`, `tsc --noEmit`, `pnpm test` (128 passed / 1 skipped, 1,113 passed; affected
+  14 files / 108 tests re-run after macOS edits).
+- Not checked: full workspace clippy/test for `taskmaster-desktop` (`whisper-rs-sys` CMake error
+  on this machine when running concurrently after `export_bindings`), and visual inspection / live
+  fullscreen Escape & swipe gestures in a running Tauri macOS window.
+
 **Jira: flaky "sends a task to a Jira project" test fixed** (2026-12-21, branch
 `fix/jira-send-status-race`): a real race in `JiraLink.tsx`. `SendToJira` loaded the Jira
 status a second time with its own `useJiraStatus`. A click on "Send to Jira" before that load

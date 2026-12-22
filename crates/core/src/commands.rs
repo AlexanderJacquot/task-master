@@ -12,6 +12,7 @@ use crate::model::{
     VIEW_SPEC_VERSION, ViewScope, ViewSpec,
 };
 use crate::ops::{Batch, Change, Entity, OpKind};
+use crate::workflow::{status_in_workflow, workflow_of};
 use crate::{boards, files, query, rank};
 
 /// A user action. Several commands sent together form one undoable batch.
@@ -94,6 +95,10 @@ pub enum Command {
     /// Refused while tasks are in it, or when it is the last `todo` or `done` column.
     DeleteStatus {
         id: Id,
+    },
+    /// Moves a project's tasks back to matching global statuses and deletes its custom columns.
+    ResetProjectWorkflow {
+        project_id: Id,
     },
     CreateView {
         view: NewView,
@@ -532,6 +537,9 @@ pub struct NewTag {
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct NewStatus {
     pub id: Option<Id>,
+    /// When set, creates a column belonging to that project's custom workflow.
+    #[serde(default)]
+    pub project_id: Option<Id>,
     pub name: String,
     pub category: StatusCategory,
     pub color: Option<String>,
@@ -754,6 +762,7 @@ pub(crate) fn run(b: &mut Batch<'_, '_>, command: Command) -> Result<()> {
         Command::CreateStatus { status } => create_status(b, status),
         Command::UpdateStatus { id, changes } => update_status(b, &id, changes),
         Command::DeleteStatus { id } => delete_status(b, &id),
+        Command::ResetProjectWorkflow { project_id } => reset_project_workflow(b, &project_id),
         Command::CreateView { view } => create_view(b, view),
         Command::UpdateView { id, changes } => update_view(b, &id, changes),
         Command::DeleteView { id } => delete_view(b, &id),
@@ -846,8 +855,8 @@ fn create_task(b: &mut Batch<'_, '_>, n: NewTask) -> Result<()> {
         live_epic(b, e)?;
     }
     let status = match &n.status_id {
-        Some(s) => live_status(b, s)?,
-        None => default_status(b)?,
+        Some(s) => in_workflow(b, project_id.as_deref(), live_status(b, s)?)?,
+        None => default_status(b, project_id.as_deref())?,
     };
     check_optional_date("due_date", n.due_date.as_deref())?;
     check_optional_date("today_on", n.today_on.as_deref())?;
@@ -919,7 +928,8 @@ fn update_task(b: &mut Batch<'_, '_>, id: &str, changes: Vec<TaskChange>) -> Res
     let mut patch = Map::new();
     let mut new_project = None;
     let mut new_epic = None;
-    let mut status_so_far = task.status_id.clone();
+    let mut status = query::status(b.tx, &task.status_id)?;
+    let mut status_set = false;
     for change in changes {
         let (key, value) = match change {
             TaskChange::DependencyIds(mut ids) => {
@@ -988,22 +998,11 @@ fn update_task(b: &mut Batch<'_, '_>, id: &str, changes: Vec<TaskChange>) -> Res
                 new_epic = Some(e.clone());
                 ("epic_id", json!(e))
             }
+            // Two in one update (done, then back): the last one counts.
             TaskChange::StatusId(s) => {
-                let new = live_status(b, &s)?;
-                // The status as this update left it so far: two changes in one update
-                // (done, then back) must not leave `completed_at` behind.
-                let old = query::status(b.tx, &status_so_far)?;
-                status_so_far.clone_from(&s);
-                let (was_done, is_done) = (
-                    old.category == StatusCategory::Done,
-                    new.category == StatusCategory::Done,
-                );
-                if is_done && !was_done {
-                    patch.insert("completed_at".into(), json!(b.now));
-                } else if was_done && !is_done {
-                    patch.insert("completed_at".into(), Value::Null);
-                }
-                ("status_id", json!(new.id))
+                status = live_status(b, &s)?;
+                status_set = true;
+                continue;
             }
             TaskChange::Rank(r) => {
                 rank::validate(&r)?;
@@ -1012,12 +1011,15 @@ fn update_task(b: &mut Batch<'_, '_>, id: &str, changes: Vec<TaskChange>) -> Res
         };
         patch.insert(key.into(), value);
     }
+    // Another project may have other columns; a column named by the caller may be another
+    // project's.
+    if status_set || new_project.is_some() {
+        let project = new_project.as_ref().unwrap_or(&task.project_id);
+        status = in_workflow(b, project.as_deref(), status)?;
+        put_status(b, &mut patch, &task.status_id, &status)?;
+    }
     patch.insert("updated_at".into(), json!(b.now));
-    let status_id = patch
-        .get("status_id")
-        .and_then(Value::as_str)
-        .unwrap_or(&task.status_id)
-        .to_owned();
+    let status_id = status.id;
     let rank = patch.get("rank").and_then(Value::as_str).map(str::to_owned);
     b.apply(Change::new(
         Entity::Task,
@@ -1084,6 +1086,7 @@ fn cascade_containers(
             && sub.project_id == task.project_id
         {
             patch.insert("project_id".into(), json!(p));
+            follow_project(b, &sub, p.as_deref(), &mut patch)?;
         }
         if let Some(e) = new_epic
             && sub.epic_id == task.epic_id
@@ -1118,6 +1121,7 @@ fn set_parent(b: &mut Batch<'_, '_>, id: &str, parent_id: Option<Id>) -> Result<
             ));
         }
         patch.insert("project_id".into(), json!(parent.project_id));
+        follow_project(b, &task, parent.project_id.as_deref(), &mut patch)?;
         patch.insert("epic_id".into(), json!(parent.epic_id));
         containers = Some((parent.project_id, parent.epic_id));
     }
@@ -1305,6 +1309,19 @@ fn delete_project(b: &mut Batch<'_, '_>, id: &str) -> Result<()> {
              move or delete them first, or archive the project",
             project.name
         )));
+    }
+    let custom_statuses = ids(
+        b,
+        "SELECT id FROM statuses WHERE project_id = ?1 AND deleted_at IS NULL",
+        id,
+    )?;
+    for status_id in custom_statuses {
+        b.apply(Change::new(
+            Entity::Status,
+            &status_id,
+            OpKind::Delete,
+            json!({ "deleted_at": b.now, "updated_at": b.now }),
+        ))?;
     }
     boards::release_owned(b, "project_id", id)?;
     b.apply(Change::new(
@@ -1522,12 +1539,17 @@ fn check_wip(limit: Option<i64>) -> Result<()> {
     }
 }
 
-fn status_name(b: &Batch<'_, '_>, raw: &str, own_id: &str) -> Result<String> {
+fn status_name(
+    b: &Batch<'_, '_>,
+    raw: &str,
+    own_id: &str,
+    project_id: Option<&str>,
+) -> Result<String> {
     let name = non_empty("status name", raw)?;
     let taken: i64 = b.tx.query_row(
         "SELECT COUNT(*) FROM statuses
-         WHERE name = ?1 COLLATE NOCASE AND deleted_at IS NULL AND id != ?2",
-        [&name, own_id],
+         WHERE name = ?1 COLLATE NOCASE AND deleted_at IS NULL AND id != ?2 AND project_id IS ?3",
+        rusqlite::params![&name, own_id, project_id],
         |r| r.get(0),
     )?;
     if taken > 0 {
@@ -1536,14 +1558,19 @@ fn status_name(b: &Batch<'_, '_>, raw: &str, own_id: &str) -> Result<String> {
     Ok(name)
 }
 
-/// The app needs a `todo` column (new tasks) and a `done` column (the checkbox).
+/// The app needs a `todo` column (new tasks) and a `done` column (the checkbox) per workflow.
 fn check_keeps_workflow(b: &Batch<'_, '_>, status: &Status) -> Result<()> {
     if !matches!(status.category, StatusCategory::Todo | StatusCategory::Done) {
         return Ok(());
     }
     let others: i64 = b.tx.query_row(
-        "SELECT COUNT(*) FROM statuses WHERE category = ?1 AND deleted_at IS NULL AND id != ?2",
-        [status.category.as_str(), &status.id],
+        "SELECT COUNT(*) FROM statuses
+         WHERE category = ?1 AND deleted_at IS NULL AND id != ?2 AND project_id IS ?3",
+        rusqlite::params![
+            status.category.as_str(),
+            &status.id,
+            status.project_id.as_deref()
+        ],
         |r| r.get(0),
     )?;
     if others == 0 {
@@ -1566,7 +1593,10 @@ fn tasks_in(b: &Batch<'_, '_>, status_id: &str) -> Result<i64> {
 
 fn create_status(b: &mut Batch<'_, '_>, n: NewStatus) -> Result<()> {
     let id = client_id(n.id)?;
-    let name = status_name(b, &n.name, &id)?;
+    if let Some(pid) = &n.project_id {
+        live_project(b, pid)?;
+    }
+    let name = status_name(b, &n.name, &id, n.project_id.as_deref())?;
     check_wip(n.wip_limit)?;
     let rank = match n.rank {
         Some(r) => {
@@ -1575,8 +1605,8 @@ fn create_status(b: &mut Batch<'_, '_>, n: NewStatus) -> Result<()> {
         }
         None => {
             let last: Option<String> = b.tx.query_row(
-                "SELECT MAX(rank) FROM statuses WHERE deleted_at IS NULL",
-                [],
+                "SELECT MAX(rank) FROM statuses WHERE deleted_at IS NULL AND project_id IS ?1",
+                rusqlite::params![n.project_id.as_deref()],
                 |r| r.get(0),
             )?;
             rank::key_between(last.as_deref(), None)?
@@ -1587,6 +1617,7 @@ fn create_status(b: &mut Batch<'_, '_>, n: NewStatus) -> Result<()> {
         &id,
         OpKind::Create,
         json!({
+            "project_id": n.project_id,
             "name": name,
             "category": n.category.as_str(),
             "color": n.color,
@@ -1607,7 +1638,10 @@ fn update_status(b: &mut Batch<'_, '_>, id: &str, changes: Vec<StatusChange>) ->
     let mut patch = Map::new();
     for change in changes {
         let (key, value) = match change {
-            StatusChange::Name(n) => ("name", json!(status_name(b, &n, id)?)),
+            StatusChange::Name(n) => (
+                "name",
+                json!(status_name(b, &n, id, status.project_id.as_deref())?),
+            ),
             StatusChange::Category(c) => {
                 if c != status.category {
                     let n = tasks_in(b, id)?;
@@ -1658,6 +1692,84 @@ fn delete_status(b: &mut Batch<'_, '_>, id: &str) -> Result<()> {
         OpKind::Delete,
         json!({ "deleted_at": b.now, "updated_at": b.now }),
     ))
+}
+
+fn reset_project_workflow(b: &mut Batch<'_, '_>, project_id: &str) -> Result<()> {
+    live_project(b, project_id)?;
+    let statuses = query::live_statuses(b.tx)?;
+    let own = statuses
+        .iter()
+        .filter(|s| s.project_id.as_deref() == Some(project_id));
+    for status in own {
+        // The column goes, so even a cancelled task needs another one.
+        let gone = Status {
+            deleted_at: Some(b.now),
+            ..status.clone()
+        };
+        let target = status_in_workflow(&statuses, None, &gone);
+        let tasks = ids(
+            b,
+            "SELECT id FROM tasks WHERE status_id = ?1 AND deleted_at IS NULL",
+            &status.id,
+        )?;
+        for task_id in tasks {
+            let mut patch = Map::new();
+            put_status(b, &mut patch, &status.id, target)?;
+            patch.insert("updated_at".into(), json!(b.now));
+            b.apply(Change::new(
+                Entity::Task,
+                &task_id,
+                OpKind::Update,
+                Value::Object(patch),
+            ))?;
+        }
+        b.apply(Change::new(
+            Entity::Status,
+            &status.id,
+            OpKind::Delete,
+            json!({ "deleted_at": b.now, "updated_at": b.now }),
+        ))?;
+    }
+    Ok(())
+}
+
+/// The column of the project's workflow (None: the global one) that `status` stands for.
+fn in_workflow(b: &Batch<'_, '_>, project_id: Option<&str>, status: Status) -> Result<Status> {
+    let statuses = query::live_statuses(b.tx)?;
+    Ok(status_in_workflow(&statuses, project_id, &status).clone())
+}
+
+/// Puts a task in column `to`: its status, and `completed_at` when it enters or leaves a
+/// done column (between two of them, the day it was done stays).
+fn put_status(
+    b: &Batch<'_, '_>,
+    patch: &mut Map<String, Value>,
+    from: &str,
+    to: &Status,
+) -> Result<()> {
+    let was_done = query::status(b.tx, from)?.category == StatusCategory::Done;
+    let is_done = to.category == StatusCategory::Done;
+    if is_done && !was_done {
+        patch.insert("completed_at".into(), json!(b.now));
+    } else if was_done && !is_done {
+        patch.insert("completed_at".into(), Value::Null);
+    }
+    patch.insert("status_id".into(), json!(to.id));
+    Ok(())
+}
+
+/// A task taken into another project along with its parent: its column there.
+fn follow_project(
+    b: &Batch<'_, '_>,
+    task: &Task,
+    project_id: Option<&str>,
+    patch: &mut Map<String, Value>,
+) -> Result<()> {
+    let status = in_workflow(b, project_id, query::status(b.tx, &task.status_id)?)?;
+    if status.id != task.status_id {
+        put_status(b, patch, &task.status_id, &status)?;
+    }
+    Ok(())
 }
 
 fn live_status(b: &Batch<'_, '_>, id: &str) -> Result<Status> {
@@ -2980,14 +3092,16 @@ fn live_tag(b: &Batch<'_, '_>, id: &str) -> Result<crate::model::Tag> {
     Ok(tag)
 }
 
-fn default_status(b: &Batch<'_, '_>) -> Result<crate::model::Status> {
-    let id: String = b.tx.query_row(
-        "SELECT id FROM statuses WHERE deleted_at IS NULL
-         ORDER BY category != 'todo', rank LIMIT 1",
-        [],
-        |r| r.get(0),
-    )?;
-    query::status(b.tx, &id)
+/// Where a new task goes: the first to-do column of the project's workflow.
+fn default_status(b: &Batch<'_, '_>, project_id: Option<&str>) -> Result<Status> {
+    let statuses = query::live_statuses(b.tx)?;
+    let columns = workflow_of(&statuses, project_id);
+    columns
+        .iter()
+        .find(|s| s.category == StatusCategory::Todo)
+        .or(columns.first())
+        .map(|s| (*s).clone())
+        .ok_or_else(|| Error::invalid("the workflow has no column"))
 }
 
 fn last_task_rank(b: &Batch<'_, '_>, status_id: &str) -> Result<Option<String>> {

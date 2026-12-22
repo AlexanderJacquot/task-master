@@ -291,9 +291,14 @@ function withTeam(
   ]) {
     for (const item of list) teamIds[item.id] = true;
   }
+  // The global statuses stay the personal workflow's: the defaults share their ids in both
+  // spaces. The team projects' own columns (board steps) are added.
+  const columns = team.statuses.filter((s) => s.project_id);
   return {
     ...personal,
-    // Statuses stay the personal workflow's: the defaults share their ids in both spaces.
+    statuses: [...personal.statuses, ...columns].sort((a, b) =>
+      a.rank < b.rank ? -1 : a.rank > b.rank ? 1 : a.id < b.id ? -1 : 1,
+    ),
     tasks: { ...personal.tasks, ...shared.tasks },
     projects: { ...personal.projects, ...shared.projects },
     epics: { ...personal.epics, ...shared.epics },

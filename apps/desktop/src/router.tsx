@@ -301,6 +301,9 @@ const teamRoute = createRoute({
 const settingsRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "settings",
+  validateSearch: (search: Record<string, unknown>): { project?: string } => ({
+    ...(typeof search.project === "string" && search.project && { project: search.project }),
+  }),
   component: SettingsPage,
 });
 

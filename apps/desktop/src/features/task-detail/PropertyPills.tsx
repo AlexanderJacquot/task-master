@@ -13,16 +13,19 @@ import {
 import {
   cx,
   Dot,
+  InlineInput,
   PRIORITIES,
   PRIORITY_PILL,
   PRIORITY_STYLE,
+  type SelectCreate,
   type SelectOption,
   SelectRoot,
 } from "../../components/ui";
 import { daysFrom, formatDueLong } from "../../lib/dates";
 import { isTeamTask, memberName } from "../../lib/team";
 import type { Epic, Status, Task, TaskChange } from "../../lib/types";
-import { useStoreState } from "../../store/context";
+import { createEpic, createProject } from "../../store/actions";
+import { useStoreState, useTaskStore } from "../../store/context";
 import { EpicMark } from "../organize/EpicMark";
 import { ProjectMark } from "../organize/ProjectMark";
 import { GHOST, PILL, SET } from "./pill";
@@ -50,6 +53,7 @@ function SelectPill<T extends string>({
   value,
   onChange,
   options,
+  create,
   icon,
   className,
   style,
@@ -59,12 +63,37 @@ function SelectPill<T extends string>({
   value: T;
   onChange: (value: T) => void;
   options: SelectOption<T>[];
+  create?: SelectCreate;
   icon?: ReactNode;
   className: string;
   style?: CSSProperties;
 }) {
+  const [creating, setCreating] = useState(false);
+  if (creating && create) {
+    return (
+      <InlineInput
+        initial=""
+        autoFocus
+        placeholder={create.placeholder ?? create.label}
+        className="h-7 w-40 py-0.5 text-[13px]"
+        onCommit={async (raw) => {
+          const trimmed = raw.trim();
+          setCreating(false);
+          if (!trimmed || (create.disallowSpaces && /\s/.test(trimmed))) return;
+          await create.onCreate(trimmed);
+        }}
+        onCancel={() => setCreating(false)}
+      />
+    );
+  }
   return (
-    <SelectRoot value={value} onValueChange={onChange} options={options}>
+    <SelectRoot
+      value={value}
+      onValueChange={onChange}
+      options={options}
+      create={create}
+      onStartCreate={create ? () => setCreating(true) : undefined}
+    >
       <RadixSelect.Trigger
         aria-label={ariaLabel}
         className={cx(PILL, "cursor-pointer outline-none", className)}
@@ -165,6 +194,7 @@ export function PropertyPills({
     icon: string | null;
   }[];
 }) {
+  const store = useTaskStore();
   const teamIds = useStoreState((s) => s.teamIds);
   const members = useStoreState((s) => s.members);
   // A team task moves between team projects only, a personal one between personal ones.
@@ -204,6 +234,15 @@ export function PropertyPills({
         icon={project ? <ProjectMark project={project} /> : undefined}
         value={task.project_id ?? ""}
         onChange={(id) => change([{ project_id: id || null }])}
+        create={{
+          label: "New project…",
+          placeholder: "Project name",
+          onCreate: async (name) => {
+            const id = await createProject(store, name, null, team ? "team" : undefined);
+            if (id) change([{ project_id: id }]);
+            return id;
+          },
+        }}
         options={[
           { value: "", label: "Inbox" },
           ...projects.map((p) => ({
@@ -220,6 +259,15 @@ export function PropertyPills({
         icon={epic ? <EpicMark epic={epic} size={11} /> : <Diamond size={11} />}
         value={task.epic_id ?? ""}
         onChange={(id) => change([{ epic_id: id || null }])}
+        create={{
+          label: "New epic…",
+          placeholder: "Epic name",
+          onCreate: async (name) => {
+            const id = await createEpic(store, name, task.project_id);
+            if (id) change([{ epic_id: id }]);
+            return id;
+          },
+        }}
         options={[
           { value: "", label: "No epic" },
           ...epics.map((e) => ({ value: e.id, label: e.name, icon: <EpicMark epic={e} /> })),

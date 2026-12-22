@@ -25,9 +25,18 @@ import { isoDate } from "../../lib/dates";
 import { loadCloseOnDone } from "../../lib/detailPrefs";
 import { epicsForProject } from "../../lib/epics";
 import { playSound } from "../../lib/sounds";
+import { statusesForProject } from "../../lib/statuses";
 import { isTeamTask } from "../../lib/team";
 import type { Task, TaskChange } from "../../lib/types";
-import { adoptTask, deleteTask, setParent, toggleDone, updateTask } from "../../store/actions";
+import {
+  adoptTask,
+  createEpic,
+  createProject,
+  deleteTask,
+  setParent,
+  toggleDone,
+  updateTask,
+} from "../../store/actions";
 import { useStoreState, useTaskStore } from "../../store/context";
 import { SessionsPanel } from "../agents/SessionsPanel";
 import { BoardsSection } from "../boards/BoardsSection";
@@ -210,7 +219,11 @@ export function TaskEditor({
   onDone?: () => void;
 }) {
   const store = useTaskStore();
-  const statuses = useStoreState((s) => s.statuses);
+  const allStatuses = useStoreState((s) => s.statuses);
+  const statuses = useMemo(
+    () => statusesForProject(allStatuses, task.project_id),
+    [allStatuses, task.project_id],
+  );
   const epics = useStoreState((s) => s.epics);
   const projects = useStoreState((s) => s.projects);
   const parent = useStoreState((s) => (task.parent_id ? s.tasks[task.parent_id] : undefined));
@@ -314,6 +327,15 @@ export function TaskEditor({
           onValueChange={(id) => change([{ project_id: id || null }])}
           aria-label="Project"
           className="w-full"
+          create={{
+            label: "New project…",
+            placeholder: "Project name",
+            onCreate: async (name) => {
+              const id = await createProject(store, name, null, team ? "team" : undefined);
+              if (id) change([{ project_id: id }]);
+              return id;
+            },
+          }}
           options={[
             { value: "", label: "Inbox (no project)" },
             ...projectOptions.map((p) => ({
@@ -330,6 +352,15 @@ export function TaskEditor({
           onValueChange={(id) => change([{ epic_id: id || null }])}
           aria-label="Epic"
           className="w-full"
+          create={{
+            label: "New epic…",
+            placeholder: "Epic name",
+            onCreate: async (name) => {
+              const id = await createEpic(store, name, task.project_id);
+              if (id) change([{ epic_id: id }]);
+              return id;
+            },
+          }}
           options={[
             { value: "", label: "None" },
             ...epicOptions.map((e) => ({ value: e.id, label: e.name })),

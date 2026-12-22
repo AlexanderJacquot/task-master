@@ -10,7 +10,7 @@ publish.workspace = true
 name = "taskmaster_macos_panel"
 
 [dependencies]
-tauri = { version = "2.12", default-features = false }
+tauri = { version = "2.12", default-features = false, features = ["wry"] }
 
 # Both crates are already in the tree through tao.
 [target.'cfg(target_os = "macos")'.dependencies]

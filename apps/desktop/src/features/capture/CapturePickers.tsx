@@ -4,8 +4,8 @@
 import { LozengeIcon as Diamond } from "../../components/TaskIcons";
 import { epicsForProject } from "../../lib/epics";
 import type { Capture, Project } from "../../lib/types";
-import type { NewTaskInput } from "../../store/actions";
-import { useStoreState } from "../../store/context";
+import { createProject, type NewTaskInput } from "../../store/actions";
+import { useStoreState, useTaskStore } from "../../store/context";
 import { EpicMark } from "../organize/EpicMark";
 import { ProjectMark } from "../organize/ProjectMark";
 import { ContainerPicker } from "./ContainerPicker";
@@ -73,6 +73,7 @@ export function CapturePickers({
   /** The lists open beside their pills (`ContainerPicker`). */
   beside?: boolean;
 }) {
+  const store = useTaskStore();
   const projects = useStoreState((s) => s.projects);
   const epics = useStoreState((s) => s.epics);
   const teamIds = useStoreState((s) => s.teamIds);
@@ -148,6 +149,10 @@ export function CapturePickers({
         value={projectId ?? ""}
         disabledReason={typedProject ? `Set by @${typedProject.name} in the line` : undefined}
         onPick={pickProject}
+        onCreate={async (name) => {
+          const id = await createProject(store, name, null, defaults?.space);
+          if (id) onPick({ ...pick, project: { id, name }, epic: null });
+        }}
         onClosed={onClosed}
         beside={beside}
         options={[
