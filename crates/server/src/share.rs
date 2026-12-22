@@ -411,12 +411,58 @@ async fn revoke_link(
 fn opened(state: &AppState, headers: &HeaderMap) -> ApiResult<Opened> {
     let token = crate::bearer(headers)
         .ok_or_else(|| ApiError::new(StatusCode::UNAUTHORIZED, "this link needs its token"))?;
-    state.links.open_token(token).ok_or_else(|| {
+    let open = state.links.open_token(token).ok_or_else(|| {
         ApiError::new(
             StatusCode::UNAUTHORIZED,
             "this link was revoked or has expired",
         )
+    })?;
+    if !owner_stays(state, open.owner.as_deref()) {
+        return Err(ApiError::new(
+            StatusCode::UNAUTHORIZED,
+            "this link was revoked or has expired",
+        ));
+    }
+    Ok(open)
+}
+
+/// As [`opened`], and its board is still there: a deleted board is no longer shown or
+/// written through its links. Not in the middleware, which runs on the async threads: it
+/// waits for the space's store.
+fn opened_board(state: &AppState, headers: &HeaderMap) -> ApiResult<(Opened, Arc<Replica>)> {
+    let open = opened(state, headers)?;
+    let replica = space_replica(state, &open.space)?;
+    if !replica.store().has_board(&open.link.board_id)? {
+        return Err(ApiError::new(
+            StatusCode::NOT_FOUND,
+            "this board was deleted",
+        ));
+    }
+    Ok((open, replica))
+}
+
+/// Whether the member who made a link is still on the team (links made by a token of no
+/// user have no owner). A removed member's links stop opening with their tokens: an edit
+/// link would otherwise go on writing in the team space in their name.
+fn owner_stays(state: &AppState, owner: Option<&str>) -> bool {
+    owner.is_none_or(|id| {
+        state
+            .tokens
+            .user(id)
+            .ok()
+            .flatten()
+            .is_some_and(|user| user.removed_at.is_none())
     })
+}
+
+/// Whether an open guest stream's link still opens: not revoked or expired, its owner
+/// still a member, its board not deleted.
+fn still_open(state: &AppState, open: &Opened) -> bool {
+    state.links.still_opens(&open.link.id)
+        && owner_stays(state, open.owner.as_deref())
+        && space_replica(state, &open.space)
+            .and_then(|replica| Ok(replica.store().has_board(&open.link.board_id)?))
+            .unwrap_or(false)
 }
 
 /// Refuses a request without a valid share token before its body is read.
@@ -442,8 +488,7 @@ async fn guest_board(
     Query(q): Query<BoardQuery>,
 ) -> ApiResult<Json<GuestBoard>> {
     blocking(move || {
-        let open = opened(&state, &headers)?;
-        let replica = space_replica(&state, &open.space)?;
+        let (open, replica) = opened_board(&state, &headers)?;
         let board = replica
             .store()
             .guest_board(&open.link.board_id, open.link.mode, q.after)?;
@@ -458,7 +503,7 @@ async fn guest_write(
     Json(write): Json<GuestWrite>,
 ) -> ApiResult<Json<GuestBoard>> {
     blocking(move || {
-        let open = opened(&state, &headers)?;
+        let (open, replica) = opened_board(&state, &headers)?;
         if open.link.mode != ShareMode::Edit {
             return Err(ApiError::new(
                 StatusCode::FORBIDDEN,
@@ -466,7 +511,6 @@ async fn guest_write(
             ));
         }
         let commands = guest_commands(&open.link.board_id, write)?;
-        let replica = space_replica(&state, &open.space)?;
         let head = {
             let mut store = replica.store();
             let before = store.last_seq()?;
@@ -502,32 +546,30 @@ async fn guest_events(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
 ) -> ApiResult<Sse<impl Stream<Item = Result<Event, Infallible>>>> {
-    let open = opened(&state, &headers)?;
-    let replica = space_replica(&state, &open.space)?;
+    let (open, replica) = opened_board(&state, &headers)?;
     let receiver = replica.heads.subscribe();
     let first = replica.store().last_seq()?;
-    let id = open.link.id;
     let stream = futures_util::stream::unfold(
-        (Some(first), receiver, state, id),
-        |(first, mut receiver, state, id)| async move {
+        (Some(first), receiver, state, open),
+        |(first, mut receiver, state, open)| async move {
             if let Some(head) = first {
-                return Some((Ok(head_event(head)), (None, receiver, state, id)));
+                return Some((Ok(head_event(head)), (None, receiver, state, open)));
             }
             loop {
                 tokio::select! {
                     got = receiver.recv() => match got {
                         Ok(head) if head < 0 => return None,
                         Ok(head) => {
-                            if !state.links.still_opens(&id) {
+                            if !still_open(&state, &open) {
                                 return None;
                             }
-                            return Some((Ok(head_event(head)), (None, receiver, state, id)));
+                            return Some((Ok(head_event(head)), (None, receiver, state, open)));
                         }
                         Err(broadcast::error::RecvError::Lagged(_)) => {}
                         Err(broadcast::error::RecvError::Closed) => return None,
                     },
                     () = tokio::time::sleep(RECHECK) => {
-                        if !state.links.still_opens(&id) {
+                        if !still_open(&state, &open) {
                             return None;
                         }
                     }
@@ -549,8 +591,7 @@ async fn guest_file(
     Path(attachment_id): Path<String>,
 ) -> ApiResult<Response> {
     let (mime, bytes) = blocking(move || {
-        let open = opened(&state, &headers)?;
-        let replica = space_replica(&state, &open.space)?;
+        let (open, replica) = opened_board(&state, &headers)?;
         let store = replica.store();
         if !store.board_shows_image(&open.link.board_id, &attachment_id)? {
             return Err(ApiError::new(StatusCode::NOT_FOUND, "no such image"));

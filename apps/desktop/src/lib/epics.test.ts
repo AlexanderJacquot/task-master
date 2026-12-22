@@ -1,5 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { canBeHome, epicFitsProject, epicFolders, epicsForProject } from "./epics";
+import {
+  canBeHome,
+  epicFitsProject,
+  epicFolders,
+  epicRows,
+  epicStats,
+  epicsForProject,
+  isLate,
+  placesLabel,
+} from "./epics";
 import type { Project } from "./types";
 
 const project = (id: string, parent_id: string | null = null, extra: Partial<Project> = {}) =>
@@ -99,5 +108,123 @@ describe("canBeHome", () => {
     expect(canBeHome("gone", "web", state)).toBe(false);
     expect(canBeHome("loose", "crew", state)).toBe(false);
     expect(canBeHome("shared", "web", state)).toBe(false);
+  });
+});
+
+describe("epicStats", () => {
+  const statuses = {
+    todo: { category: "todo" as const },
+    done: { category: "done" as const },
+    gone: { category: "cancelled" as const },
+  };
+  const task = (epic_id: string | null, project_id: string | null, status_id = "todo") => ({
+    epic_id,
+    project_id,
+    status_id,
+  });
+
+  it("counts done over non-cancelled tasks and where they are, most first", () => {
+    const stats = epicStats(
+      [
+        task("e", "web"),
+        task("e", "api", "done"),
+        task("e", "api"),
+        task("e", null, "done"),
+        task("e", "web", "gone"),
+        task(null, "web"),
+        task("f", "home", "gone"),
+      ],
+      statuses,
+    );
+    expect(stats.get("e")).toEqual({
+      done: 2,
+      total: 4,
+      places: [
+        { projectId: "api", count: 2 },
+        { projectId: "web", count: 1 },
+        { projectId: null, count: 1 },
+      ],
+    });
+    // Only cancelled tasks: nothing to count.
+    expect(stats.has("f")).toBe(false);
+  });
+});
+
+describe("isLate", () => {
+  it("is an active epic past its target date", () => {
+    expect(isLate({ state: "active", target_date: "2026-01-01" }, "2026-01-02")).toBe(true);
+    expect(isLate({ state: "active", target_date: "2026-01-02" }, "2026-01-02")).toBe(false);
+    expect(isLate({ state: "done", target_date: "2026-01-01" }, "2026-01-02")).toBe(false);
+    expect(isLate({ state: "active", target_date: null }, "2026-01-02")).toBe(false);
+  });
+});
+
+describe("placesLabel", () => {
+  const names = { web: { name: "Web" }, api: { name: "API" } };
+  const places = [
+    { projectId: "web", count: 3 },
+    { projectId: null, count: 1 },
+  ];
+
+  it("lists every place for an epic across projects", () => {
+    expect(placesLabel({ project_id: null }, places, names)).toBe("Tasks in Web (3), Inbox (1)");
+  });
+
+  it("lists only places outside the home project", () => {
+    expect(placesLabel({ project_id: "web" }, places, names)).toBe("Also in Inbox (1)");
+    expect(placesLabel({ project_id: "web" }, [{ projectId: "web", count: 2 }], names)).toBe("");
+  });
+});
+
+describe("epicRows", () => {
+  const projects = { web: project("web"), api: project("api") };
+  const e = (id: string, project_id: string | null, state: "active" | "done" | "dropped") => ({
+    id,
+    project_id,
+    state,
+  });
+  const epics = [
+    e("a", "api", "active"),
+    e("b", null, "active"),
+    e("c", "web", "active"),
+    e("d", "web", "done"),
+    e("f", null, "dropped"),
+  ];
+  const shape = (rows: ReturnType<typeof epicRows>) =>
+    rows.map((r) =>
+      r.kind === "group"
+        ? `# ${r.project?.id ?? "across"} (${r.count})`
+        : r.kind === "epic"
+          ? r.epic.id
+          : `finished ${r.count}${r.open ? " open" : ""}`,
+    );
+
+  it("puts epics across projects first, then each home project in order, then the fold", () => {
+    expect(shape(epicRows(epics, projects, ["web", "api"], false))).toEqual([
+      "# across (1)",
+      "b",
+      "# web (1)",
+      "c",
+      "# api (1)",
+      "a",
+      "finished 2",
+    ]);
+  });
+
+  it("groups finished epics the same way when the fold is open", () => {
+    expect(shape(epicRows(epics, projects, ["web", "api"], true)).slice(6)).toEqual([
+      "finished 2 open",
+      "# across (1)",
+      "f",
+      "# web (1)",
+      "d",
+    ]);
+  });
+
+  it("has no fold without finished epics", () => {
+    expect(shape(epicRows([e("b", null, "active")], projects, [], true))).toEqual([
+      "# across (1)",
+      "b",
+    ]);
   });
 });

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { dragGroup, withoutOthers } from "./BoardView";
+import { dragGroup, dropMoves, withoutOthers } from "./BoardView";
 
 const cells = {
   "all|todo": ["a", "b", "c"],
@@ -25,5 +25,18 @@ describe("withoutOthers", () => {
       "all|todo": ["a", "c"],
       "all|doing": ["d"],
     });
+  });
+});
+
+describe("dropMoves", () => {
+  it("writes a new place in a column only when the cards are in rank order", () => {
+    expect(dropMoves(cells, ["c"], "all|todo", ["a", "c", "b"], true)).toBe(true);
+    expect(dropMoves(cells, ["c"], "all|todo", ["a", "c", "b"], false)).toBe(false);
+    expect(dropMoves(cells, ["a"], "all|todo", ["a", "b", "c"], true)).toBe(false);
+  });
+
+  it("writes a move to another column under any sort", () => {
+    expect(dropMoves(cells, ["a"], "all|doing", ["d", "a", "e"], false)).toBe(true);
+    expect(dropMoves(cells, ["a", "d"], "all|doing", ["a", "d", "e"], false)).toBe(true);
   });
 });

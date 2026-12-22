@@ -8,9 +8,11 @@
 //! The store is locked only between network calls, so the app keeps writing meanwhile.
 
 pub mod caldav;
+pub mod engine;
 pub mod google;
 pub mod ical;
 pub mod jira;
+pub mod oidc;
 
 use std::fmt;
 use std::io::{BufRead, BufReader};
@@ -41,13 +43,18 @@ const LIVE_SEND: Duration = Duration::from_secs(4);
 /// against the operating system's trust store, not a list built into the binary, so a
 /// company root installed on the machine (a TLS-inspecting proxy) is trusted as the
 /// browser trusts it (docs/adr/050-system-trust-store.md).
+///
+/// Android is the exception: the platform verifier needs the app's JVM context handed to
+/// it over JNI first, so there the agent checks against the list built into the binary
+/// (docs/adr/053-android-app.md).
 pub fn http_config() -> ureq::config::ConfigBuilder<ureq::typestate::AgentScope> {
     use ureq::tls::{RootCerts, TlsConfig};
-    ureq::Agent::config_builder().tls_config(
-        TlsConfig::builder()
-            .root_certs(RootCerts::PlatformVerifier)
-            .build(),
-    )
+    let roots = if cfg!(target_os = "android") {
+        RootCerts::WebPki
+    } else {
+        RootCerts::PlatformVerifier
+    };
+    ureq::Agent::config_builder().tls_config(TlsConfig::builder().root_certs(roots).build())
 }
 
 /// What the stream of a team board's live layer says ([`Client::watch_live`]).
@@ -66,8 +73,12 @@ pub enum Error {
     Unreachable(String),
     /// The server refused the credentials (none, wrong, revoked or wrong scope).
     Unauthorized(String),
-    /// Client and server run different database schemas: update the older one.
-    Schema(String),
+    /// Client and server run different database schemas: update the older one. `server`
+    /// is the server's version when it is known (from its info), to tell which is older.
+    Schema {
+        message: String,
+        server: Option<u32>,
+    },
     /// Any other HTTP error status, with the server's message.
     Http(u16, String),
     /// The server answered something this client cannot read.
@@ -82,7 +93,7 @@ impl fmt::Display for Error {
             Self::Unreachable(m) => write!(f, "server unreachable: {m}"),
             Self::Unauthorized(m) if m.is_empty() => write!(f, "not authorized"),
             Self::Unauthorized(m) => write!(f, "not authorized: {m}"),
-            Self::Schema(m) => write!(f, "{m}"),
+            Self::Schema { message, .. } => write!(f, "{message}"),
             Self::Http(code, m) => write!(f, "the server answered HTTP {code}: {m}"),
             Self::Protocol(m) => write!(f, "unexpected answer from the server: {m}"),
             Self::Core(e) => write!(f, "{e}"),
@@ -194,7 +205,10 @@ impl Client {
             .unwrap_or(text);
         Err(match status {
             401 | 403 => Error::Unauthorized(message),
-            409 => Error::Schema(message),
+            409 => Error::Schema {
+                message,
+                server: None,
+            },
             _ => Error::Http(status, message),
         })
     }
@@ -496,9 +510,13 @@ pub struct SyncReport {
     pub clock_offset_ms: i64,
     /// The server's newest op `seq`.
     pub head: i64,
-    /// The server had less than this device last saw (restored from a backup, or a new
-    /// server): this device sent all its ops again.
+    /// The server had less than this device last saw, or other ops where it last pulled
+    /// (restored from a backup, or a new server): this device sent all its ops again.
     pub server_reset: bool,
+    /// Local ops the server could not place yet: they change rows it lacks (a teammate's,
+    /// lost in a restore, until their device sends them again). Sent again each round;
+    /// nothing else waits on them.
+    pub waiting: u32,
 }
 
 /// A store a sync round locks for each step: a `Mutex<Store>`, or one space of an app's
@@ -515,12 +533,54 @@ impl Replica for Mutex<Store> {
     }
 }
 
+/// A space that may close while a round runs (a team space the user left, ADR 033): each
+/// step then fails instead of writing to a store that is gone.
+impl Replica for Mutex<Option<Store>> {
+    fn lock_store(&self) -> Result<Box<dyn DerefMut<Target = Store> + '_>> {
+        let guard = self.lock().unwrap_or_else(PoisonError::into_inner);
+        if guard.is_none() {
+            return Err(Error::Protocol("the team space was closed".into()));
+        }
+        Ok(Box::new(OpenSpace(guard)))
+    }
+}
+
+struct OpenSpace<'a>(std::sync::MutexGuard<'a, Option<Store>>);
+
+impl std::ops::Deref for OpenSpace<'_> {
+    type Target = Store;
+    fn deref(&self) -> &Store {
+        self.0.as_ref().expect("checked when locked")
+    }
+}
+
+impl DerefMut for OpenSpace<'_> {
+    fn deref_mut(&mut self) -> &mut Store {
+        self.0.as_mut().expect("checked when locked")
+    }
+}
+
 fn lock(store: &dyn Replica) -> Result<Box<dyn DerefMut<Target = Store> + '_>> {
     store.lock_store()
 }
 
 /// One full sync round. Safe to repeat: everything is idempotent on the server.
 pub fn sync(client: &Client, store: &dyn Replica) -> Result<SyncReport> {
+    sync_with(client, store, Files::All)
+}
+
+/// Which attachment content a round downloads. Uploads always happen.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Files {
+    /// Everything this device lacks (the desktop).
+    #[default]
+    All,
+    /// Nothing: content is fetched when opened, with [`fetch_file`] (the phone, ADR 040).
+    OnDemand,
+}
+
+/// [`sync`], choosing what happens to attachment content.
+pub fn sync_with(client: &Client, store: &dyn Replica, files: Files) -> Result<SyncReport> {
     let mut report = SyncReport::default();
 
     let before = now_ms();
@@ -536,18 +596,29 @@ pub fn sync(client: &Client, store: &dyn Replica) -> Result<SyncReport> {
 
     let schema = lock(store)?.schema_version()?;
     if info.schema_version != schema {
-        return Err(Error::Schema(format!(
-            "this app is at database version {schema} and the server at {}; update the \
-             older one first",
-            info.schema_version
-        )));
+        return Err(Error::Schema {
+            message: format!(
+                "this app is at database version {schema} and the server at {}; update the \
+                 older one first",
+                info.schema_version
+            ),
+            server: Some(info.schema_version),
+        });
     }
 
     // A server behind what this device already pulled lost data: send everything again.
+    // So did one holding another op where this device last pulled: restored, then caught
+    // up past it with other devices' ops.
     let cursor = lock(store)?.sync_cursor()?;
-    if cursor > 0 && client.pull(cursor, 1)?.head < cursor {
-        lock(store)?.restart_sync()?;
-        report.server_reset = true;
+    if cursor > 0 {
+        let probe = client.pull(cursor, 1)?;
+        let known = lock(store)?.sync_cursor_op()?;
+        let replaced =
+            matches!((&probe.at_cursor, &known), (Some(there), Some(here)) if there != here);
+        if probe.head < cursor || replaced {
+            lock(store)?.restart_sync()?;
+            report.server_reset = true;
+        }
     }
 
     push_all(client, store, schema, &mut report)?;
@@ -572,7 +643,9 @@ pub fn sync(client: &Client, store: &dyn Replica) -> Result<SyncReport> {
     if let Some(list) = client.list_blobs()? {
         report.files_dropped = lock(store)?.drop_purged(&list.purged)?;
     }
-    download_missing(client, store, &mut report)?;
+    if files == Files::All {
+        download_missing(client, store, &mut report)?;
+    }
     Ok(report)
 }
 
@@ -582,7 +655,34 @@ fn push_all(
     schema: u32,
     report: &mut SyncReport,
 ) -> Result<()> {
+    // Where to send again from: before the first page with ops the server could not place.
+    let mut again_after = None;
+    let mut waiting = 0u32;
+    let result = push_pages(
+        client,
+        store,
+        schema,
+        report,
+        &mut again_after,
+        &mut waiting,
+    );
+    if let Some(seq) = again_after {
+        lock(store)?.keep_pending_after(seq)?;
+    }
+    report.waiting = waiting;
+    result
+}
+
+fn push_pages(
+    client: &Client,
+    store: &dyn Replica,
+    schema: u32,
+    report: &mut SyncReport,
+    again_after: &mut Option<i64>,
+    waiting: &mut u32,
+) -> Result<()> {
     loop {
+        let before = lock(store)?.pushed_seq()?;
         let page = lock(store)?.outbox(PAGE)?;
         if page.ops.is_empty() {
             return Ok(());
@@ -611,12 +711,10 @@ fn push_all(
             ops: page.ops,
         })?;
         if result.skipped > 0 {
-            return Err(Error::Protocol(format!(
-                "the server skipped {} operations for missing rows; changes remain pending",
-                result.skipped
-            )));
+            again_after.get_or_insert(before);
+            *waiting = waiting.saturating_add(result.skipped);
         }
-        report.pushed += count;
+        report.pushed += count.saturating_sub(result.skipped);
         report.head = result.head;
         lock(store)?.mark_pushed(page.last_seq)?;
         if !page.more {
@@ -645,20 +743,38 @@ fn download_missing(client: &Client, store: &dyn Replica, report: &mut SyncRepor
         return Ok(());
     };
     for hash in missing {
-        let bytes = match client.get_blob(&hash) {
-            Ok(bytes) => bytes,
-            // The server never got it either (attached on a device that has not synced
-            // its files yet): try again next round.
-            Err(Error::Http(404, _)) => continue,
-            Err(e) => return Err(e),
-        };
-        let stored = lock(store)?.files()?.put_bytes(&bytes)?;
-        if stored.hash != hash {
-            return Err(Error::Protocol(format!(
-                "file {hash} arrived with different content"
-            )));
+        // Not on the server either (attached on a device that has not synced its files
+        // yet): try again next round.
+        if download(client, store, &hash)? {
+            report.files_down += 1;
         }
-        report.files_down += 1;
     }
     Ok(())
+}
+
+/// Downloads one file into the store. False when the server does not have it.
+fn download(client: &Client, store: &dyn Replica, hash: &str) -> Result<bool> {
+    let bytes = match client.get_blob(hash) {
+        Ok(bytes) => bytes,
+        Err(Error::Http(404, _)) => return Ok(false),
+        Err(e) => return Err(e),
+    };
+    let stored = lock(store)?.files()?.put_bytes(&bytes)?;
+    if stored.hash != hash {
+        return Err(Error::Protocol(format!(
+            "file {hash} arrived with different content"
+        )));
+    }
+    Ok(true)
+}
+
+/// Makes sure the content of the attachment with this hash is on this device, fetching
+/// it from the server when it is not. False when the server does not have it yet (the
+/// device it was attached on has not synced its files).
+pub fn fetch_file(client: &Client, store: &dyn Replica, hash: &str) -> Result<bool> {
+    let path = lock(store)?.files()?.path(hash)?;
+    if path.exists() {
+        return Ok(true);
+    }
+    download(client, store, hash)
 }

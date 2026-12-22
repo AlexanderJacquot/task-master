@@ -86,6 +86,9 @@ yet: `create_share_link` then syncs and asks again.
   server.
 - The server image gains a Node 24 stage (pnpm through corepack) that builds the guest page;
   the release of the image now depends on the JavaScript build as well as Cargo.
+- A link stops opening when its owner is removed from the team or its board is deleted
+  (audit 2026-12), Share to team included: that deletes the personal board, so its earlier
+  links answer 404.
 - Guests' edits are ordinary ops: they reach every device, undo there like anyone's edits,
   and are kept in the op log.
 - Later: presence and cursors for guests on the live layer; a web console; images and cards

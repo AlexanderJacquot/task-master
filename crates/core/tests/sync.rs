@@ -240,6 +240,27 @@ fn applying_ops_twice_changes_nothing() {
 }
 
 #[test]
+fn an_op_with_a_bad_clock_is_ignored_and_the_rest_applies() {
+    // A server log that took in an unpadded clock before servers checked them on push.
+    let (mut a, mut b) = (store(), store());
+    let id = add_task(&mut a, "Kept", None);
+    let mut ops = a.ops_after(0, 100).unwrap().ops;
+    let mut bad = ops[0].clone();
+    bad.op_id = new_id();
+    bad.hlc = "9-0-evil".into();
+    bad.kind = "update".into();
+    bad.patch = serde_json::json!({ "title": "frozen" })
+        .as_object()
+        .unwrap()
+        .clone();
+    ops.insert(0, bad);
+    let merged = b.apply_remote(ops, Some(7)).unwrap();
+    assert_eq!((merged.ignored, merged.skipped), (1, 0));
+    assert_eq!(task(&b, &id).title, "Kept");
+    assert_eq!(b.sync_cursor().unwrap(), 7);
+}
+
+#[test]
 fn outbox_holds_only_unpushed_local_ops() {
     let (mut a, mut b, mut server) = (store(), store(), store());
     add_task(&mut a, "Offline work", None);
@@ -340,6 +361,78 @@ fn latest_link_or_unlink_wins() {
     .unwrap();
     settle(&mut [&mut b, &mut a], &mut server);
     assert_eq!(task(&a, &id).tag_ids, vec![tag]);
+}
+
+fn folder(s: &mut Store, name: &str, parent_id: Option<&str>) -> String {
+    let folder = NewNoteFolder {
+        name: name.into(),
+        parent_id: parent_id.map(Into::into),
+        ..NewNoteFolder::default()
+    };
+    s.execute(Command::CreateNoteFolder { folder })
+        .unwrap()
+        .note_folders
+        .remove(0)
+        .id
+}
+
+#[test]
+fn note_folders_moved_into_each_other_keep_the_latest_move() {
+    let (mut a, mut b, mut server) = (store(), store(), store());
+    let x = folder(&mut a, "X", None);
+    let y = folder(&mut a, "Y", None);
+    settle(&mut [&mut a, &mut b], &mut server);
+
+    let into = |id: &str, parent: &str| Command::UpdateNoteFolder {
+        id: id.into(),
+        changes: vec![NoteFolderChange::ParentId(Some(parent.into()))],
+    };
+    a.execute(into(&x, &y)).unwrap();
+    b.execute(into(&y, &x)).unwrap();
+    settle(&mut [&mut a, &mut b], &mut server);
+
+    let folders = a.snapshot().unwrap().note_folders;
+    let parent = |id: &str| {
+        folders
+            .iter()
+            .find(|f| f.id == id)
+            .unwrap()
+            .parent_id
+            .clone()
+    };
+    // The earlier move (X into Y) is undone; Y stays in X.
+    assert_eq!((parent(&x), parent(&y)), (None, Some(x.clone())));
+}
+
+#[test]
+fn what_lands_in_a_deleted_note_folder_moves_up() {
+    let (mut a, mut b, mut server) = (store(), store(), store());
+    let x = folder(&mut a, "X", None);
+    settle(&mut [&mut a, &mut b], &mut server);
+
+    a.execute(Command::DeleteNoteFolder { id: x.clone() })
+        .unwrap();
+    let inner = folder(&mut b, "Inner", Some(&x));
+    let note = NewNote {
+        title: "Late".into(),
+        folder_id: Some(x.clone()),
+        ..NewNote::default()
+    };
+    let note = b
+        .execute(Command::CreateNote { note })
+        .unwrap()
+        .notes
+        .remove(0)
+        .id;
+    settle(&mut [&mut a, &mut b], &mut server);
+
+    for s in [&a, &b, &server] {
+        let snap = s.snapshot().unwrap();
+        let n = snap.notes.iter().find(|n| n.id == note).unwrap();
+        assert_eq!(n.folder_id, None);
+        let f = snap.note_folders.iter().find(|f| f.id == inner).unwrap();
+        assert_eq!(f.parent_id, None);
+    }
 }
 
 #[test]
@@ -511,12 +604,14 @@ fn bad_ops_are_refused_without_changing_anything() {
     ops.push(bad_column);
     assert!(b.apply_remote(ops, Some(99)).is_err());
 
+    assert_eq!(rows(&b), before, "the whole page is refused");
+
+    // A bad clock is ignored, not applied (see `an_op_with_a_bad_clock_is_ignored_...`).
     let mut bad_clock = good[0].clone();
     bad_clock.op_id = new_id();
     bad_clock.hlc = "yesterday".into();
-    assert!(b.apply_remote(vec![bad_clock], None).is_err());
-
-    assert_eq!(rows(&b), before, "the whole page is refused");
+    assert_eq!(b.apply_remote(vec![bad_clock], None).unwrap().ignored, 1);
+    assert_eq!(rows(&b), before);
     assert_eq!(b.sync_cursor().unwrap(), 0);
 }
 

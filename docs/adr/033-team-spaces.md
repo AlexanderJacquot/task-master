@@ -101,7 +101,8 @@ shows the team UI. Same installers, same updates, same schema.
 
 **Checks on a team push.** The token's user must be a member (every user is). Every op's
 `author_id` must equal that user, so nobody pushes edits in someone else's name. With no
-roles, there are no other checks. A removed user's token is revoked. Their client gets 403
+roles, there are no other checks. (Changed by the 2026-12 audit: a teammate's ops the server
+lacks are taken in from any member's device, see "Push checks" below.) A removed user's token is revoked. Their client gets 403
 on the team routes and deletes its team database. A copy already on their machine cannot be
 taken back: that comes with working offline.
 
@@ -171,7 +172,9 @@ Each ships with core tests on in-memory stores; branch per milestone (`t1-spaces
 ## Deferred
 
 - Roles (viewer, admin), per-project permissions, several teams per server.
-- OIDC sign-in for team users (ADR 015's OIDC flow can map `sub` to a user later).
+- OIDC sign-in for team users: done (2026-12-22). On a team server the sign-in gives a
+  member's token: the current user named by `preferred_username` (else `sub`), or a new
+  one; a removed user is refused. Who may join is `TM_OIDC_ALLOWED_GROUPS`.
 - Invites by link instead of handing out tokens.
 
 ## Rejected
@@ -243,9 +246,30 @@ Each ships with core tests on in-memory stores; branch per milestone (`t1-spaces
   `data:` line as their head, so the team's head gets its own `/team/events`.
 - **Members** come from the users: `reconcile_members` runs at start and before each team
   push and pull, so CLI changes reach the team without a restart.
-- **Push checks.** A team push may not hold member ops, and every op must be authored by
-  the token's user. An op of another author that the server already has is dropped as a
-  duplicate (a device resending everything after a server reset); any other is refused.
+- **Push checks.** An op the server already has is dropped first, whoever wrote it (a
+  device resending everything after a server reset). Ops of another member that the server
+  lacks are taken in (decided 2026-12-22): after a restore, the device that pulled them may
+  hold the only copy left, and their author's device may never come back. They are checked
+  like the caller's own, against their own author, and one that fails is left out without
+  refusing the push. Member ops, and ops of no member of this server (or of none), are left
+  out. The caller's own ops are refused (400, since a 401/403 makes the desktop close the
+  team space) when they write a member, name another author in `author_id`, create a comment
+  without one, or change a comment someone else wrote (anyone may still resolve or move a
+  board thread). The price: a member's device can write an edit under a teammate's name.
+  It cannot make a comment speak for someone, nor make anything theirs that they did not
+  author in the op. Deletes still win: a create sent again never revives a deleted row (a
+  field goes to its latest write, and a delete beats older edits), and a delete of a row the
+  server lacks waits on the device and applies once the row arrives. Every push refuses an op the server lacks whose
+  clock is malformed or more than a day ahead of the later of the server's time and its
+  newest stored clock.
+- **The server's own space** (calendar runner, `/calendar/*`, `/roadmap.*`) is served only to
+  tokens of no user. A member's token gets 403 there, except `/calendar/status` (the default:
+  run it on this device) and `/calendar/lease` (a lease per member, in memory), which the
+  desktop's own calendar sync reads. Before, any member could fetch the stored calendar
+  password. This holds for the operator's own desktop too when it joins with a `--user`
+  token: its personal space is `spaces/user-<id>/`, which the server's runner never synced
+  (it syncs the server's own space), so "run Calendar on the server" never served it. A
+  per-member runner, or letting admins through once roles exist (ADR 048), is for later.
 - **Undo in a team space** (a store with an author) reverts a field only while the undone
   op is still its latest write (`history::invert_batch`, guarded).
 - **Client.** `Client::team()` prefixes a space's routes with `/team`. `sync()` locks its

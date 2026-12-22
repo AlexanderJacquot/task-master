@@ -41,6 +41,10 @@ struct Team {
 
 /// A team server with two members, Ada and Bob, each with a device token.
 fn team_server() -> Team {
+    team_server_with(|_| {})
+}
+
+fn team_server_with(tweak: impl FnOnce(&mut Config)) -> Team {
     let dir = temp_dir("data");
     let tokens = Tokens::open_in_memory().unwrap();
     let ada = tokens.add_user("Ada").unwrap();
@@ -51,14 +55,16 @@ fn team_server() -> Team {
     let bob_token = tokens
         .add_for("bob-laptop", Scope::Sync, Some(&bob.id))
         .unwrap();
+    let mut config = Config {
+        data_dir: dir.clone(),
+        auth: AuthMode::Token,
+        team: true,
+        team_name: "Platform".into(),
+        ..Config::default()
+    };
+    tweak(&mut config);
     let state = AppState::new(
-        Config {
-            data_dir: dir.clone(),
-            auth: AuthMode::Token,
-            team: true,
-            team_name: "Platform".into(),
-            ..Config::default()
-        },
+        config,
         Store::open(dir.join("tasks.sqlite")).unwrap(),
         tokens,
     );
@@ -223,18 +229,15 @@ fn members_share_the_team_space_and_keep_their_own() {
 }
 
 #[test]
-fn nobody_pushes_in_someone_elses_name() {
+fn ops_of_no_member_stay_out_and_members_are_the_servers() {
     let t = team_server();
     let ada = Client::new(&t.url, Some(t.ada.1.clone()));
-    // A device that writes as Bob but holds Ada's token.
-    let forged = team_device(&t.bob.0);
-    add_task(&forged, "Not mine");
-    match sync(&ada.team(), &forged) {
-        Err(ClientError::Unauthorized(message)) => {
-            assert!(message.contains("another author"), "{message}");
-        }
-        other => panic!("expected a refusal, got {other:?}"),
-    }
+    // A device writing as someone who is no member of this server: left out of the push.
+    let stranger = team_device(&new_id());
+    add_task(&stranger, "Not a member's");
+    sync(&ada.team(), &stranger).unwrap();
+    let team = t.state.team.as_ref().unwrap();
+    assert!(team.store().snapshot().unwrap().tasks.is_empty());
     // Members are the server's.
     let rogue = team_device(&t.ada.0);
     rogue
@@ -268,6 +271,38 @@ fn a_token_of_no_member_stays_out_of_the_team() {
     add_task(&device, "Server's own");
     sync(&client, &device).unwrap();
     assert_eq!(t.state.store().snapshot().unwrap().tasks.len(), 1);
+}
+
+#[test]
+fn a_members_api_token_stays_out_of_the_servers_mcp() {
+    let t = team_server_with(|c| c.mcp = true);
+    let ask = |token: &str| {
+        let agent: ureq::Agent = ureq::Agent::config_builder()
+            .http_status_as_error(false)
+            .timeout_global(Some(Duration::from_secs(10)))
+            .build()
+            .into();
+        let body = r#"{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}"#;
+        agent
+            .post(format!("{}/mcp", t.url))
+            .header("Content-Type", "application/json")
+            .header("Accept", "application/json, text/event-stream")
+            .header("MCP-Protocol-Version", "2025-06-18")
+            .header("Authorization", &format!("Bearer {token}"))
+            .send(body)
+            .unwrap()
+            .status()
+            .as_u16()
+    };
+    // The tools serve the server's own space: a member's token, even api:write, is refused.
+    let member = t
+        .state
+        .tokens
+        .add_for("ada-claude", Scope::ApiWrite, Some(&t.ada.0))
+        .unwrap();
+    assert_eq!(ask(&member), 403);
+    let service = t.state.tokens.add("claude", Scope::ApiWrite).unwrap();
+    assert_eq!(ask(&service), 200);
 }
 
 #[test]
@@ -902,4 +937,687 @@ fn five_members_move_at_once() {
         at(100)
     );
     assert!(at(95) < 150_000, "a cursor within 150 ms");
+}
+
+/// An op as a tampered app would push it, stamped now.
+fn forged(
+    member: &str,
+    entity: &str,
+    entity_id: &str,
+    kind: &str,
+    patch: serde_json::Value,
+) -> SyncOp {
+    SyncOp {
+        op_id: new_id(),
+        device_id: "forger".into(),
+        hlc: format!("{:013}-00000-forger", now_ms()),
+        entity: entity.into(),
+        entity_id: entity_id.into(),
+        kind: kind.into(),
+        patch: patch.as_object().unwrap().clone(),
+        batch_id: None,
+        author_id: Some(member.into()),
+    }
+}
+
+fn push_ops(
+    client: &Client,
+    device: &Mutex<Store>,
+    ops: Vec<SyncOp>,
+) -> Result<PushResult, ClientError> {
+    let schema_version = device.lock().unwrap().schema_version().unwrap();
+    client.push(&PushRequest {
+        schema_version,
+        ops,
+    })
+}
+
+#[test]
+fn the_servers_calendar_is_not_a_members() {
+    use taskmaster_core::calendar::{CaldavCredentials, CalendarRunner, EventRange, RunnerRequest};
+    let t = team_server();
+    // Whoever runs the server hands its calendar to the server, with a token of no user.
+    let owner = t.state.tokens.add("owner", Scope::Sync).unwrap();
+    let owner = Client::new(&t.url, Some(owner));
+    owner
+        .calendar_runner(&RunnerRequest {
+            runner: CalendarRunner::Server,
+            device_id: "owner-laptop".into(),
+            credentials: None,
+            caldav: Some(CaldavCredentials {
+                server_url: "https://caldav.example".into(),
+                username: "owner".into(),
+                password: "owner-secret".into(),
+                home_url: Some("https://caldav.example/owner/".into()),
+            }),
+        })
+        .unwrap();
+    assert!(owner.calendar_status().unwrap().caldav.is_some());
+
+    let bob = Client::new(&t.url, Some(t.bob.1.clone()));
+    // Taking the calendar back would answer with the password.
+    let took = bob.calendar_runner(&RunnerRequest {
+        runner: CalendarRunner::ThisDevice,
+        device_id: "bob-laptop".into(),
+        credentials: None,
+        caldav: None,
+    });
+    assert!(
+        matches!(took, Err(ClientError::Unauthorized(_))),
+        "{:?}",
+        took.map(|t| t.caldav.map(|c| c.password))
+    );
+    // Bob's app sees no server runner, so it keeps his calendar on his device.
+    let status = bob.calendar_status().unwrap();
+    assert_eq!(status.runner, CalendarRunner::ThisDevice);
+    assert!(status.caldav.is_none() && status.sources.is_empty());
+    assert!(matches!(
+        bob.calendar_events(&EventRange {
+            from: 0,
+            to: 86_400_000,
+            from_date: "1970-01-01".into(),
+            to_date: "1970-01-02".into(),
+        }),
+        Err(ClientError::Unauthorized(_))
+    ));
+    assert!(matches!(
+        bob.calendar_sync(),
+        Err(ClientError::Unauthorized(_))
+    ));
+    assert!(matches!(
+        bob.calendar_shown("cal", false),
+        Err(ClientError::Unauthorized(_))
+    ));
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .http_status_as_error(false)
+        .build()
+        .into();
+    for path in ["/roadmap.svg", "/roadmap.png"] {
+        let status = agent
+            .get(format!("{}{path}", t.url))
+            .header("authorization", format!("Bearer {}", t.bob.1))
+            .call()
+            .unwrap()
+            .status()
+            .as_u16();
+        assert_eq!(status, 403, "{path}");
+    }
+    // The server still runs the calendar.
+    assert_eq!(
+        owner.calendar_status().unwrap().runner,
+        CalendarRunner::Server
+    );
+
+    // Each member's devices take turns on their own calendar, not on the server's or on
+    // another member's.
+    let ada = Client::new(&t.url, Some(t.ada.1.clone()));
+    assert!(ada.calendar_lease("ada-laptop", false).unwrap());
+    assert!(!ada.calendar_lease("ada-desktop", false).unwrap());
+    assert!(bob.calendar_lease("bob-laptop", false).unwrap());
+    assert!(ada.calendar_lease("ada-laptop", true).unwrap());
+    assert!(ada.calendar_lease("ada-desktop", false).unwrap());
+}
+
+#[test]
+fn a_member_cannot_rewrite_or_delete_anothers_comment() {
+    let t = team_server();
+    let ada = Client::new(&t.url, Some(t.ada.1.clone())).team();
+    let bob = Client::new(&t.url, Some(t.bob.1.clone())).team();
+    let adev = team_device(&t.ada.0);
+    let task = add_task(&adev, "shared");
+    let comment = run(
+        &adev,
+        Command::CreateComment {
+            comment: NewComment {
+                id: None,
+                task_id: task.id.clone(),
+                body: "ship it".into(),
+            },
+        },
+    )
+    .comments[0]
+        .id
+        .clone();
+    sync(&ada, &adev).unwrap();
+    let bdev = team_device(&t.bob.0);
+    sync(&bob, &bdev).unwrap();
+
+    let now = now_ms();
+    for (kind, patch) in [
+        (
+            "update",
+            serde_json::json!({ "body": "do NOT ship it", "updated_at": now }),
+        ),
+        (
+            "delete",
+            serde_json::json!({ "deleted_at": now, "updated_at": now }),
+        ),
+        // A create under the same id overwrites the row.
+        (
+            "create",
+            serde_json::json!({ "task_id": task.id, "body": "mine now", "author_id": t.bob.0,
+                                "created_at": now, "updated_at": now }),
+        ),
+    ] {
+        match push_ops(
+            &bob,
+            &bdev,
+            vec![forged(&t.bob.0, "comment", &comment, kind, patch)],
+        ) {
+            Err(ClientError::Http(400, message)) => {
+                assert!(message.contains("someone else wrote"), "{kind}: {message}");
+            }
+            other => panic!("{kind}: expected a refusal, got {other:?}"),
+        }
+    }
+    sync(&ada, &adev).unwrap();
+    let seen = adev.lock().unwrap().snapshot().unwrap().comments;
+    assert_eq!(seen.len(), 1);
+    assert_eq!(seen[0].body, "ship it");
+    assert_eq!(seen[0].author_id.as_deref(), Some(t.ada.0.as_str()));
+
+    // Bob's own comment, made and edited in one push, goes through.
+    run(
+        &bdev,
+        Command::CreateComment {
+            comment: NewComment {
+                id: None,
+                task_id: task.id.clone(),
+                body: "first".into(),
+            },
+        },
+    );
+    let mine = bdev
+        .lock()
+        .unwrap()
+        .snapshot()
+        .unwrap()
+        .comments
+        .into_iter()
+        .find(|c| c.body == "first")
+        .unwrap()
+        .id;
+    run(
+        &bdev,
+        Command::UpdateComment {
+            id: mine,
+            body: "second".into(),
+        },
+    );
+    sync(&bob, &bdev).unwrap();
+    sync(&ada, &adev).unwrap();
+    let bodies: Vec<String> = adev
+        .lock()
+        .unwrap()
+        .snapshot()
+        .unwrap()
+        .comments
+        .into_iter()
+        .map(|c| c.body)
+        .collect();
+    assert_eq!(bodies, ["ship it", "second"]);
+}
+
+#[test]
+fn a_member_cannot_write_as_another() {
+    let t = team_server();
+    let ada = Client::new(&t.url, Some(t.ada.1.clone())).team();
+    let bob = Client::new(&t.url, Some(t.bob.1.clone())).team();
+    let adev = team_device(&t.ada.0);
+    let task = add_task(&adev, "shared");
+    let board = run(
+        &adev,
+        Command::CreateBoard {
+            board: NewBoard::default(),
+        },
+    )
+    .boards
+    .remove(0);
+    sync(&ada, &adev).unwrap();
+    let bdev = team_device(&t.bob.0);
+    sync(&bob, &bdev).unwrap();
+
+    let now = now_ms();
+    let as_ada = [
+        (
+            "comment",
+            serde_json::json!({ "task_id": task.id, "body": "I approve (not really Ada)",
+                                "author_id": t.ada.0, "created_at": now, "updated_at": now }),
+        ),
+        (
+            "board_comment",
+            serde_json::json!({ "board_id": board.id, "x": 0.0, "y": 0.0, "body": "Ada says",
+                                "author_id": t.ada.0, "created_at": now, "updated_at": now }),
+        ),
+        (
+            "board_element",
+            serde_json::json!({ "board_id": board.id, "kind": "sticky", "rank": "m", "x": 0.0,
+                                "y": 0.0, "w": 10.0, "h": 10.0, "author_id": t.ada.0,
+                                "created_at": now, "updated_at": now }),
+        ),
+    ];
+    for (entity, patch) in as_ada {
+        match push_ops(
+            &bob,
+            &bdev,
+            vec![forged(&t.bob.0, entity, &new_id(), "create", patch)],
+        ) {
+            Err(ClientError::Http(400, message)) => {
+                assert!(message.contains("another author"), "{entity}: {message}");
+            }
+            other => panic!("{entity}: expected a refusal, got {other:?}"),
+        }
+    }
+    sync(&ada, &adev).unwrap();
+    let store = adev.lock().unwrap();
+    assert!(store.snapshot().unwrap().comments.is_empty());
+    let content = store.board_elements(&board.id).unwrap();
+    assert!(content.elements.is_empty() && content.comments.is_empty());
+}
+
+#[test]
+fn anyone_resolves_a_board_thread_but_only_its_author_edits_it() {
+    let t = team_server();
+    let ada = Client::new(&t.url, Some(t.ada.1.clone())).team();
+    let bob = Client::new(&t.url, Some(t.bob.1.clone())).team();
+    let adev = team_device(&t.ada.0);
+    let board = run(
+        &adev,
+        Command::CreateBoard {
+            board: NewBoard::default(),
+        },
+    )
+    .boards
+    .remove(0);
+    let thread = run(
+        &adev,
+        Command::CreateBoardComment {
+            comment: NewBoardComment {
+                board_id: board.id.clone(),
+                x: Some(10.0),
+                y: Some(10.0),
+                body: "Which colour?".into(),
+                ..NewBoardComment::default()
+            },
+        },
+    )
+    .board_comments[0]
+        .id
+        .clone();
+    sync(&ada, &adev).unwrap();
+    let bdev = team_device(&t.bob.0);
+    sync(&bob, &bdev).unwrap();
+
+    run(
+        &bdev,
+        Command::UpdateBoardComment {
+            id: thread.clone(),
+            changes: vec![BoardCommentChange::Resolved(true)],
+        },
+    );
+    sync(&bob, &bdev).unwrap();
+
+    let edit = forged(
+        &t.bob.0,
+        "board_comment",
+        &thread,
+        "update",
+        serde_json::json!({ "body": "Blue, said Ada", "updated_at": now_ms() }),
+    );
+    assert!(matches!(
+        push_ops(&bob, &bdev, vec![edit]),
+        Err(ClientError::Http(400, _))
+    ));
+
+    sync(&ada, &adev).unwrap();
+    let comments = adev
+        .lock()
+        .unwrap()
+        .board_elements(&board.id)
+        .unwrap()
+        .comments;
+    assert_eq!(comments[0].body, "Which colour?");
+    assert!(
+        comments[0].resolved_at.is_some(),
+        "Bob's resolve went through"
+    );
+}
+
+/// A server restored from a backup: the device sees the server behind its cursor and
+/// resends its whole log, with the members and others' ops it once pulled.
+#[test]
+fn a_team_device_resends_everything_after_a_server_reset() {
+    let t = team_server();
+    let ada = Client::new(&t.url, Some(t.ada.1.clone())).team();
+    let bob = Client::new(&t.url, Some(t.bob.1.clone())).team();
+    let bdev = team_device(&t.bob.0);
+    add_task(&bdev, "Bob's");
+    sync(&bob, &bdev).unwrap();
+    let adev = team_device(&t.ada.0);
+    add_task(&adev, "Ada's");
+    sync(&ada, &adev).unwrap();
+
+    adev.lock().unwrap().restart_sync().unwrap();
+    sync(&ada, &adev).unwrap();
+    add_task(&adev, "after");
+    sync(&ada, &adev).unwrap();
+    assert_eq!(titles(&adev), ["Ada's", "Bob's", "after"]);
+    sync(&bob, &bdev).unwrap();
+    assert_eq!(titles(&bdev), ["Ada's", "Bob's", "after"]);
+}
+
+/// Ops of a teammate the server lacks (lost in a restore) are taken in from any member's
+/// device: it may hold the only copy left. One that breaks a rule (a comment in someone
+/// else's words) is left out without refusing the rest.
+#[test]
+fn a_teammates_lost_ops_are_taken_in() {
+    let t = team_server();
+    let ada = Client::new(&t.url, Some(t.ada.1.clone())).team();
+    let adev = team_device(&t.ada.0);
+    add_task(&adev, "Ada's");
+    let task = add_task(&adev, "Bob's");
+    let mut ops = adev.lock().unwrap().outbox(100).unwrap().ops;
+    for op in ops.iter_mut().filter(|op| op.entity_id == task.id) {
+        op.author_id = Some(t.bob.0.clone());
+    }
+    // As Bob's, a comment in Ada's name: not his to write.
+    let mut words = ops[0].clone();
+    words.op_id = new_id();
+    words.entity = "comment".into();
+    words.entity_id = new_id();
+    words.kind = "create".into();
+    words.author_id = Some(t.bob.0.clone());
+    words.patch = serde_json::json!({
+        "task_id": task.id, "body": "Ada agrees", "author_id": t.ada.0,
+        "created_at": 1, "updated_at": 1,
+    })
+    .as_object()
+    .unwrap()
+    .clone();
+    ops.push(words);
+    let pushed = push_ops(&ada, &adev, ops).unwrap();
+    assert_eq!(pushed.skipped, 0);
+    let team = t.state.team.as_ref().unwrap();
+    let mut on_server: Vec<String> = team
+        .store()
+        .snapshot()
+        .unwrap()
+        .tasks
+        .into_iter()
+        .map(|t| t.title)
+        .collect();
+    on_server.sort();
+    assert_eq!(on_server, ["Ada's", "Bob's"]);
+    assert!(team.store().snapshot().unwrap().comments.is_empty());
+}
+
+/// Bob's task, as Ada's device pulled it before the server was restored from a backup that
+/// lacks it.
+fn bobs_lost_task(t: &Team) -> (Mutex<Store>, Mutex<Store>, Task) {
+    let bdev = team_device(&t.bob.0);
+    let task = add_task(&bdev, "Bob's");
+    let adev = team_device(&t.ada.0);
+    let bobs = bdev.lock().unwrap().outbox(100).unwrap().ops;
+    adev.lock().unwrap().apply_remote(bobs, None).unwrap();
+    (adev, bdev, task)
+}
+
+fn titles_on_server(t: &Team) -> Vec<String> {
+    let team = t.state.team.as_ref().unwrap();
+    let mut titles: Vec<String> = team
+        .store()
+        .snapshot()
+        .unwrap()
+        .tasks
+        .into_iter()
+        .map(|t| t.title)
+        .collect();
+    titles.sort();
+    titles
+}
+
+/// After a restore, Ada's device sends again Bob's task it pulled, with her edit to it:
+/// both land without Bob's device, which may never come back.
+#[test]
+fn a_restore_is_repaired_by_any_members_device() {
+    let t = team_server();
+    let ada = Client::new(&t.url, Some(t.ada.1.clone())).team();
+    let (adev, _bdev, task) = bobs_lost_task(&t);
+    run(
+        &adev,
+        Command::UpdateTask {
+            id: task.id.clone(),
+            changes: vec![TaskChange::Title("Bob's, edited by Ada".into())],
+        },
+    );
+    // What noticing the restore does: everything it holds goes again.
+    adev.lock().unwrap().restart_sync().unwrap();
+    assert_eq!(sync(&ada, &adev).unwrap().waiting, 0);
+    assert_eq!(titles_on_server(&t), ["Bob's, edited by Ada"]);
+    let team = t.state.team.as_ref().unwrap();
+    let activity = team.store().task_activity(&task.id, 5).unwrap();
+    assert!(
+        activity
+            .iter()
+            .any(|a| a.author_id.as_deref() == Some(t.bob.0.as_str())),
+        "the create is still Bob's"
+    );
+}
+
+/// An edit to a row the server lacks, from a device that does not hold its create, waits
+/// for it without holding back the rest.
+#[test]
+fn an_edit_to_a_row_the_server_lacks_waits_without_blocking() {
+    let t = team_server();
+    let ada = Client::new(&t.url, Some(t.ada.1.clone())).team();
+    let bob = Client::new(&t.url, Some(t.bob.1.clone())).team();
+    let (adev, bdev, task) = bobs_lost_task(&t);
+    run(
+        &adev,
+        Command::UpdateTask {
+            id: task.id.clone(),
+            changes: vec![TaskChange::Title("Bob's, edited by Ada".into())],
+        },
+    );
+    add_task(&adev, "Ada's");
+    // Bob's create is not in Ada's outbox (no restart): her edit has no row yet.
+    assert_eq!(sync(&ada, &adev).unwrap().waiting, 1);
+    assert_eq!(titles_on_server(&t), ["Ada's"]);
+    sync(&bob, &bdev).unwrap();
+    assert_eq!(sync(&ada, &adev).unwrap().waiting, 0);
+    assert_eq!(titles_on_server(&t), ["Ada's", "Bob's, edited by Ada"]);
+    assert!(adev.lock().unwrap().outbox(10).unwrap().ops.is_empty());
+}
+
+/// Deletes always win: a create sent again never brings back a deleted task, and a delete
+/// of a row the server lacks waits for it and then applies.
+#[test]
+fn deletes_stick_through_a_restore() {
+    // Bob deleted his task; Ada's device sends its create again first, then Bob's syncs.
+    let t = team_server();
+    let ada = Client::new(&t.url, Some(t.ada.1.clone())).team();
+    let bob = Client::new(&t.url, Some(t.bob.1.clone())).team();
+    let (adev, bdev, task) = bobs_lost_task(&t);
+    run(
+        &bdev,
+        Command::DeleteTask {
+            id: task.id.clone(),
+        },
+    );
+    adev.lock().unwrap().restart_sync().unwrap();
+    sync(&ada, &adev).unwrap();
+    assert_eq!(titles_on_server(&t), ["Bob's"]);
+    sync(&bob, &bdev).unwrap();
+    assert!(titles_on_server(&t).is_empty());
+    // Ada's device resending its whole log once more changes nothing; it sees the delete.
+    adev.lock().unwrap().restart_sync().unwrap();
+    sync(&ada, &adev).unwrap();
+    assert!(titles_on_server(&t).is_empty());
+    assert!(titles(&adev).is_empty());
+
+    // Ada deletes Bob's lost task: sent again with its create, the task ends deleted.
+    let t = team_server();
+    let ada = Client::new(&t.url, Some(t.ada.1.clone())).team();
+    let (adev, _bdev, task) = bobs_lost_task(&t);
+    run(
+        &adev,
+        Command::DeleteTask {
+            id: task.id.clone(),
+        },
+    );
+    adev.lock().unwrap().restart_sync().unwrap();
+    sync(&ada, &adev).unwrap();
+    assert!(titles_on_server(&t).is_empty());
+
+    // Without its create in Ada's outbox, the delete waits for it, then applies.
+    let t = team_server();
+    let ada = Client::new(&t.url, Some(t.ada.1.clone())).team();
+    let bob = Client::new(&t.url, Some(t.bob.1.clone())).team();
+    let (adev, bdev, task) = bobs_lost_task(&t);
+    run(
+        &adev,
+        Command::DeleteTask {
+            id: task.id.clone(),
+        },
+    );
+    assert_eq!(sync(&ada, &adev).unwrap().waiting, 1);
+    sync(&bob, &bdev).unwrap();
+    assert_eq!(titles_on_server(&t), ["Bob's"]);
+    sync(&ada, &adev).unwrap();
+    assert!(titles_on_server(&t).is_empty());
+    sync(&bob, &bdev).unwrap();
+    assert!(titles(&bdev).is_empty(), "Bob's device sees it deleted too");
+}
+
+/// A removed member's share links stop opening with their tokens: an edit link would
+/// otherwise go on writing in the team space in their name.
+#[test]
+fn a_removed_members_share_links_stop_opening() {
+    let t = team_server();
+    let device = team_device(&t.ada.0);
+    let board = run(
+        &device,
+        Command::CreateBoard {
+            board: NewBoard::default(),
+        },
+    )
+    .boards
+    .remove(0);
+    let ada = Client::new(&t.url, Some(t.ada.1.clone()));
+    sync(&ada.team(), &device).unwrap();
+    let issued = ada
+        .create_share_link(&NewShareLink {
+            board_id: board.id.clone(),
+            mode: ShareMode::Edit,
+            expires_at: None,
+        })
+        .unwrap();
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .http_status_as_error(false)
+        .build()
+        .into();
+    let auth = format!("Bearer {}", issued.token);
+    let read = || {
+        agent
+            .get(format!("{}/share/board", t.url))
+            .header("authorization", &auth)
+            .call()
+            .unwrap()
+            .status()
+            .as_u16()
+    };
+    assert_eq!(read(), 200);
+
+    t.state.tokens.remove_user(&t.ada.0).unwrap();
+    assert_eq!(read(), 401);
+    let body = serde_json::json!({ "commands": [{ "op": "add", "elements": [{
+        "kind": "sticky", "x": 0.0, "y": 0.0, "w": 10.0, "h": 10.0, "text": "after removal",
+    }] }] });
+    let wrote = agent
+        .post(format!("{}/share/board/execute", t.url))
+        .header("authorization", &auth)
+        .header("content-type", "application/json")
+        .send(serde_json::to_vec(&body).unwrap().as_slice())
+        .unwrap()
+        .status()
+        .as_u16();
+    assert_eq!(wrote, 401);
+    let team = t.state.team.as_ref().unwrap();
+    assert!(
+        team.store()
+            .board_elements(&board.id)
+            .unwrap()
+            .elements
+            .is_empty()
+    );
+}
+
+/// A comment out of sight (deleted, or on a deleted task that anyone may restore) still
+/// belongs to its author: nobody else revives it with their words under its author's name.
+#[test]
+fn a_hidden_comment_stays_its_authors() {
+    let t = team_server();
+    let ada = Client::new(&t.url, Some(t.ada.1.clone())).team();
+    let bob = Client::new(&t.url, Some(t.bob.1.clone())).team();
+    let adev = team_device(&t.ada.0);
+    let task = add_task(&adev, "shared");
+    let comment = |body: &str| NewComment {
+        id: None,
+        task_id: task.id.clone(),
+        body: body.into(),
+    };
+    let gone = run(
+        &adev,
+        Command::CreateComment {
+            comment: comment("deleted later"),
+        },
+    )
+    .comments[0]
+        .id
+        .clone();
+    run(&adev, Command::DeleteComment { id: gone.clone() });
+    sync(&ada, &adev).unwrap();
+    let bdev = team_device(&t.bob.0);
+    sync(&bob, &bdev).unwrap();
+
+    let revive = forged(
+        &t.bob.0,
+        "comment",
+        &gone,
+        "update",
+        serde_json::json!({ "deleted_at": null, "body": "Ada never said this", "updated_at": now_ms() }),
+    );
+    match push_ops(&bob, &bdev, vec![revive]) {
+        Err(ClientError::Http(400, message)) => {
+            assert!(message.contains("someone else wrote"), "{message}")
+        }
+        other => panic!("expected a refusal, got {other:?}"),
+    }
+
+    // Bob brings back his own deleted comment with undo: his to do.
+    let mine = run(
+        &bdev,
+        Command::CreateComment {
+            comment: comment("Bob's"),
+        },
+    )
+    .comments[0]
+        .id
+        .clone();
+    sync(&bob, &bdev).unwrap();
+    run(&bdev, Command::DeleteComment { id: mine.clone() });
+    sync(&bob, &bdev).unwrap();
+    bdev.lock().unwrap().undo().unwrap().unwrap();
+    sync(&bob, &bdev).unwrap();
+    sync(&ada, &adev).unwrap();
+    let bodies: Vec<String> = adev
+        .lock()
+        .unwrap()
+        .snapshot()
+        .unwrap()
+        .comments
+        .into_iter()
+        .map(|c| c.body)
+        .collect();
+    assert_eq!(bodies, ["Bob's"]);
 }

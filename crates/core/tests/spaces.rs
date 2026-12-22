@@ -1796,3 +1796,300 @@ fn a_template_is_copied_in_its_space() {
     let copied = s.board_elements(&copy.id).unwrap().elements;
     assert_eq!(copied[0].ref_id.as_ref(), Some(&theirs.id));
 }
+
+#[test]
+fn a_refused_undo_keeps_both_spaces_histories_in_step() {
+    let (mut personal, mut team, mut history) = (
+        Store::open_in_memory().unwrap(),
+        as_member(Store::open_in_memory().unwrap()),
+        SpacesHistory::default(),
+    );
+    let mut run = |personal: &mut Store, team: &mut Store, commands, space| {
+        Spaces::borrowed(personal, Some(team), &mut history)
+            .execute(commands, space)
+            .unwrap()
+    };
+    let new_task = |title: &str, project_id: Option<&str>| Command::CreateTask {
+        task: NewTask {
+            title: title.into(),
+            project_id: project_id.map(Into::into),
+            ..NewTask::default()
+        },
+    };
+    let a = run(&mut personal, &mut team, vec![new_task("A", None)], None)
+        .tasks
+        .remove(0);
+    let b = run(&mut personal, &mut team, vec![new_task("B", None)], None)
+        .tasks
+        .remove(0);
+    let deps = |id: &str, on: Vec<String>| Command::UpdateTask {
+        id: id.into(),
+        changes: vec![TaskChange::DependencyIds(on)],
+    };
+    run(
+        &mut personal,
+        &mut team,
+        vec![deps(&b.id, vec![a.id.clone()])],
+        None,
+    );
+    run(&mut personal, &mut team, vec![new_task("Mine", None)], None);
+    let project = NewProject {
+        name: "Platform".into(),
+        ..NewProject::default()
+    };
+    let p = run(
+        &mut personal,
+        &mut team,
+        vec![Command::CreateProject { project }],
+        Some(Space::Team),
+    )
+    .projects
+    .remove(0);
+    run(
+        &mut personal,
+        &mut team,
+        vec![new_task("Ship", Some(&p.id))],
+        None,
+    );
+    // B no longer waits on A; then another device makes A wait on B.
+    run(&mut personal, &mut team, vec![deps(&b.id, vec![])], None);
+    let mut op = personal.ops_after(0, 1000).unwrap().ops.pop().unwrap();
+    let wall: i64 = op.hlc[..13].parse().unwrap();
+    op.op_id = new_id();
+    op.batch_id = Some(new_id());
+    op.device_id = new_id();
+    op.hlc = format!("{:013}-00000-other", wall + 1_000);
+    op.entity_id = a.id.clone();
+    // Stored as a JSON string, as the command writes it.
+    let on_b = serde_json::to_string(&[&b.id]).unwrap();
+    op.patch = serde_json::json!({ "dependency_ids": on_b })
+        .as_object()
+        .unwrap()
+        .clone();
+    personal.apply_remote(vec![op], None).unwrap();
+
+    let mut spaces = Spaces::borrowed(&mut personal, Some(&mut team), &mut history);
+    assert!(
+        spaces.undo().is_err(),
+        "putting B → A back would close a circle"
+    );
+    let titles_now =
+        |s: &Spaces<&mut Store, &mut Store, &mut SpacesHistory>| titles(&s.snapshot().unwrap());
+    spaces.undo().unwrap().expect("the team task");
+    assert_eq!(titles_now(&spaces), ["A", "B", "Mine"]);
+    spaces.undo().unwrap().expect("the team project");
+    spaces.undo().unwrap().expect("the personal task");
+    assert_eq!(titles_now(&spaces), ["A", "B"]);
+}
+
+#[test]
+fn a_refused_part_of_a_mixed_action_keeps_the_rest_undoable() {
+    let (mut personal, mut team, mut history) = (
+        Store::open_in_memory().unwrap(),
+        as_member(Store::open_in_memory().unwrap()),
+        SpacesHistory::default(),
+    );
+    let mut run = |personal: &mut Store, team: &mut Store, commands, space| {
+        Spaces::borrowed(personal, Some(team), &mut history)
+            .execute(commands, space)
+            .unwrap()
+    };
+    let new_task = |title: &str, project_id: Option<&str>| Command::CreateTask {
+        task: NewTask {
+            title: title.into(),
+            project_id: project_id.map(Into::into),
+            ..NewTask::default()
+        },
+    };
+    let a = run(&mut personal, &mut team, vec![new_task("A", None)], None)
+        .tasks
+        .remove(0);
+    let b = run(&mut personal, &mut team, vec![new_task("B", None)], None)
+        .tasks
+        .remove(0);
+    let deps = |id: &str, on: Vec<String>| Command::UpdateTask {
+        id: id.into(),
+        changes: vec![TaskChange::DependencyIds(on)],
+    };
+    run(
+        &mut personal,
+        &mut team,
+        vec![deps(&b.id, vec![a.id.clone()])],
+        None,
+    );
+    let project = NewProject {
+        name: "Platform".into(),
+        ..NewProject::default()
+    };
+    let p = run(
+        &mut personal,
+        &mut team,
+        vec![Command::CreateProject { project }],
+        Some(Space::Team),
+    )
+    .projects
+    .remove(0);
+    let ship = run(
+        &mut personal,
+        &mut team,
+        vec![new_task("Ship", Some(&p.id))],
+        None,
+    )
+    .tasks
+    .remove(0);
+    // One action over both spaces: B stops waiting on A, the team task is renamed.
+    let rename = Command::UpdateTask {
+        id: ship.id.clone(),
+        changes: vec![TaskChange::Title("Shipped".into())],
+    };
+    run(
+        &mut personal,
+        &mut team,
+        vec![deps(&b.id, vec![]), rename],
+        None,
+    );
+    // Another device makes A wait on B: putting B → A back would close a circle.
+    let mut op = personal.ops_after(0, 1000).unwrap().ops.pop().unwrap();
+    let wall: i64 = op.hlc[..13].parse().unwrap();
+    op.op_id = new_id();
+    op.batch_id = Some(new_id());
+    op.device_id = new_id();
+    op.hlc = format!("{:013}-00000-other", wall + 1_000);
+    op.entity_id = a.id.clone();
+    let on_b = serde_json::to_string(&[&b.id]).unwrap();
+    op.patch = serde_json::json!({ "dependency_ids": on_b })
+        .as_object()
+        .unwrap()
+        .clone();
+    personal.apply_remote(vec![op], None).unwrap();
+
+    let mut spaces = Spaces::borrowed(&mut personal, Some(&mut team), &mut history);
+    let title = |s: &Spaces<&mut Store, &mut Store, &mut SpacesHistory>| {
+        s.team().unwrap().task(&ship.id).unwrap().title
+    };
+    assert!(spaces.undo().is_err());
+    assert_eq!(
+        title(&spaces),
+        "Shipped",
+        "nothing of the action half-undone"
+    );
+    // The team's part is still there to undo, then the team task itself.
+    spaces.undo().unwrap().expect("the rename");
+    assert_eq!(title(&spaces), "Ship");
+    spaces.redo().unwrap().expect("the rename again");
+    assert_eq!(title(&spaces), "Shipped");
+    // Every step left lines up with its store: undoing them all undoes everything.
+    while spaces.undo().unwrap().is_some() {}
+    assert!(spaces.team_snapshot().unwrap().unwrap().projects.is_empty());
+    assert!(spaces.snapshot().unwrap().tasks.is_empty());
+}
+
+#[test]
+fn a_refused_team_part_puts_back_the_personal_part() {
+    let (mut personal, mut team, mut history) = (
+        Store::open_in_memory().unwrap(),
+        as_member(Store::open_in_memory().unwrap()),
+        SpacesHistory::default(),
+    );
+    let mut run = |personal: &mut Store, team: &mut Store, commands, space| {
+        Spaces::borrowed(personal, Some(team), &mut history)
+            .execute(commands, space)
+            .unwrap()
+    };
+    let new_task = |title: &str, project_id: Option<&str>| Command::CreateTask {
+        task: NewTask {
+            title: title.into(),
+            project_id: project_id.map(Into::into),
+            ..NewTask::default()
+        },
+    };
+    let project = NewProject {
+        name: "Platform".into(),
+        ..NewProject::default()
+    };
+    let p = run(
+        &mut personal,
+        &mut team,
+        vec![Command::CreateProject { project }],
+        Some(Space::Team),
+    )
+    .projects
+    .remove(0);
+    let a = run(
+        &mut personal,
+        &mut team,
+        vec![new_task("A", Some(&p.id))],
+        None,
+    )
+    .tasks
+    .remove(0);
+    let b = run(
+        &mut personal,
+        &mut team,
+        vec![new_task("B", Some(&p.id))],
+        None,
+    )
+    .tasks
+    .remove(0);
+    let mine = run(&mut personal, &mut team, vec![new_task("Mine", None)], None)
+        .tasks
+        .remove(0);
+    let deps = |id: &str, on: Vec<String>| Command::UpdateTask {
+        id: id.into(),
+        changes: vec![TaskChange::DependencyIds(on)],
+    };
+    run(
+        &mut personal,
+        &mut team,
+        vec![deps(&b.id, vec![a.id.clone()])],
+        None,
+    );
+    let rename = Command::UpdateTask {
+        id: mine.id.clone(),
+        changes: vec![TaskChange::Title("Mine, renamed".into())],
+    };
+    run(
+        &mut personal,
+        &mut team,
+        vec![rename, deps(&b.id, vec![])],
+        None,
+    );
+    // A teammate makes A wait on B.
+    let mut op = team.ops_after(0, 1000).unwrap().ops.pop().unwrap();
+    let wall: i64 = op.hlc[..13].parse().unwrap();
+    op.op_id = new_id();
+    op.batch_id = Some(new_id());
+    op.device_id = new_id();
+    op.author_id = Some(new_id());
+    op.hlc = format!("{:013}-00000-other", wall + 1_000);
+    op.entity_id = a.id.clone();
+    let on_b = serde_json::to_string(&[&b.id]).unwrap();
+    op.patch = serde_json::json!({ "dependency_ids": on_b })
+        .as_object()
+        .unwrap()
+        .clone();
+    team.apply_remote(vec![op], None).unwrap();
+
+    let mut spaces = Spaces::borrowed(&mut personal, Some(&mut team), &mut history);
+    let title = |s: &Spaces<&mut Store, &mut Store, &mut SpacesHistory>| {
+        s.snapshot()
+            .unwrap()
+            .tasks
+            .iter()
+            .find(|t| t.id == mine.id)
+            .unwrap()
+            .title
+            .clone()
+    };
+    assert!(spaces.undo().is_err());
+    assert_eq!(
+        title(&spaces),
+        "Mine, renamed",
+        "nothing of the action half-undone"
+    );
+    spaces.undo().unwrap().expect("the rename");
+    assert_eq!(title(&spaces), "Mine");
+    while spaces.undo().unwrap().is_some() {}
+    assert!(spaces.team_snapshot().unwrap().unwrap().projects.is_empty());
+    assert!(spaces.snapshot().unwrap().tasks.is_empty());
+}

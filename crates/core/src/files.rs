@@ -72,6 +72,20 @@ pub fn image_mime(bytes: &[u8]) -> Option<&'static str> {
     }
 }
 
+/// The SHA-256 of a file's content, read in chunks.
+fn hash_of(path: &Path) -> Result<String> {
+    let mut file = File::open(path)?;
+    let mut hasher = Sha256::new();
+    let mut buf = vec![0; 64 * 1024];
+    loop {
+        let n = file.read(&mut buf)?;
+        if n == 0 {
+            return Ok(hex(&hasher.finalize()));
+        }
+        hasher.update(&buf[..n]);
+    }
+}
+
 fn hex(bytes: &[u8]) -> String {
     use std::fmt::Write as _;
     bytes.iter().fold(String::with_capacity(64), |mut out, b| {
@@ -277,14 +291,16 @@ impl FileStore {
             if self.contains(&hash) {
                 continue;
             }
-            let stored = self.put_file(source.dir.join(&hash))?;
-            if stored.hash != hash {
-                let _ = std::fs::remove_file(self.dir.join(&stored.hash));
+            // Checked before storing: its content may be a file this store already holds,
+            // which removing a bad copy afterwards would take away.
+            let path = source.dir.join(&hash);
+            if hash_of(&path)? != hash {
                 return Err(Error::invalid(format!(
                     "attachment {hash} in {} is damaged (its content does not match)",
                     source.dir.display()
                 )));
             }
+            self.put_file(&path)?;
             added += 1;
         }
         Ok(added)
@@ -434,6 +450,12 @@ mod tests {
         std::fs::write(bad.join("0".repeat(64)), b"not that").unwrap();
         assert!(other.import_from(&bad).is_err());
         assert!(!other.contains(&"0".repeat(64)));
+
+        // Even when its content is a file already stored: that one stays.
+        let copy = temp_dir("copy-of-a");
+        std::fs::write(copy.join("1".repeat(64)), b"a").unwrap();
+        assert!(other.import_from(&copy).is_err());
+        assert!(other.contains(&a.hash), "the stored file was removed");
     }
 
     #[test]

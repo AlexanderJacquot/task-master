@@ -17,6 +17,7 @@ import { LineagePage, SavedLineagePage } from "./features/lineage/LineagePage";
 import { MetricsPage } from "./features/metrics/MetricsPage";
 import { NotePage } from "./features/notes/NotePage";
 import { EpicPage } from "./features/organize/EpicPage";
+import { EpicsPage } from "./features/organize/EpicsPage";
 import { ProjectPage } from "./features/organize/ProjectPage";
 import { TagMenu } from "./features/organize/TagMenu";
 import { RoadmapPage, SavedRoadmapPage } from "./features/roadmap/RoadmapPage";
@@ -217,6 +218,12 @@ const projectRoute = createRoute({
   },
 });
 
+const epicsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "epics",
+  component: EpicsPage,
+});
+
 const epicRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "epic/$epicId",
@@ -319,6 +326,7 @@ const routeTree = rootRoute.addChildren([
   boardRoute,
   allRoute,
   projectRoute,
+  epicsRoute,
   epicRoute,
   tagRoute,
   savedViewRoute,

@@ -460,6 +460,7 @@ impl TaskServer {
                         .into(),
                 );
             }
+            self.check_may_read(path)?;
             let name = std::path::Path::new(path)
                 .file_name()
                 .map(|n| n.to_string_lossy().into_owned());

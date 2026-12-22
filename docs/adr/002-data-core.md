@@ -66,3 +66,23 @@ the UI can write optimistically. Timestamps cross IPC as TS `number`
 - Undo, redo, activity history and sync all read from the same `ops` rows.
 - Undo of an old batch after later edits applies field values last-writer-wins. Undoing a
   tag deletion fails if a live tag has taken its name meanwhile; acceptable for now.
+
+## Amendment (2026-12-21): undo repairs, or is refused
+
+The stress test and audit (progress.md) found undo, redo and "revert this change" could
+leave states the commands never allow: a parent, project or dependency cycle, a task in a
+deleted project or under a deleted parent, `completed_at` out of step with the status.
+Undo, redo and revert now go through one path, `history::replay`:
+
+- It applies the inverses as before, then refuses the whole batch with `Error::Invalid`
+  when live tasks' dependencies would form a cycle ("this cannot be undone any more").
+- Otherwise it runs the sync repair (`sync::repair`) in the same transaction: a parent
+  cycle is broken, a task whose container is gone moves to the top level or the Inbox, and
+  `completed_at` follows the status. These repairs are part of the undo batch, so redo
+  reverses them too.
+- A refused undo or redo drops its entry from the history; otherwise every later undo would
+  stop on it. The spaces' shared history (ADR 033) pops its entry before it asks the store,
+  so both histories stay in step (`a_refused_undo_keeps_both_spaces_histories_in_step`).
+
+An undo may therefore change rows it did not originally write (a repair). It may also be
+refused where it used to apply.

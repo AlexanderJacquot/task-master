@@ -149,6 +149,10 @@ Scopes: `openid profile groups offline_access`; grant types `authorization_code`
 when `TM_OIDC_ALLOWED_GROUPS` is set, `groups` from the **ID token**. Some providers
 leave those claims out of the ID token by default; add them.
 
+On a team server (`TM_TEAM`), signing in makes you a member: the user of that name, or a new
+one at the first sign-in. Limit who may join with `TM_OIDC_ALLOWED_GROUPS`. Someone removed
+with `user remove` cannot sign back in under the same name.
+
 Example for Authelia, under `identity_providers.oidc`:
 
 ```yaml
@@ -283,7 +287,8 @@ What stays where:
 - `/data/spaces/team/` holds the team's database and attachments.
 - `/data/spaces/user-<id>/` holds each member's personal space.
 - `/data/tasks.sqlite` stays the server's own space: tokens made without `--user` (a
-  dashboard, the remote MCP endpoint, the calendar runner) use it.
+  dashboard, the remote MCP endpoint, the calendar runner) use it. Members' tokens are
+  refused on its calendar and roadmap routes (ADR 033).
 
 The nightly backup copies every space to `/data/backups/spaces/<name>/` (and to S3 when it
 is configured).
@@ -375,7 +380,11 @@ are refreshed when changing runners. Server day-boundary calculations use UTC.
   (`docs/backups.md`) can stay on until the server's backups have run for a while.
 - **Restore the server:** stop the container, copy a backup over
   `/data/tasks.sqlite`, then start it. Devices that synced past that point push their
-  newer ops again, so the server catches up by itself.
+  newer ops again, so the server catches up by itself. A device notices even when others
+  already pushed past where it last pulled: the server's op there is not the one it
+  remembers. On a team server, any member's device sends again what it pulled from its
+  teammates too, so the server recovers even if a teammate's device never comes back.
+  Deletes stay deleted.
 - **Lose the server entirely:** start an empty one. Each desktop notices on its next sync
   that the server is behind it and sends all its changes again. The server ignores what
   it already has.

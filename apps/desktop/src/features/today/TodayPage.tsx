@@ -5,7 +5,7 @@ import { planCandidates } from "../../lib/planDay";
 import { updateTask } from "../../store/actions";
 import { useStoreState, useTaskStore } from "../../store/context";
 import { ProjectMark } from "../organize/ProjectMark";
-import { HeaderButton, ViewPage } from "../shell/ViewPage";
+import { HeaderButton, MENUS_AND_DIALOGS, ViewPage } from "../shell/ViewPage";
 
 function isEditable(target: EventTarget | null): boolean {
   return (
@@ -15,7 +15,7 @@ function isEditable(target: EventTarget | null): boolean {
 }
 
 /** Suggestions to pick for today; `1`–`9` adds one, as does its button. */
-function PlanMyDay({ onClose }: { onClose(): void }) {
+export function PlanMyDay({ onClose }: { onClose(): void }) {
   const store = useTaskStore();
   const tasks = useStoreState((s) => s.tasks);
   const statuses = useStoreState((s) => s.statuses);
@@ -34,6 +34,8 @@ function PlanMyDay({ onClose }: { onClose(): void }) {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (isEditable(e.target) || e.ctrlKey || e.metaKey || e.altKey) return;
+      // A digit in an open menu, list or dialog is for it (type-ahead, its own keys).
+      if (e.target instanceof Element && e.target.closest(MENUS_AND_DIALOGS)) return;
       const n = Number(e.key);
       const pick = Number.isInteger(n) && n >= 1 ? candidates[n - 1] : undefined;
       if (!pick) return;

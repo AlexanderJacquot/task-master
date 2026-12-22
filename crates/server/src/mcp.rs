@@ -129,9 +129,18 @@ async fn refusal(state: Arc<AppState>, headers: &HeaderMap) -> Option<Response> 
         return Some(challenge(&state, None, "this server needs a token"));
     };
     if token.starts_with("tm_") {
-        return match state.tokens.check(&token) {
-            Some(scope) if scope.allows(Scope::ApiWrite) => None,
-            Some(scope) => Some(refuse(
+        return match state.tokens.grant(&token) {
+            // The tools serve the server's own space, which team members do not reach
+            // (ADR 033): their tokens are for their own space and the team's.
+            Some(grant) if crate::team_member(&state, Some(grant.clone())).is_some() => {
+                Some(refuse(
+                    StatusCode::FORBIDDEN,
+                    "MCP serves the server's own space, which team members do not reach",
+                    None,
+                ))
+            }
+            Some(grant) if grant.scope.allows(Scope::ApiWrite) => None,
+            Some(crate::auth::Grant { scope, .. }) => Some(refuse(
                 StatusCode::FORBIDDEN,
                 &format!(
                     "a {} token cannot use MCP; it needs api:write",

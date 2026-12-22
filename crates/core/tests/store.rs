@@ -1866,9 +1866,17 @@ fn bad_imports_change_nothing() {
     tasks[0]["project_id"] = serde_json::json!(new_id());
     assert!(invalid(s.import(&broken)).contains("broken reference"));
 
-    let mut unknown = good;
+    let mut unknown = good.clone();
     unknown.tables["tags"][0]["evil"] = serde_json::json!("x");
     assert!(invalid(s.import(&unknown)).contains("unknown column"));
+
+    // A table left out (a truncated or hand-made file) would empty it.
+    let mut partial = good.clone();
+    partial.tables.remove("tasks");
+    assert!(invalid(s.import(&partial)).contains("'tasks'"));
+    let mut empty = good;
+    empty.tables.clear();
+    assert!(s.import(&empty).is_err());
 
     assert_eq!(s.snapshot().unwrap(), before);
 }
@@ -2076,4 +2084,32 @@ fn a_board_view_swimlaned_by_assignee_roundtrips() {
         },
     );
     assert_eq!(created.views[0].spec.swimlane, Swimlane::Assignee);
+}
+
+#[test]
+fn checkpoint_empties_the_write_ahead_log() {
+    let dir = std::env::temp_dir().join(format!("tm-checkpoint-{}", new_id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("tasks.sqlite");
+    let mut s = Store::open(&path).unwrap();
+    add_task(&mut s, new_task("Written before suspend"));
+    let wal = dir.join("tasks.sqlite-wal");
+    assert!(std::fs::metadata(&wal).unwrap().len() > 0);
+
+    assert!(s.checkpoint().unwrap());
+    assert_eq!(std::fs::metadata(&wal).unwrap().len(), 0);
+    // The database file alone holds the task: a copy without the log still has it.
+    drop(s);
+    let copy = dir.join("copy.sqlite");
+    std::fs::copy(&path, &copy).unwrap();
+    let titles: Vec<String> = Store::open(&copy)
+        .unwrap()
+        .snapshot()
+        .unwrap()
+        .tasks
+        .into_iter()
+        .map(|t| t.title)
+        .collect();
+    assert_eq!(titles, ["Written before suspend"]);
+    std::fs::remove_dir_all(&dir).unwrap();
 }

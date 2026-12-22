@@ -107,7 +107,7 @@ function setMember(set: ReadonlySet<string>, id: string, member: boolean): Reado
 }
 
 /** Keys pressed inside these belong to them (Esc closes the menu, not the selection). */
-const MENUS_AND_DIALOGS = "[role=menu],[role=listbox],[role=dialog]";
+export const MENUS_AND_DIALOGS = "[role=menu],[role=listbox],[role=dialog]";
 
 const SWIMLANES: Array<{ value: Swimlane; label: string }> = [
   { value: "none", label: "No swimlanes" },
@@ -591,7 +591,7 @@ function ViewBody({
     <div className="flex min-h-0 flex-1">
       <div className="relative flex min-w-0 flex-1 flex-col">
         <header className="flex flex-wrap items-end gap-x-4 gap-y-3 px-10 pt-7 pb-4">
-          <div className="min-w-0 flex-1">
+          <div className="min-w-[min(16rem,100%)] flex-1">
             {eyebrow && <div className="mb-0.5 text-[13px] text-ink-3">{eyebrow}</div>}
             <h1 className="flex min-w-0 items-center gap-3 font-display text-[34px] leading-tight font-normal tracking-wide">
               <TitleCrest />

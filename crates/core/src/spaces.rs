@@ -392,9 +392,15 @@ where
         };
         let mut done = Vec::new();
         let mut parts = Vec::new();
-        for space in action.iter().rev() {
+        for (at, space) in action.iter().enumerate().rev() {
             let store = self.store_mut(*space)?;
-            let changes = if undo { store.undo()? } else { store.redo()? };
+            let changes = match if undo { store.undo() } else { store.redo() } {
+                Ok(changes) => changes,
+                Err(e) => {
+                    self.restore_after(undo, &action, at, &parts, &e);
+                    return Err(e);
+                }
+            };
             let changes = changes.map(|c| {
                 if *space == Space::Team {
                     mark_team(c)
@@ -416,6 +422,47 @@ where
             self.hist_mut().undo.push(parts);
         }
         self.present(merge(done)).map(Some)
+    }
+
+    /// After the part `action[failed]` could not be undone (or redone): puts back the
+    /// parts already done, so nothing of the action half-applies, and keeps on the stack
+    /// every space whose store still holds its part: those not reached yet, those put back,
+    /// and the failed one unless its store dropped it (a refusal, [`Error::Invalid`]).
+    /// Otherwise the team's part of a refused action would lose its redo, or stay in its
+    /// store's history with no entry here.
+    fn restore_after(
+        &mut self,
+        undo: bool,
+        action: &[Space],
+        failed: usize,
+        done: &[Space],
+        error: &Error,
+    ) {
+        let mut kept: Vec<Space> = action[..failed].to_vec();
+        for space in done.iter().rev() {
+            let Ok(store) = self.store_mut(*space) else {
+                continue;
+            };
+            match if undo { store.redo() } else { store.undo() } {
+                Ok(_) => kept.push(*space),
+                Err(e) => eprintln!("cannot put back the {space:?} part of a step: {e}"),
+            }
+        }
+        if !matches!(error, Error::Invalid(_)) {
+            kept.push(action[failed]);
+        }
+        let kept: Vec<Space> = action
+            .iter()
+            .copied()
+            .filter(|s| kept.contains(s))
+            .collect();
+        if !kept.is_empty() {
+            if undo {
+                self.hist_mut().undo.push(kept);
+            } else {
+                self.hist_mut().redo.push(kept);
+            }
+        }
     }
 
     fn record(&mut self, parts: &[(Space, &Changes)]) {

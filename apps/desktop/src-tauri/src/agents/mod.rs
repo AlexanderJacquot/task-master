@@ -598,6 +598,33 @@ fn runtime_path(path: &Path, runtime: AgentRuntime) -> Result<String, String> {
     }
 }
 
+/// Windows: starts `launch` in a console window of its own. A bare program name that is
+/// not found as an `.exe` is tried as `.cmd` (an npm install of the CLI), which the
+/// standard library runs with its batch-file quoting, refusing arguments it cannot quote.
+fn in_console(launch: &launch::Launch) -> std::io::Result<std::process::Child> {
+    let spawn = |launch: &launch::Launch| {
+        let mut p = process(launch);
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NEW_CONSOLE: u32 = 0x0000_0010;
+            p.creation_flags(CREATE_NEW_CONSOLE);
+        }
+        p.stdin(Stdio::null()).spawn()
+    };
+    match spawn(launch) {
+        Err(e)
+            if e.kind() == std::io::ErrorKind::NotFound
+                && std::path::Path::new(&launch.program).extension().is_none() =>
+        {
+            let mut batch = launch.clone();
+            batch.program.push_str(".cmd");
+            spawn(&batch)
+        }
+        started => started,
+    }
+}
+
 /// Hides the console window a child would open on Windows.
 fn hidden(process: &mut Process) -> &mut Process {
     #[cfg(windows)]
@@ -1535,9 +1562,7 @@ pub fn agent_open_terminal(
                 &resume,
                 pid_path.as_deref(),
             );
-            hidden(&mut process(&fallback))
-                .spawn()
-                .map_err(|e| internal(format!("cannot open a terminal: {e}")))?
+            in_console(&fallback).map_err(|e| internal(format!("cannot open a terminal: {e}")))?
         }
         Err(e) => {
             return Err(internal(format!(

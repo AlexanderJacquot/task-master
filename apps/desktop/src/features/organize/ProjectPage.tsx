@@ -20,6 +20,7 @@ import {
   Select,
 } from "../../components/ui";
 import { boardsOf } from "../../lib/boards";
+import { epicStats } from "../../lib/epics";
 import { meetingsLinkedTo } from "../../lib/meetings";
 import { notesForProject } from "../../lib/notes";
 import type { Project } from "../../lib/types";
@@ -33,6 +34,7 @@ import { MeetingsSection } from "../scribe/MeetingsSection";
 import { EditableTitle } from "../shell/EditableTitle";
 import { ViewPage } from "../shell/ViewPage";
 import { NewEpicButton } from "./NewEpic";
+import { ProjectEpics, projectEpics } from "./ProjectEpics";
 import { PROJECT_ENGRAVINGS, ProjectMark } from "./ProjectMark";
 import { PROJECT_COLORS } from "./projectColors";
 
@@ -131,9 +133,18 @@ function ProjectTopRow({ project }: { project: Project }) {
   const notes = useStoreState((s) => s.notes);
   const projects = useStoreState((s) => s.projects);
   const meetings = useStoreState((s) => s.meetings);
+  const statuses = useStoreState((s) => s.statuses);
   const owner = useMemo(() => ({ project: project.id }), [project.id]);
   const [collapsed, setCollapsed] = useState(() => loadTopCollapsed(project.id));
 
+  const epicCount = useMemo(() => {
+    const stats = epicStats(
+      Object.values(tasks),
+      Object.fromEntries(statuses.map((s) => [s.id, s])),
+    );
+    const { home, visiting } = projectEpics(project, Object.values(epics), stats);
+    return home.length + visiting.length;
+  }, [epics, tasks, statuses, project]);
   const boardCount = useMemo(
     () => boardsOf(Object.values(boards), owner, epics, tasks).length,
     [boards, owner, epics, tasks],
@@ -148,9 +159,10 @@ function ProjectTopRow({ project }: { project: Project }) {
     [meetings, project.id],
   );
 
-  if (boardCount === 0 && noteCount === 0 && meetingCount === 0) return null;
+  if (epicCount === 0 && boardCount === 0 && noteCount === 0 && meetingCount === 0) return null;
 
   const summary = [
+    epicCount > 0 ? `Epics (${epicCount})` : null,
     boardCount > 0 ? `Boards (${boardCount})` : null,
     noteCount > 0 ? `Notes (${noteCount})` : null,
     meetingCount > 0 ? `Meetings (${meetingCount})` : null,
@@ -177,6 +189,7 @@ function ProjectTopRow({ project }: { project: Project }) {
       </button>
       {!collapsed && (
         <div className="flex flex-col gap-2 pt-1">
+          <ProjectEpics project={project} />
           <BoardsSection owner={owner} title={project.name} />
           <ProjectNotes project={project} />
           <MeetingsSection link={{ project: project.id }} page={false} limit={3} />

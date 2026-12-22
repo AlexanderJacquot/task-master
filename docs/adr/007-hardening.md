@@ -64,4 +64,18 @@ the user creates a GitHub repo and a Forgejo push mirror (docs/release.md). Unsi
 - Purging soft-deleted rows after 30 days is deferred to the sync work: it would break
   undo of older ops.
 - Remote retention is up to the bucket (Garage lifecycle rules) or manual cleanup.
-- The secret key sits in a user-only file until an OS keychain integration is added.
+- The secret key sits in a user-only file until an OS keychain integration is added (done:
+  see the amendment below).
+
+## Amendment (2026-12-22): secrets in the OS keychain
+
+`config.json` no longer holds secrets. The backup bucket's secret key, the Google OAuth
+client secret and refresh token, and the sync server token are kept in the OS keychain
+through the `keyring` crate, already used for CalDAV and Jira (ADR 037, ADR 049), under
+`config:<hash of the file's path>:<key>`. `AppConfig::save` moves them there and writes the
+file without them; `load` fills them back in, so the rest of the app is unchanged. A file
+written by an older version gives its secrets up on the first start.
+
+Unlike CalDAV, there is a fallback: where the keychain refuses (Linux without a Secret
+Service), the secret stays in the 0600 file as before, so sync and backups keep working.
+An entry that cannot be read at start (a locked keyring) is never deleted by a later save.

@@ -72,23 +72,7 @@ pub fn default_jira_minutes() -> u32 {
     15
 }
 
-/// The sync server this device syncs with (ADR 015, docs/server.md).
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct SyncAccount {
-    /// e.g. `https://tasks.example.org`.
-    pub url: String,
-    /// The server's token for this device (pasted, or from the OIDC sign-in). `None` for
-    /// a server that asks for none.
-    #[serde(default)]
-    pub token: Option<String>,
-    /// Shown in the server's `token list`.
-    #[serde(default)]
-    pub device_name: String,
-    /// The first sync chose how to combine this device's data with the server's; syncing
-    /// runs only once this is set.
-    #[serde(default)]
-    pub joined: bool,
-}
+pub use taskmaster_client::engine::SyncAccount;
 
 /// How this device runs agents for agent sessions (ADR 017, ADR 052).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
@@ -342,31 +326,277 @@ pub struct AppConfig {
 }
 
 impl AppConfig {
-    /// A missing or unreadable file gives the defaults (and is reported on stderr).
+    /// A missing file gives the defaults. A file that does not parse whole (a newer
+    /// version's setting, a hand-edit typo) keeps every section that still parses, so the
+    /// data folder, sync account and the rest survive one bad value; the file itself is
+    /// copied aside first, since the next save rewrites it.
     pub fn load(path: &Path) -> Self {
-        match std::fs::read_to_string(path) {
-            Ok(text) => serde_json::from_str(&text).unwrap_or_else(|err| {
-                eprintln!("ignoring unreadable {}: {err}", path.display());
-                Self::default()
-            }),
-            Err(_) => Self::default(),
+        Self::load_with(path, vault())
+    }
+
+    /// Reads the file, then fills each secret it leaves blank from `vault`. Secrets still in
+    /// the file (written before they moved to the keychain, or while it was unavailable)
+    /// move there now.
+    fn load_with(path: &Path, vault: &dyn Vault) -> Self {
+        let mut config = Self::read(path);
+        let mut in_file = false;
+        for key in SECRETS {
+            let name = entry_name(path, key);
+            let Some(mut slot) = slot(&mut config, key) else {
+                continue;
+            };
+            if slot.get().is_some() {
+                in_file = true;
+                continue;
+            }
+            match vault.get(&name) {
+                Ok(Some(secret)) => slot.put(secret),
+                Ok(None) => {}
+                Err(e) => {
+                    // Locked or missing keychain: run without it, and never delete it on
+                    // the next save, which would lose it for good.
+                    eprintln!("{key}: {e}");
+                    unreadable().insert(name);
+                }
+            }
+        }
+        if in_file && let Err(e) = config.save_with(path, vault) {
+            eprintln!("cannot move secrets out of {}: {e}", path.display());
+        }
+        config
+    }
+
+    fn read(path: &Path) -> Self {
+        let Ok(text) = std::fs::read_to_string(path) else {
+            return Self::default();
+        };
+        match serde_json::from_str(&text) {
+            Ok(config) => config,
+            Err(err) => {
+                let aside =
+                    path.with_extension(format!("json.unreadable-{}", taskmaster_core::now_ms()));
+                let _ = std::fs::copy(path, &aside);
+                eprintln!(
+                    "{} does not parse ({err}); kept the sections that do, copy in {}",
+                    path.display(),
+                    aside.display()
+                );
+                Self::salvage(&text)
+            }
         }
     }
 
-    /// Written atomically, and only readable by the user (it holds secrets and tokens).
+    /// The defaults, with each top-level section of `text` that parses on its own.
+    fn salvage(text: &str) -> Self {
+        let Ok(serde_json::Value::Object(sections)) = serde_json::from_str(text) else {
+            return Self::default();
+        };
+        let Ok(mut merged) = serde_json::to_value(Self::default()) else {
+            return Self::default();
+        };
+        for (key, value) in sections {
+            let before = merged.get(&key).cloned();
+            merged[&key] = value;
+            if serde_json::from_value::<Self>(merged.clone()).is_err() {
+                match before {
+                    Some(v) => merged[&key] = v,
+                    None => {
+                        if let Some(map) = merged.as_object_mut() {
+                            map.remove(&key);
+                        }
+                    }
+                }
+            }
+        }
+        serde_json::from_value(merged).unwrap_or_default()
+    }
+
+    /// Written atomically, and only readable by the user. Its secrets go to the OS
+    /// keychain; the file keeps one only where the keychain refused it.
     pub fn save(&self, path: &Path) -> std::io::Result<()> {
+        self.save_with(path, vault())
+    }
+
+    fn save_with(&self, path: &Path, vault: &dyn Vault) -> std::io::Result<()> {
+        let mut written = self.clone();
+        for key in SECRETS {
+            let name = entry_name(path, key);
+            match slot(&mut written, key).and_then(|mut s| s.take().map(|v| (s, v))) {
+                Some((mut slot, secret)) => match vault.set(&name, &secret) {
+                    Ok(()) => {
+                        unreadable().remove(&name);
+                    }
+                    Err(e) => {
+                        warn_once(&e);
+                        slot.put(secret);
+                    }
+                },
+                // Gone (disconnected, signed out): so is its entry, unless it could not be
+                // read at start and is only missing from memory.
+                None if unreadable().contains(&name) => {}
+                None => {
+                    let _ = vault.delete(&name);
+                }
+            }
+        }
+        written.write(path)
+    }
+
+    fn write(&self, path: &Path) -> std::io::Result<()> {
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir)?;
         }
         let tmp = path.with_extension("json.tmp");
-        std::fs::write(&tmp, serde_json::to_string_pretty(self)?)?;
+        let _ = std::fs::remove_file(&tmp);
+        let mut file = std::fs::OpenOptions::new();
+        file.write(true).create_new(true);
+        // Private from its creation, not after: there is no moment others may read it.
         #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600))?;
-        }
+        std::os::unix::fs::OpenOptionsExt::mode(&mut file, 0o600);
+        std::io::Write::write_all(
+            &mut file.open(&tmp)?,
+            serde_json::to_string_pretty(self)?.as_bytes(),
+        )?;
         std::fs::rename(tmp, path)
     }
+}
+
+// ---------------------------------------------------------------------------------------
+// Secrets in the OS keychain (ADR 007): the backup bucket's secret key, the Google OAuth
+// client secret and refresh token, and the sync server token. The rest of the app sees
+// them in `AppConfig` as before; only the file goes without.
+
+const SECRETS: [&str; 4] = [
+    "remote.secret_key",
+    "google.client_secret",
+    "google.refresh_token",
+    "sync.token",
+];
+
+/// Where secrets are kept: the OS keychain, or a stand-in in tests.
+trait Vault: Sync {
+    fn get(&self, name: &str) -> Result<Option<String>, String>;
+    fn set(&self, name: &str, secret: &str) -> Result<(), String>;
+    fn delete(&self, name: &str) -> Result<(), String>;
+}
+
+/// The OS keychain, remembering what it holds so a save that changes no secret (most do:
+/// a calendar status, a setting) does not write to it.
+#[cfg_attr(test, allow(dead_code))]
+struct Keychain(std::sync::Mutex<std::collections::HashMap<String, Option<String>>>);
+
+#[cfg_attr(test, allow(dead_code))]
+impl Keychain {
+    fn known(
+        &self,
+    ) -> std::sync::MutexGuard<'_, std::collections::HashMap<String, Option<String>>> {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+}
+
+impl Vault for Keychain {
+    fn get(&self, name: &str) -> Result<Option<String>, String> {
+        let secret = crate::keychain::get(name)?;
+        self.known().insert(name.to_owned(), secret.clone());
+        Ok(secret)
+    }
+    fn set(&self, name: &str, secret: &str) -> Result<(), String> {
+        if self.known().get(name) == Some(&Some(secret.to_owned())) {
+            return Ok(());
+        }
+        crate::keychain::set(name, secret)?;
+        self.known()
+            .insert(name.to_owned(), Some(secret.to_owned()));
+        Ok(())
+    }
+    fn delete(&self, name: &str) -> Result<(), String> {
+        if self.known().get(name) == Some(&None) {
+            return Ok(());
+        }
+        crate::keychain::delete(name)?;
+        self.known().insert(name.to_owned(), None);
+        Ok(())
+    }
+}
+
+/// The OS keychain; in unit tests, none (secrets stay in the file, as without a keychain),
+/// so tests never touch the real one.
+fn vault() -> &'static dyn Vault {
+    #[cfg(not(test))]
+    {
+        static KEYCHAIN: std::sync::LazyLock<Keychain> =
+            std::sync::LazyLock::new(|| Keychain(Default::default()));
+        &*KEYCHAIN
+    }
+    #[cfg(test)]
+    {
+        &tests::NoKeychain
+    }
+}
+
+/// Entries that failed to read at start: kept, not deleted, by later saves.
+fn unreadable() -> std::sync::MutexGuard<'static, std::collections::BTreeSet<String>> {
+    static SET: std::sync::Mutex<std::collections::BTreeSet<String>> =
+        std::sync::Mutex::new(std::collections::BTreeSet::new());
+    SET.lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+fn warn_once(error: &str) {
+    static WARNED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if !WARNED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+        eprintln!("secrets stay in the config file (readable by this user only): {error}");
+    }
+}
+
+/// `config:<file>:<key>`, the file named by a short hash of its path: a debug build's
+/// settings (`TASK_MASTER_CONFIG`) keep their own secrets.
+fn entry_name(path: &Path, key: &str) -> String {
+    use sha2::Digest;
+    let digest = sha2::Sha256::digest(path.to_string_lossy().as_bytes());
+    let file: String = digest[..4].iter().map(|b| format!("{b:02x}")).collect();
+    format!("config:{file}:{key}")
+}
+
+/// A secret field of the config, when its section is there.
+enum Slot<'a> {
+    Text(&'a mut String),
+    Optional(&'a mut Option<String>),
+}
+
+impl Slot<'_> {
+    fn get(&self) -> Option<&str> {
+        match self {
+            Slot::Text(s) => Some(s.as_str()),
+            Slot::Optional(s) => s.as_deref(),
+        }
+        .filter(|s| !s.is_empty())
+    }
+    fn take(&mut self) -> Option<String> {
+        let value = match self {
+            Slot::Text(s) => std::mem::take(*s),
+            Slot::Optional(s) => s.take().unwrap_or_default(),
+        };
+        (!value.is_empty()).then_some(value)
+    }
+    fn put(&mut self, value: String) {
+        match self {
+            Slot::Text(s) => **s = value,
+            Slot::Optional(s) => **s = Some(value),
+        }
+    }
+}
+
+fn slot<'a>(config: &'a mut AppConfig, key: &str) -> Option<Slot<'a>> {
+    Some(match key {
+        "remote.secret_key" => Slot::Text(&mut config.remote.as_mut()?.secret_key),
+        "google.client_secret" => Slot::Text(&mut config.google.as_mut()?.client_secret),
+        "google.refresh_token" => Slot::Optional(&mut config.google.as_mut()?.refresh_token),
+        "sync.token" => Slot::Optional(&mut config.sync.as_mut()?.token),
+        _ => return None,
+    })
 }
 
 /// What the settings screen shows: never the secret itself.
@@ -545,6 +775,135 @@ mod tests {
         let off: AgentSettings =
             serde_json::from_str(r#"{"runtime":"native","edit_user_tasks":false}"#).unwrap();
         assert!(!off.edit_user_tasks);
+    }
+
+    /// No keychain (Linux without a Secret Service): every call fails.
+    pub(super) struct NoKeychain;
+    impl Vault for NoKeychain {
+        fn get(&self, _: &str) -> Result<Option<String>, String> {
+            Err("no keychain".into())
+        }
+        fn set(&self, _: &str, _: &str) -> Result<(), String> {
+            Err("no keychain".into())
+        }
+        fn delete(&self, _: &str) -> Result<(), String> {
+            Err("no keychain".into())
+        }
+    }
+
+    #[derive(Default)]
+    struct Memory(std::sync::Mutex<std::collections::HashMap<String, String>>);
+    impl Vault for Memory {
+        fn get(&self, name: &str) -> Result<Option<String>, String> {
+            Ok(self.0.lock().unwrap().get(name).cloned())
+        }
+        fn set(&self, name: &str, secret: &str) -> Result<(), String> {
+            self.0.lock().unwrap().insert(name.into(), secret.into());
+            Ok(())
+        }
+        fn delete(&self, name: &str) -> Result<(), String> {
+            self.0.lock().unwrap().remove(name);
+            Ok(())
+        }
+    }
+
+    fn with_secrets() -> AppConfig {
+        AppConfig {
+            remote: Some(RemoteBackup {
+                secret_key: "s3cret".into(),
+                ..RemoteBackup::default()
+            }),
+            google: Some(GoogleAccount {
+                client_id: "id".into(),
+                client_secret: "gsecret".into(),
+                refresh_token: Some("1//refresh".into()),
+                runner: Default::default(),
+            }),
+            sync: Some(SyncAccount {
+                url: "https://tasks.example.org".into(),
+                token: Some("tm_abc".into()),
+                device_name: "Laptop".into(),
+                joined: true,
+            }),
+            ..AppConfig::default()
+        }
+    }
+
+    fn temp_config() -> (PathBuf, PathBuf) {
+        let dir = std::env::temp_dir().join(format!("tm-config-{}", taskmaster_core::new_id()));
+        let path = dir.join("config.json");
+        (dir, path)
+    }
+
+    #[test]
+    fn secrets_live_in_the_keychain_not_the_file() {
+        let (dir, path) = temp_config();
+        let vault = Memory::default();
+        let config = with_secrets();
+        config.save_with(&path, &vault).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        for secret in ["s3cret", "gsecret", "1//refresh", "tm_abc"] {
+            assert!(!text.contains(secret), "{secret} is in the file");
+        }
+        assert_eq!(vault.0.lock().unwrap().len(), 4);
+        assert_eq!(AppConfig::load_with(&path, &vault), config);
+
+        // Signing out of Google removes its entries.
+        let mut out = config.clone();
+        out.google = None;
+        out.save_with(&path, &vault).unwrap();
+        assert_eq!(vault.0.lock().unwrap().len(), 2);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn secrets_in_an_old_file_move_to_the_keychain() {
+        let (dir, path) = temp_config();
+        with_secrets().save_with(&path, &NoKeychain).unwrap();
+        assert!(std::fs::read_to_string(&path).unwrap().contains("tm_abc"));
+        let vault = Memory::default();
+        assert_eq!(AppConfig::load_with(&path, &vault), with_secrets());
+        assert!(!std::fs::read_to_string(&path).unwrap().contains("tm_abc"));
+        assert_eq!(AppConfig::load_with(&path, &vault), with_secrets());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn an_unreadable_keychain_keeps_its_secrets() {
+        let (dir, path) = temp_config();
+        let vault = Memory::default();
+        with_secrets().save_with(&path, &vault).unwrap();
+        // Locked at start: the app runs without the token, and a save must not delete it.
+        let loaded = AppConfig::load_with(&path, &NoKeychain);
+        assert_eq!(loaded.sync.as_ref().unwrap().token, None);
+        loaded.save_with(&path, &vault).unwrap();
+        assert_eq!(AppConfig::load_with(&path, &vault), with_secrets());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_config_with_one_bad_value_keeps_the_rest() {
+        let dir = std::env::temp_dir().join(format!("tm-config-{}", taskmaster_core::new_id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.json");
+        // As a newer version writes it: an agent provider this one does not know.
+        let text = r#"{
+            "data_dir": "/data/tasks",
+            "sync": {"url": "https://tasks.example.org", "token": "tm_abc",
+                     "device_name": "Laptop", "joined": true},
+            "agents": {"runtime": "native", "provider": "from-the-future"}
+        }"#;
+        std::fs::write(&path, text).unwrap();
+        let config = AppConfig::load(&path);
+        assert_eq!(config.data_dir, Some(PathBuf::from("/data/tasks")));
+        assert_eq!(config.sync.unwrap().token.as_deref(), Some("tm_abc"));
+        assert_eq!(config.agents, AgentSettings::default());
+        let kept = std::fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .any(|e| e.file_name().to_string_lossy().contains("unreadable"));
+        assert!(kept, "the original was not copied aside");
+        assert_eq!(AppConfig::salvage("not json"), AppConfig::default());
     }
 
     #[test]

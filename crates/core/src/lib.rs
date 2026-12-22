@@ -31,6 +31,7 @@ mod spaces;
 mod store;
 mod sync;
 mod terminal;
+pub mod views;
 
 pub use agent_workflow::{AgentWorkflow, IN_PROGRESS_STATUS_ID};
 pub use boards::{
@@ -46,10 +47,11 @@ pub use boards::{
 pub use clock::{new_id, now_ms, utc_date};
 pub use commands::{
     AgentSessionChange, AttachmentChange, Command, EpicChange, MAX_BLOCK_MS, MAX_COMMENT_CHARS,
-    MAX_NOTE_CHARS, MAX_PARTICIPANTS, MAX_RANK_LEN, MAX_SEGMENTS, MeetingChange, MemberChange,
-    NewAgentNote, NewAgentSession, NewAttachment, NewComment, NewEpic, NewMeeting, NewMember,
-    NewProject, NewSegment, NewStatus, NewTag, NewTask, NewTimeBlock, NewView, PERMISSION_MODES,
-    ProjectChange, SegmentChange, StatusChange, TagChange, TaskChange, TimeBlockChange, ViewChange,
+    MAX_ESTIMATE_MIN, MAX_NOTE_CHARS, MAX_PARTICIPANTS, MAX_RANK_LEN, MAX_SEGMENTS, MeetingChange,
+    MemberChange, NewAgentNote, NewAgentSession, NewAttachment, NewComment, NewEpic, NewMeeting,
+    NewMember, NewProject, NewSegment, NewStatus, NewTag, NewTask, NewTimeBlock, NewView,
+    PERMISSION_MODES, ProjectChange, SegmentChange, StatusChange, TagChange, TaskChange,
+    TimeBlockChange, ViewChange,
 };
 pub use dump::{EXPORT_FORMAT, ExportFile, ImportSummary};
 pub use error::{Error, Result};
