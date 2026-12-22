@@ -4,6 +4,33 @@ Running log for task-master. Read at the start of every session; update at the e
 
 ## Current milestone
 
+**New tasks go to the project on screen; phone lists hide completed tasks** (2026-12-22, branch
+`feat/capture-in-project`, off `main` at `85aa523`; tasks `01a2187d-a137`, `01a2187c-982e`).
+No schema change, no new command.
+- **Phones, composer**: `Core::capture_place(trail)` (`crates/mobile/src/capture.rs`) takes the
+  screens open, front first, and says which project, epic and Today a new task starts with. A
+  task or note without a project leaves it to the screen behind; the first list decides. An
+  epic brings its home project. `capture_to` looks tags up among the team's when the picked
+  project is the team's. Android's + button now also shows on lists opened from Browse; its New
+  task shortcut still goes to the Inbox.
+- **Phones, lists**: `Core::list_open` leaves out done and cancelled tasks (an open subtask of a
+  done parent stays, a saved view of completed tasks is unchanged). The choice is one setting per
+  phone (`list.showClosed`, off by default).
+- **Desktop**: `lib/newTaskPlace.ts` replaces the two rules in `Layout.tsx` and `ViewPage.tsx`:
+  project, epic, tag, Today, task, note, board, meeting and saved view pages. With no project on
+  screen, the default project setting still applies. Scribes: Plan and Start meeting use the
+  project the list is filtered to.
+- A project typed in the line (`@Other`) wins over the one on screen, and the page's epic is
+  dropped when it belongs to another project: already so on the phones, now on the desktop too
+  (`epicBesideTyped`).
+- **Fixed on the way**: iPhone's Undo button stayed grey after an edit in a list; Android's
+  composer kept the old project's epic after changing project.
+- Checked: fmt, clippy, `cargo test --workspace`, Biome, tsc, `pnpm test`, Android build and unit
+  tests, iPhone kit tests (26) and app build. Tried on the iPhone simulator and the Android
+  emulator: composer from a project, add, show/hide, relaunch, empty list; on the iPhone also
+  from a task page. Not tried on screen: epic, note and team project pages on the phones (Rust
+  tests only), and the desktop app itself (jsdom tests only).
+
 **Release 0.42.0** (2026-12-22, on `main`, tag `v0.42.0`; notes `docs/releases/0.42.0.md`):
 PRs #28 to #34 merged. **Schema 30** (migration `0030_project_statuses.sql`): update the sync
 server together with the desktops. The epics ADR became 054, since the Android app has 053.

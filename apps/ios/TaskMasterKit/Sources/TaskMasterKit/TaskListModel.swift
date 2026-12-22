@@ -12,12 +12,26 @@ public final class TaskListModel {
         didSet { reload() }
     }
 
+    /// Leave out done and cancelled tasks (a project's or tag's list, unless asked).
+    public var hidesClosed: Bool {
+        didSet { if hidesClosed != oldValue { reload() } }
+    }
+    /// How many completed tasks are left out.
+    public private(set) var hiddenCount = 0
+
+    /// Whether undo and redo have something to do, as of the last change.
+    public private(set) var undoState = UndoState(canUndo: false, canRedo: false)
+
+    /// Where the phone keeps whether lists show completed tasks: off until asked for.
+    public static let showClosedKey = "list.showClosed"
+
     @ObservationIgnored private let session: Session
     @ObservationIgnored private var observation: Session.Observation?
 
-    public init(session: Session, scope: Scope) {
+    public init(session: Session, scope: Scope, hidesClosed: Bool = false) {
         self.session = session
         self.scope = scope
+        self.hidesClosed = hidesClosed
         reload()
         observation = session.onDataChanged { [weak self] in self?.reload() }
     }
@@ -57,7 +71,17 @@ public final class TaskListModel {
     }
 
     public func reload() {
-        attempt { rows = try session.core.list(scope: scope, day: session.day) }
+        undoState = session.core.undoState()
+        attempt {
+            if hidesClosed {
+                let open = try session.core.listOpen(scope: scope, day: session.day)
+                rows = open.rows
+                hiddenCount = Int(open.closed)
+            } else {
+                rows = try session.core.list(scope: scope, day: session.day)
+                hiddenCount = 0
+            }
+        }
     }
 
     /// Adds a task from a quick-capture line. False when nothing was added.
@@ -111,9 +135,6 @@ public final class TaskListModel {
             reload()
         }
     }
-
-    /// Whether undo and redo have something to do.
-    public var undoState: UndoState { session.core.undoState() }
 
     /// Moves a task within its section to `index` (as `List.onMove` reports it).
     public func move(_ task: TaskRow, to index: Int, in section: Section) {

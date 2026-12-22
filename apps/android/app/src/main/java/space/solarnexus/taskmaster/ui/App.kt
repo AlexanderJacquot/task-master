@@ -81,6 +81,8 @@ import space.solarnexus.taskmaster.Shared
 import space.solarnexus.taskmaster.SignInFlow
 import space.solarnexus.taskmaster.Updater
 import space.solarnexus.taskmaster.describe
+import uniffi.taskmaster_mobile.CaptureOrigin
+import uniffi.taskmaster_mobile.CapturePlace
 import uniffi.taskmaster_mobile.Navigation
 import uniffi.taskmaster_mobile.NewNoteInput
 import uniffi.taskmaster_mobile.Scope
@@ -123,6 +125,17 @@ fun DockItem.title(nav: Navigation?): String =
         is DockItem.Project -> nav?.projects?.firstOrNull { it.id == id }?.name ?: "Project"
     }
 
+/** The composer as it opens: its line, and where the task goes. */
+private data class Capture(val text: String, val place: CapturePlace)
+
+/** The list a task added over a dock screen belongs to; null where that is the Inbox. */
+private fun DockItem.scope(): Scope? =
+    when (this) {
+        DockItem.Today -> Scope.Today
+        is DockItem.Project -> Scope.Project(id)
+        else -> null
+    }
+
 /** The dock item a back-stack entry shows, if it is one. */
 private fun NavBackStackEntry.dockItem(): DockItem? {
     val route = destination.route ?: return null
@@ -159,12 +172,8 @@ fun App(
                 go = { route -> nav.navigate(route) },
             )
         }
-    var capture by remember { mutableStateOf<String?>(null) }
+    var capture by remember { mutableStateOf<Capture?>(null) }
     var share by remember { mutableStateOf<Shared?>(null) }
-
-    // A capture opened from outside (the New task shortcut) goes to the Inbox, as the
-    // iPhone's Add Task shortcut; from the + button it follows the tab.
-    var captureOutside by remember { mutableStateOf(false) }
     var search by rememberSaveable { mutableStateOf<String?>(null) }
     val entry by nav.currentBackStackEntryAsState()
     val route = entry?.destination?.route
@@ -182,6 +191,8 @@ fun App(
                 item !is DockItem.Project || navData == null || navData.projects.any { it.id == item.id }
             }
         val tab = entry?.dockItem()?.takeIf { it in dock }
+        // A project, epic, tag or view opened from Browse.
+        val list = entry?.takeIf { route?.startsWith("scope/") == true }?.arguments?.getString("scope")?.let(::scopeOf)
 
         // Reminders need the permission on Android 13 and later; asked once, at the first start.
         val notifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
@@ -199,10 +210,9 @@ fun App(
         LaunchedEffect(link) {
             when (val l = link ?: return@LaunchedEffect) {
                 is Link.Task -> nav.navigate("task/${l.id}")
-                is Link.Capture -> {
-                    captureOutside = true
-                    capture = l.text
-                }
+                // From outside (the New task shortcut) it goes to the Inbox, as the iPhone's
+                // Add Task shortcut; from the + button it goes where the screen is.
+                is Link.Capture -> capture = Capture(l.text, CapturePlace(null, null, false))
                 is Link.Share -> share = l.shared
                 is Link.Place -> {
                     search = null
@@ -321,7 +331,7 @@ fun App(
                 }
             },
             floatingActionButton = {
-                if (tab != null && search == null) {
+                if ((tab != null && search == null) || list != null) {
                     FloatingActionButton(onClick = {
                         if (tab == DockItem.Notes) {
                             scope.launch {
@@ -330,8 +340,8 @@ fun App(
                                 }.onSuccess { actions.openNote(it, true) }.onFailure { snackbar.showSnackbar(describe(it)) }
                             }
                         } else {
-                            captureOutside = false
-                            capture = ""
+                            val trail = listOfNotNull(list ?: tab?.scope()).map { CaptureOrigin.List(it) }
+                            actions.quietThen({ capturePlace(trail) }) { capture = Capture("", it) }
                         }
                     }) { Icon(Icons.Default.Add, if (tab == DockItem.Notes) "New note" else "Add a task") }
                 }
@@ -342,15 +352,7 @@ fun App(
             }
         }
         share?.let { shared -> ShareSheet(shared, onDismiss = { share = null }) }
-        capture?.let { initial ->
-            val project = (tab as? DockItem.Project)?.id?.takeIf { !captureOutside }
-            CaptureSheet(
-                initial,
-                forToday = tab == DockItem.Today && !captureOutside,
-                project = project,
-                onDismiss = { capture = null },
-            )
-        }
+        capture?.let { CaptureSheet(it.text, it.place, onDismiss = { capture = null }) }
     }
 }
 

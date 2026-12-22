@@ -12,6 +12,7 @@ import {
 } from "../lib/boards";
 import type { RestorePlan } from "../lib/history";
 import { applyMeetingChanges, cleanParticipants } from "../lib/meetings";
+import { epicBesideTyped } from "../lib/newTaskPlace";
 import { applyNoteChanges, type NotePlace, tidy } from "../lib/notes";
 import { rankBetween } from "../lib/rank";
 import { playSound } from "../lib/sounds";
@@ -1044,7 +1045,7 @@ export async function captureTask(
     }
   }
 
-  let epicId = defaults.epic_id ?? null;
+  let epicId = epicBesideTyped(defaults, capture.project, s);
   if (capture.epic) {
     epicId = capture.epic.id;
     if (!epicId) {

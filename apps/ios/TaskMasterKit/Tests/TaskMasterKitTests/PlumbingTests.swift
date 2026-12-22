@@ -286,6 +286,51 @@ private func add(_ session: Session, _ title: String) throws -> String {
     #expect(!capture.pickerApplies && capture.destination == nil)
 }
 
+@MainActor
+@Test func theComposerStartsInTheProjectItWasOpenedIn() throws {
+    let session = try session()
+    let nav = NavigationModel(session: session)
+    let home = try #require(nav.createProject("Home", color: nil, parentId: nil))
+    let work = try #require(nav.createProject("Work", color: nil, parentId: nil))
+    let place = try session.core.capturePlace(trail: [.list(scope: .project(id: home)), .list(scope: .today)])
+
+    let capture = CaptureModel(session: session, place: place, nav: nav)
+    #expect(capture.project?.id == home && !capture.forToday && !capture.inTeam)
+    #expect(capture.projectChoices(nav).map(\.name) == ["Home", "Work"])
+    capture.text = "Fix the gate"
+    #expect(capture.destination == "Home")
+    _ = try #require(capture.add())
+    let list = TaskListModel(session: session, scope: .project(id: home))
+    #expect(list.tasks.map(\.title) == ["Fix the gate"])
+
+    // It is only a start: another project, or the Inbox, can be picked.
+    capture.pick(project: nav.projects.first { $0.id == work })
+    capture.text = "Send the invoice"
+    #expect(capture.destination == "Work")
+    capture.pick(project: nil)
+    #expect(capture.destination == nil)
+}
+
+@MainActor
+@Test func aListHidesCompletedTasksUntilAsked() throws {
+    let session = try session()
+    let done = try add(session, "Report draft")
+    _ = try add(session, "Report review")
+    let list = TaskListModel(session: session, scope: .all, hidesClosed: true)
+    #expect(list.tasks.count == 2 && list.hiddenCount == 0)
+    list.toggle(try #require(list.tasks.first { $0.id == done }))
+    #expect(list.tasks.map(\.title) == ["Report review"])
+    #expect(list.hiddenCount == 1)
+    // A task that leaves the list this way can be brought back.
+    #expect(list.undoState.canUndo)
+    list.undo()
+    #expect(list.tasks.count == 2 && list.undoState.canRedo)
+    list.redo()
+    #expect(list.tasks.count == 1)
+    list.hidesClosed = false
+    #expect(list.tasks.count == 2 && list.hiddenCount == 0)
+}
+
 @Test func noteTextStartsAndCompletesTaskLinksAndTicksChecklists() {
     #expect(NoteText.pendingLink(in: "See [[ble") == "ble")
     #expect(NoteText.pendingLink(in: "See [[") == "")

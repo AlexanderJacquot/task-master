@@ -53,6 +53,7 @@ Metrics, backups, the calendar sync runner, textured themes) are in ADR 040.
 | New project: name, colour, parent | ✅ | ✅ | |
 | List or board for any scope | ✅ | ✅ | |
 | A project's list grouped by epic, with progress | ✅ | ✅ | |
+| Lists leave out completed tasks; show or hide them, kept on the phone | ✅ | ✅ | One setting for every list (projects, epics, tags, saved views, All tasks). iPhone: the eye button in the top bar. Android: "Show N completed" above the list. A saved view of completed tasks always shows them; boards keep their Done column. |
 | Board: status chips with counts, one column at a time | ✅ | ✅ | |
 | Board: opens on the first column with cards | ✅ | ✅ | |
 | Board: over the work-in-progress limit warning | ✅ | ✅ | |
@@ -87,6 +88,7 @@ Metrics, backups, the calendar sync runner, textured themes) are in ADR 040.
 | Quick syntax with a live preview (`#tag @Project !priority ^date`) | ✅ | ✅ | |
 | For Today | ✅ | ✅ | |
 | Pick the project and epic (and make a new project) | ✅ | ✅ | |
+| Starts in the project, epic or Today on screen | ✅ | 🟡 | `capture_place` in the core. iPhone: from a task or note page too (its project), where its capture bar stays. Android: from lists only; its task and note pages have no + button (never had one, not asked for yet). |
 | Attach a photo | ✅ | ✅ | |
 | "More fields": add, then open the task | ✅ | ✅ | |
 

@@ -4,7 +4,7 @@ import TaskMasterKit
 
 /// The composer: one quick-capture line (`Call the plumber #home @Home !high ^tomorrow`)
 /// over the keyboard, what the markers were read as in tinted chips under it, the project
-/// it goes to (the Inbox when none), the Today switch, and a photo to attach. It closes
+/// it goes to (the one it was opened in, else the Inbox), the Today switch, and a photo to attach. It closes
 /// once the task is added, and stays open with the reason when it could not be.
 struct CaptureView: View {
     let session: Session
@@ -17,10 +17,11 @@ struct CaptureView: View {
     @FocusState private var focused: Bool
     @Environment(\.dismiss) private var dismiss
 
-    init(session: Session, forToday: Bool) {
+    init(session: Session, place: CapturePlace) {
         self.session = session
-        _capture = State(initialValue: CaptureModel(session: session, forToday: forToday))
-        _nav = State(initialValue: NavigationModel(session: session))
+        let nav = NavigationModel(session: session)
+        _capture = State(initialValue: CaptureModel(session: session, place: place, nav: nav))
+        _nav = State(initialValue: nav)
     }
 
     var body: some View {
@@ -92,21 +93,22 @@ struct CaptureView: View {
         .sensoryFeedback(.success, trigger: added)
     }
 
-    /// Where the task goes: the Inbox or one of the personal projects (names in the line
-    /// resolve against the personal space too). A project typed in the line wins, so the
+    /// Where the task goes: the Inbox, one of the personal projects (names in the line
+    /// resolve against the personal space too) or the team project on screen. A project typed in the line wins, so the
     /// pick is struck through while there is one.
     private var projectMenu: some View {
         let picked = capture.project
         let overridden = !capture.pickerApplies && picked != nil
+        let choices = capture.projectChoices(nav)
         return Menu {
             Picker(
                 "Project",
                 selection: Binding(
                     get: { capture.project?.id },
-                    set: { id in capture.pick(project: nav.projects(team: false).first { $0.id == id }) })
+                    set: { id in capture.pick(project: choices.first { $0.id == id }) })
             ) {
                 Label("Inbox", systemImage: "tray").tag(String?.none)
-                ForEach(nav.projects(team: false)) { project in
+                ForEach(choices) { project in
                     Text(String(repeating: "   ", count: Int(project.depth)) + project.name)
                         .tag(Optional(project.id))
                 }
@@ -146,7 +148,7 @@ struct CaptureView: View {
     @ViewBuilder
     private var epicMenu: some View {
         let choices = nav.epicChoices(
-            team: false, projectId: capture.project?.id, keeping: capture.epic?.id)
+            team: capture.inTeam, projectId: capture.project?.id, keeping: capture.epic?.id)
         if !choices.isEmpty {
             let overridden = !capture.pickerApplies && capture.epic != nil
             Menu {

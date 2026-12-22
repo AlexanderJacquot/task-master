@@ -35,8 +35,10 @@ import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -60,6 +62,7 @@ import uniffi.taskmaster_mobile.BoardColumn
 import uniffi.taskmaster_mobile.EpicItem
 import uniffi.taskmaster_mobile.EpicStage
 import uniffi.taskmaster_mobile.ListRow
+import uniffi.taskmaster_mobile.OpenList
 import uniffi.taskmaster_mobile.Placement
 import uniffi.taskmaster_mobile.ProjectItem
 import uniffi.taskmaster_mobile.Scope
@@ -93,7 +96,8 @@ fun scopeOf(route: String): Scope {
 
 /**
  * A project, epic, tag, saved view or All tasks: as a list (a project's grouped by epic,
- * the others by status), or as a board with one column per status, swiped through.
+ * the others by status), or as a board with one column per status, swiped through. The list
+ * leaves out completed tasks until asked (kept on the phone, as on the iPhone).
  */
 @Composable
 fun ScopeScreen(
@@ -121,15 +125,31 @@ fun ScopeScreen(
                 val columns by rememberRead(scope.route()) { board(scope, Session.day()) }
                 Loaded(columns) { Board(it) }
             } else {
-                val rows by rememberRead(scope.route()) { list(scope, Session.day()) }
-                Loaded(rows) { all ->
+                val prefs = LocalActions.current.prefs
+                val showClosed by prefs.showClosed.collectAsState()
+                val rows by rememberRead(scope.route(), showClosed) {
+                    if (showClosed) OpenList(list(scope, Session.day()), 0u) else listOpen(scope, Session.day())
+                }
+                Loaded(rows) { (all, hidden) ->
                     val tasks = all.filterIsInstance<ListRow.Task>().map { it.task }
                     val open = tasks.count { !it.stage.closed }
                     val epics = project?.epics?.count { it.state == EpicStage.ACTIVE } ?: 0
                     val subtitle =
                         "$open open" + if (epics > 0) " · $epics ${if (epics == 1) "epic" else "epics"}" else ""
+                    val header = @Composable {
+                        ListHeader(
+                            subtitle,
+                            toggle =
+                                when {
+                                    hidden > 0u -> "Show $hidden completed"
+                                    showClosed && open < tasks.size -> "Hide completed"
+                                    else -> null
+                                },
+                            onToggle = { prefs.setShowClosed(!showClosed) },
+                        )
+                    }
                     if (project != null) {
-                        ProjectList(project, tasks, subtitle)
+                        ProjectList(project, tasks, header)
                     } else {
                         TaskList(
                             all,
@@ -137,7 +157,7 @@ fun ScopeScreen(
                             emptyDetail = "Tasks you add here show up in this list.",
                             showProject = true,
                             showStatus = scope !is Scope.Inbox && scope !is Scope.Today,
-                            header = { Subtitle(subtitle) },
+                            header = header,
                             inbox = scope is Scope.Inbox,
                         )
                     }
@@ -147,9 +167,17 @@ fun ScopeScreen(
     }
 }
 
+/** What the list holds, and the button that shows or hides its completed tasks. */
 @Composable
-private fun Subtitle(text: String) {
-    Text(text, style = MaterialTheme.typography.bodySmall, color = Theme.colors.ink2, modifier = Modifier.padding(horizontal = 16.dp))
+private fun ListHeader(
+    text: String,
+    toggle: String?,
+    onToggle: () -> Unit,
+) {
+    Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(text, style = MaterialTheme.typography.bodySmall, color = Theme.colors.ink2, modifier = Modifier.weight(1f))
+        if (toggle != null) TextButton(onClick = onToggle) { Text(toggle) }
+    }
 }
 
 /** A project's tasks under its epics (each with how far along it is), then those without one. */
@@ -157,16 +185,19 @@ private fun Subtitle(text: String) {
 private fun ProjectList(
     project: ProjectItem,
     tasks: List<TaskRow>,
-    subtitle: String,
+    header: @Composable () -> Unit,
 ) {
     if (tasks.isEmpty()) {
-        Message("No open tasks", "Tasks you add to this project show up here.")
+        Column(Modifier.fillMaxSize()) {
+            header()
+            Message("No open tasks", "Tasks you add to this project show up here.")
+        }
         return
     }
     val epics = project.epics.filter { epic -> tasks.any { it.epicId == epic.id } }
     val loose = tasks.filter { task -> task.epicId == null || project.epics.none { it.id == task.epicId } }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 96.dp)) {
-        item("subtitle") { Subtitle(subtitle) }
+        item("subtitle") { header() }
         for (epic in epics) {
             item("e:${epic.id}") { EpicHeader(epic) }
             val inEpic = tasks.filter { it.epicId == epic.id }

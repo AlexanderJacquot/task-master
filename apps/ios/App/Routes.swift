@@ -15,6 +15,31 @@ enum Route: Hashable {
     case screen(DockItem)
 }
 
+extension Route {
+    /// What a task captured over this screen belongs to.
+    var captureOrigin: CaptureOrigin {
+        switch self {
+        case .scope(let scope, _): .list(scope: scope)
+        case .task(let id), .activity(let id): .task(id: id)
+        case .note(let id, _): .note(id: id)
+        case .notes: .list(scope: .all)
+        case .screen(let item): item.captureOrigin
+        }
+    }
+}
+
+extension DockItem {
+    /// A project's screen gives its project and Today picks for today; the others, the Inbox.
+    var captureOrigin: CaptureOrigin {
+        switch self {
+        case .today: .list(scope: .today)
+        case .inbox: .list(scope: .inbox)
+        case .project(let id): .list(scope: .project(id: id))
+        case .plan, .browse, .notes, .allTasks: .list(scope: .all)
+        }
+    }
+}
+
 /// Opens a screen on a tab's stack. Equal for the same tab, so views reading it are not
 /// redrawn each time the root view makes a new closure (SwiftUI cannot compare closures).
 struct PushAction: Equatable {

@@ -10,9 +10,9 @@ use taskmaster_core::{
     Command, Layout, NewEpic, NewProject, NewView, Store, VIEW_SPEC_VERSION, ViewScope, ViewSpec,
 };
 use taskmaster_mobile::{
-    AppError, Core, Day, EpicStage, ListRow, NewNoteInput, NewProjectInput, NewTaskInput, NoteEdit,
-    NoteLinkKind, Outcome, Placement, Priority, ReminderKind, Scope, Stage, TaskEdit, TaskRow,
-    ViewLayout,
+    AppError, CaptureOrigin, Core, Day, EpicStage, ListRow, NewNoteInput, NewProjectInput,
+    NewTaskInput, NoteEdit, NoteLinkKind, Outcome, Placement, Priority, ReminderKind, Scope, Stage,
+    TaskEdit, TaskRow, ViewLayout,
 };
 
 fn temp_dir(label: &str) -> PathBuf {
@@ -1139,4 +1139,218 @@ fn a_project_with_its_own_steps_uses_them_on_the_phone() {
     );
     app.set_done(task.clone(), false).unwrap();
     assert_eq!(app.task(task, day()).unwrap().row.status_name, "Ideas");
+}
+
+/// A list without its completed tasks: what is still open keeps its place and its counts.
+#[test]
+fn a_list_can_leave_out_the_completed_tasks() {
+    use taskmaster_core::{Command, NewStatus, NewView, StatusCategory};
+    let dir = temp_dir("open-only");
+    let seeded = seed(&dir);
+    // Garden has its own columns, so its done tasks are in a "Done" of their own.
+    let mut store = Store::open(dir.join("tasks.sqlite")).unwrap();
+    let step = |name: &str, category| Command::CreateStatus {
+        status: NewStatus {
+            id: None,
+            project_id: Some(seeded.garden.clone()),
+            name: name.into(),
+            category,
+            color: None,
+            rank: None,
+            wip_limit: None,
+        },
+    };
+    let made = store
+        .execute_all(vec![
+            step("Seedling", StatusCategory::Todo),
+            step("Harvested", StatusCategory::Done),
+        ])
+        .unwrap();
+    let harvested = made
+        .statuses
+        .iter()
+        .find(|s| s.name == "Harvested")
+        .unwrap()
+        .id
+        .clone();
+    let mut spec = store.snapshot().unwrap().views[0].spec.clone();
+    spec.filter.status_ids = vec![harvested];
+    let picked = store
+        .execute(Command::CreateView {
+            view: NewView {
+                id: None,
+                name: "Harvest".into(),
+                spec,
+                rank: None,
+            },
+        })
+        .unwrap()
+        .views[0]
+        .id
+        .clone();
+    drop(store);
+
+    let app = open(&dir);
+    let child = |title: &str, parent: Option<&str>, project: &str| {
+        app.add_task(
+            NewTaskInput {
+                title: title.into(),
+                parent_id: parent.map(Into::into),
+                project_id: Some(project.into()),
+                ..NewTaskInput::default()
+            },
+            day(),
+        )
+        .unwrap()
+    };
+    let beds = child("Dig the beds", None, &seeded.garden);
+    child("Edge them", Some(&beds), &seeded.garden);
+    let shed = child("Paint the shed", None, &seeded.garden);
+    let sand = child("Sand it", Some(&shed), &seeded.garden);
+    child("Second coat", Some(&shed), &seeded.garden);
+    let garden = || Scope::Project {
+        id: seeded.garden.clone(),
+    };
+    let open = |scope| {
+        let list = app.list_open(scope, day()).unwrap();
+        let rows: Vec<_> = tasks(&list.rows)
+            .into_iter()
+            .map(|t| (t.title.clone(), t.depth, t.child_done, t.child_count))
+            .collect();
+        (rows, list.closed)
+    };
+
+    // Nothing completed: the same list.
+    assert_eq!(open(garden()).0.len(), 5);
+    assert_eq!(open(garden()).1, 0);
+
+    app.set_done(beds.clone(), true).unwrap();
+    app.set_done(sand, true).unwrap();
+    let (rows, closed) = open(garden());
+    assert_eq!(closed, 2);
+    // The open subtask of a done task is a row of its own; the counts still say 1 of 2.
+    assert!(rows.contains(&("Edge them".into(), 0, 0, 0)), "{rows:?}");
+    assert!(
+        rows.contains(&("Paint the shed".into(), 0, 1, 2)),
+        "{rows:?}"
+    );
+    assert!(rows.contains(&("Second coat".into(), 1, 0, 0)), "{rows:?}");
+    assert_eq!(rows.len(), 3);
+    // The full list still has them, for the widgets and the toggle.
+    assert_eq!(titles(&app, garden()).len(), 5);
+
+    // A view saved to show what is done keeps showing it.
+    let (rows, closed) = open(Scope::View { id: picked });
+    assert_eq!((rows.len(), closed), (2, 0));
+
+    // Everything done: an empty list that says how many there are.
+    let home = child("Fix the tap", None, &seeded.home);
+    app.set_done(home, true).unwrap();
+    for task in ["Edge them", "Paint the shed", "Second coat"] {
+        let id = tasks(&app.list(garden(), day()).unwrap())
+            .into_iter()
+            .find(|t| t.title == task)
+            .unwrap()
+            .id
+            .clone();
+        app.set_done(id, true).unwrap();
+    }
+    let (rows, closed) = open(garden());
+    assert!(rows.is_empty(), "{rows:?}");
+    assert_eq!(closed, 5);
+}
+
+/// A task captured from a screen goes where that screen is.
+#[test]
+fn a_capture_goes_to_the_project_on_screen() {
+    let dir = temp_dir("place");
+    let seeded = seed(&dir);
+    let app = open(&dir);
+    let place = |trail: Vec<CaptureOrigin>| {
+        let p = app.capture_place(trail).unwrap();
+        (p.project_id, p.epic_id, p.today)
+    };
+    let list = |scope| CaptureOrigin::List { scope };
+    let garden = Some(seeded.garden.clone());
+    let spring = Some(seeded.spring.clone());
+
+    assert_eq!(place(vec![]), (None, None, false));
+    assert_eq!(place(vec![list(Scope::Inbox)]), (None, None, false));
+    assert_eq!(place(vec![list(Scope::Today)]), (None, None, true));
+    let in_garden = || {
+        list(Scope::Project {
+            id: seeded.garden.clone(),
+        })
+    };
+    assert_eq!(place(vec![in_garden()]), (garden.clone(), None, false));
+    // Opened from Today, the project is what is in front.
+    assert_eq!(
+        place(vec![in_garden(), list(Scope::Today)]),
+        (garden.clone(), None, false)
+    );
+    // An epic brings its home project; a loose one has none.
+    let epic = |id: &str| list(Scope::Epic { id: id.into() });
+    assert_eq!(
+        place(vec![epic(&seeded.spring)]),
+        (garden.clone(), spring.clone(), false)
+    );
+    assert_eq!(
+        place(vec![epic(&seeded.loose)]),
+        (None, Some(seeded.loose.clone()), false)
+    );
+    // A saved view of a project; one that is gone gives nothing.
+    assert_eq!(
+        place(vec![list(Scope::View {
+            id: seeded.view.clone()
+        })]),
+        (garden.clone(), None, false)
+    );
+    assert_eq!(
+        place(vec![list(Scope::View { id: "gone".into() })]),
+        (None, None, false)
+    );
+
+    // A task's page: its project, else the list it was opened from.
+    let filed = app
+        .capture_to("Prune".into(), day(), false, garden.clone(), None)
+        .unwrap();
+    let unfiled = add(&app, "Call Ana");
+    let task = |id: &str| CaptureOrigin::Task { id: id.into() };
+    assert_eq!(
+        place(vec![task(&filed), list(Scope::Today)]),
+        (garden.clone(), None, true)
+    );
+    assert_eq!(
+        place(vec![task(&unfiled), in_garden()]),
+        (garden.clone(), None, false)
+    );
+    assert_eq!(
+        place(vec![task(&unfiled), list(Scope::All)]),
+        (None, None, false)
+    );
+
+    // A note: its task's project, else the project or epic it links.
+    let note = |body: String, task_id: Option<String>| {
+        let id = app
+            .create_note(NewNoteInput {
+                body,
+                task_id,
+                ..NewNoteInput::default()
+            })
+            .unwrap();
+        place(vec![CaptureOrigin::Note { id }])
+    };
+    assert_eq!(
+        note(String::new(), Some(filed)),
+        (garden.clone(), None, false)
+    );
+    assert_eq!(
+        note(format!("About [Home](project:{})", seeded.home), None),
+        (Some(seeded.home.clone()), None, false)
+    );
+    assert_eq!(
+        note(format!("For [Spring](epic:{})", seeded.spring), None),
+        (garden, spring, false)
+    );
+    assert_eq!(note("Nothing".into(), None), (None, None, false));
 }

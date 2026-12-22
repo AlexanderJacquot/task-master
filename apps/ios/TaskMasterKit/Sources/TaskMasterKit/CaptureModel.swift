@@ -1,8 +1,8 @@
 import Foundation
 import Observation
 
-/// The capture composer: one quick-capture line, read as it is typed, added to the Inbox
-/// or picked for today.
+/// The capture composer: one quick-capture line, read as it is typed, added to the project
+/// it was opened in (the Inbox when none), and picked for today if asked.
 @MainActor
 @Observable
 public final class CaptureModel {
@@ -16,6 +16,8 @@ public final class CaptureModel {
     public var project: ProjectItem?
     /// The composer's epic picker; it stays picked like the project.
     public private(set) var epic: EpicItem?
+    /// The project the composer was opened in; a team one is offered beside the personal ones.
+    public private(set) var startedIn: ProjectItem?
     /// The picked epic's project; nil for a loose epic.
     @ObservationIgnored private var epicHome: String?
     /// What the line will make; nil while it is empty.
@@ -29,6 +31,24 @@ public final class CaptureModel {
         self.forToday = forToday
     }
 
+    /// Opened from a screen: its project and epic are picked, and can be changed.
+    public convenience init(session: Session, place: CapturePlace, nav: NavigationModel) {
+        self.init(session: session, forToday: place.today)
+        project = nav.projects.first { $0.id == place.projectId }
+        startedIn = project
+        if let pair = nav.epics.first(where: { $0.epic.id == place.epicId }) {
+            pick(epic: pair.epic, home: pair.project)
+        }
+    }
+
+    /// Whether the pick is the team's: its epics are then the ones to choose from.
+    public var inTeam: Bool { project?.team ?? epic?.team ?? false }
+
+    /// The projects to choose from: the personal ones, and the team project it was opened in.
+    public func projectChoices(_ nav: NavigationModel) -> [ProjectItem] {
+        nav.projects(team: false) + [startedIn].compactMap { $0 }.filter(\.team)
+    }
+
     /// Whether the picker decides the project: a project or epic typed in the line wins.
     public var pickerApplies: Bool {
         preview?.project == nil && preview?.epic == nil
@@ -40,10 +60,12 @@ public final class CaptureModel {
         return pickerApplies ? (project?.name ?? epic?.name) : nil
     }
 
-    /// Picks the project; an epic of another project is dropped.
+    /// Picks the project; an epic of another project, or of the other space, is dropped.
     public func pick(project: ProjectItem?) {
         self.project = project
-        if let epicHome, epicHome != project?.id { pick(epic: nil, home: nil) }
+        let elsewhere = epicHome != nil && epicHome != project?.id
+        let otherSpace = project != nil && epic != nil && epic?.team != project?.team
+        if elsewhere || otherSpace { pick(epic: nil, home: nil) }
     }
 
     /// Picks the epic, and its project while none is picked.

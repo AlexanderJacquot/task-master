@@ -2,7 +2,8 @@ import SwiftUI
 import TaskMasterKit
 
 /// One scope (a project, an epic, a tag, a saved view…) as a list or as a board. A
-/// project's list is cut by epic, each with its progress; other lists by status.
+/// project's list is cut by epic, each with its progress; other lists by status. Lists
+/// leave out completed tasks until the toolbar's eye shows them (kept on the phone).
 struct ScopeView: View {
     let session: Session
     let sync: SyncModel
@@ -12,13 +13,16 @@ struct ScopeView: View {
     @State private var board: BoardModel
     @State private var nav: NavigationModel
     @State private var asBoard = false
+    @AppStorage(TaskListModel.showClosedKey) private var showClosed = false
 
     init(session: Session, sync: SyncModel, scope: Scope, title: String) {
         self.session = session
         self.sync = sync
         self.scope = scope
         self.title = title
-        _list = State(initialValue: TaskListModel(session: session, scope: scope))
+        let hidesClosed = !UserDefaults.standard.bool(forKey: TaskListModel.showClosedKey)
+        _list = State(
+            initialValue: TaskListModel(session: session, scope: scope, hidesClosed: hidesClosed))
         _board = State(initialValue: BoardModel(session: session, scope: scope))
         _nav = State(initialValue: NavigationModel(session: session))
     }
@@ -51,14 +55,32 @@ struct ScopeView: View {
         .background(Theme.ground)
         .overlay {
             if list.tasks.isEmpty && !asBoard {
-                ContentUnavailableView("No open tasks", systemImage: "checkmark.circle")
+                ContentUnavailableView {
+                    Label("No open tasks", systemImage: "checkmark.circle")
+                } actions: {
+                    if list.hiddenCount > 0 {
+                        Button("Show \(list.hiddenCount) completed") { showClosed = true }
+                    }
+                }
             }
         }
         .navigationTitle(title)
         .navigationSubtitle(subtitle)
         .toolbar {
+            // A board has its Done column; only the list hides them.
+            if !asBoard {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button(
+                        showClosed ? "Hide completed" : "Show completed",
+                        systemImage: showClosed ? "eye" : "eye.slash"
+                    ) { showClosed.toggle() }
+                        .accessibilityIdentifier("listShowClosed")
+                }
+            }
             ToolbarItem(placement: .topBarTrailing) { UndoMenu(list: list) }
         }
+        // Another tab's list may have changed it too.
+        .onChange(of: showClosed) { _, show in withAnimation { list.hidesClosed = !show } }
         .refreshable { await sync.syncNow() }
     }
 
