@@ -26,6 +26,7 @@ import { customTitleBarStyle, TitleBar, tauriWindowControls } from "./TitleBar";
 import { useFileDrop } from "./useFileDrop";
 import { useOpenTask } from "./useOpenTask";
 import { useShortcuts } from "./useShortcuts";
+import { useSwipeNavigation } from "./useSwipeNavigation";
 import { useUiZoom } from "./useUiZoom";
 
 type Defaults = Omit<NewTaskInput, "title">;
@@ -115,6 +116,7 @@ export function Layout() {
     [titleBarStyle],
   );
   useFileDrop();
+  useSwipeNavigation();
   useShortcuts({
     closeDetail: () => {
       if (onTaskPage) router.history.back();

@@ -281,14 +281,12 @@ body,
   height: 100%;
 }
 
-/* The window never scrolls, only panes inside it: `overscroll-behavior-y` stops the macOS
+/* The window never scrolls, only panes inside it: `overscroll-behavior` stops the macOS
    webview rubber-banding the whole page, and `clip` (unlike `hidden`) also refuses scrolls
-   from focus and scrollIntoView. The root is `hidden`: on the viewport `clip` acts the same.
-   Vertical only: with a horizontal value other than `auto` here, WebKit never starts the
-   two-finger swipe back and forward. */
+   from focus and scrollIntoView. The root is `hidden`: on the viewport `clip` acts the same. */
 html {
   overflow: hidden;
-  overscroll-behavior-y: none;
+  overscroll-behavior: none;
 }
 body {
   overflow: clip;

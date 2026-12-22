@@ -4,18 +4,23 @@ Running log for task-master. Read at the start of every session; update at the e
 
 ## Current milestone
 
-**macOS swipe back and forward works** (2026-12-22, branch `fix/macos-swipe-navigation`, off
-`main` at 0.42.0; `01a29622`): 0.42.0 turned WebKit's gesture on, but `html` had
-`overscroll-behavior: none` (`7f77766`), and with a horizontal value other than `auto` there
-WebKit never starts the swipe. Now `overscroll-behavior-y: none` only. The board and the roadmap
-lose `overscroll-x-contain`: it blocks the swipe on a pane too, except while the page has a
-non-passive wheel listener (`useUiZoom`), which is luck, not design. A swipe that starts
-mid-scroll still only pans; at the pane's left edge it goes back. The page does not bounce
-sideways. Whiteboards and Lineage keep the wheel for panning, so no swipe over their canvas.
-Test: `swipeNavigation.test.ts` (reads the sources). Checked with synthetic trackpad events in
-a debug build of the app (All tasks, back to Inbox, forward again) and, on the showcase in a
-WKWebView, on the lists, a project board, the roadmap, a whiteboard and Lineage; clippy, `cargo test --workspace`,
-Biome, tsc, `pnpm test`. Not tried with fingers on a trackpad.
+**macOS two-finger swipe goes back and forward, at once** (2026-12-22, branch
+`fix/macos-swipe-navigation`, off `main` at 0.42.0; `01a29622`). 0.42.0 turned on WebKit's own
+gesture, which never started (`overscroll-behavior: none` on `html` blocks it). Made to work, its
+sliding pages were distracting and cannot be turned off, so it is gone
+(`enable_swipe_navigation`, and `wry` on `taskmaster-macos-panel`). Instead `lib/swipe.ts` reads
+swipes from wheel events and `useSwipeNavigation` (`Layout`, macOS only) calls
+`history.back()` / `forward()`, as wry does for a mouse's back and forward buttons.
+- One page per swipe, 100 px into the stroke. Wheel events carry no touch or momentum phase, so
+  a second swipe is told by a pause, a turn, or a speed that faded and grew again.
+- A pane that can scroll that way when the gesture starts keeps all of it (board, roadmap: at
+  the edge it navigates), so do canvases that take the wheel (whiteboard, Lineage). Dialogs and
+  menus ignore it. The rest of the stroke is swallowed: it scrolled the next page's roadmap.
+- The system's "Swipe between pages" setting no longer matters. A mouse's sideways wheel may
+  count as a swipe (WebKit does not say which device it is).
+- Tests: `swipe.test.ts`, `useSwipeNavigation.test.tsx`. Checked with synthetic trackpad events
+  in a debug build and, on the showcase in a WKWebView, on lists, a project board, the roadmap,
+  a whiteboard and Lineage; clippy, `cargo test --workspace`, Biome, tsc, `pnpm test`.
 
 **Release 0.42.0** (2026-12-22, on `main`, tag `v0.42.0`; notes `docs/releases/0.42.0.md`):
 PRs #28 to #34 merged. **Schema 30** (migration `0030_project_statuses.sql`): update the sync
@@ -97,7 +102,7 @@ the sync server must be updated together with the desktops.
   `pnpm biome check`, `tsc --noEmit`, `pnpm test` (128 passed / 1 skipped, 1,113 passed; affected
   14 files / 108 tests re-run after macOS edits).
 - Not checked: the full-screen Escape in a running Tauri macOS window. The swipe gestures did not
-  work (fixed on `fix/macos-swipe-navigation`).
+  work (replaced on `fix/macos-swipe-navigation`).
 
 **Jira: flaky "sends a task to a Jira project" test fixed** (2026-12-21, branch
 `fix/jira-send-status-race`): a real race in `JiraLink.tsx`. `SendToJira` loaded the Jira
