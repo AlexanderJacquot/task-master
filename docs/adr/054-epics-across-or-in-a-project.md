@@ -1,4 +1,4 @@
-# ADR 053: Epics across projects or in one: a page to manage them
+# ADR 054: Epics across projects or in one: a page to manage them
 
 Status: accepted (2026-12-21)
 

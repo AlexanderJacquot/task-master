@@ -598,7 +598,6 @@ fn runtime_path(path: &Path, runtime: AgentRuntime) -> Result<String, String> {
     }
 }
 
-/// Hides the console window a child would open on Windows.
 /// Windows: starts `launch` in a console window of its own. A bare program name that is
 /// not found as an `.exe` is tried as `.cmd` (an npm install of the CLI), which the
 /// standard library runs with its batch-file quoting, refusing arguments it cannot quote.
@@ -626,6 +625,7 @@ fn in_console(launch: &launch::Launch) -> std::io::Result<std::process::Child> {
     }
 }
 
+/// Hides the console window a child would open on Windows.
 fn hidden(process: &mut Process) -> &mut Process {
     #[cfg(windows)]
     {

@@ -146,7 +146,7 @@ arm64 only, minSdk 29, targetSdk 36, compileSdk 37.2.
   register the key for Google's developer verification (a manual step); phase 2 Play Store (AAB,
   closed test with 12 testers for 14 days).
 
-**Epics across projects or in one, ADR 053** (2026-12-21, branch `feat/epic-management`, off
+**Epics across projects or in one, ADR 054** (2026-12-21, branch `feat/epic-management`, off
 `main`; task `01a2961d`). UI only, no schema change. New `/epics` page (Cmd+K → Epics, the
 sidebar's "All epics"): active epics across projects first, then by home project, with
 progress, where their tasks are, target date, home project and state editable in the row;

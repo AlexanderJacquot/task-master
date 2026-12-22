@@ -16,9 +16,9 @@ use taskmaster_core::{AuthMode, Store, TeamInfo, now_ms};
 
 use crate::{Client, Files, SyncReport};
 
-/// Edits within this pause make one round.
 /// Most rounds one kick runs back to back (see `run_rounds`).
 const MAX_ROUNDS: u32 = 5;
+/// Edits within this pause make one round.
 const SETTLE: Duration = Duration::from_secs(2);
 /// Edits of a team board go this long after the first one, so someone who keeps drawing is
 /// followed (ADR 043).
