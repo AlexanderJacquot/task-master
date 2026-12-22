@@ -107,6 +107,31 @@ fn a_write_on_a_10k_database_is_fast() {
     assert!(each < Duration::from_millis(20));
 }
 
+/// Undo and redo also check the whole store stays coherent (`history::replay`).
+#[test]
+#[ignore = "performance budget; run in release with --ignored"]
+fn undo_and_redo_on_a_10k_database_are_fast() {
+    let mut s = seeded();
+    let id = s.snapshot().unwrap().tasks[TASKS / 2].id.clone();
+    for i in 0..50 {
+        s.execute(Command::UpdateTask {
+            id: id.clone(),
+            changes: vec![TaskChange::Title(format!("Renamed {i}"))],
+        })
+        .unwrap();
+    }
+    let start = Instant::now();
+    for _ in 0..50 {
+        s.undo().unwrap().unwrap();
+    }
+    for _ in 0..50 {
+        s.redo().unwrap().unwrap();
+    }
+    let each = start.elapsed() / 100;
+    println!("undo or redo on a 10k database: {each:?} each");
+    assert!(each < Duration::from_millis(20));
+}
+
 const BOARD_ELEMENTS: usize = 5_000;
 const BOARD_READ_BUDGET: Duration = Duration::from_millis(50);
 

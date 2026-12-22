@@ -919,6 +919,7 @@ fn update_task(b: &mut Batch<'_, '_>, id: &str, changes: Vec<TaskChange>) -> Res
     let mut patch = Map::new();
     let mut new_project = None;
     let mut new_epic = None;
+    let mut status_so_far = task.status_id.clone();
     for change in changes {
         let (key, value) = match change {
             TaskChange::DependencyIds(mut ids) => {
@@ -989,7 +990,10 @@ fn update_task(b: &mut Batch<'_, '_>, id: &str, changes: Vec<TaskChange>) -> Res
             }
             TaskChange::StatusId(s) => {
                 let new = live_status(b, &s)?;
-                let old = query::status(b.tx, &task.status_id)?;
+                // The status as this update left it so far: two changes in one update
+                // (done, then back) must not leave `completed_at` behind.
+                let old = query::status(b.tx, &status_so_far)?;
+                status_so_far.clone_from(&s);
                 let (was_done, is_done) = (
                     old.category == StatusCategory::Done,
                     new.category == StatusCategory::Done,
@@ -1915,8 +1919,18 @@ pub(crate) fn create_attachment(b: &mut Batch<'_, '_>, n: NewAttachment) -> Resu
 
 /// Bumps the task's `updated_at`, as tag changes do, so views of it refresh.
 fn touch_task(b: &mut Batch<'_, '_>, task_id: &str) -> Result<()> {
-    // A team task lives in another database (ADR 033): its row is not this batch's.
+    // A team task lives in another database (ADR 033): its row is not this batch's. Its
+    // blocks and sessions live here, and are also changed without the task being linked
+    // (a session ending, the start-up interrupt): then the row is simply not here.
     if b.linked.contains(task_id) {
+        return Ok(());
+    }
+    let here: bool = b.tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM tasks WHERE id = ?1)",
+        [task_id],
+        |r| r.get(0),
+    )?;
+    if !here {
         return Ok(());
     }
     b.apply(Change::new(
@@ -2398,8 +2412,10 @@ fn split_segment(b: &mut Batch<'_, '_>, id: &str, at: u32, new_id: Option<Id>) -
         ));
     }
     let new_id = client_id(new_id)?;
-    let span = segment.end_ms - segment.start_ms;
-    let cut = segment.start_ms + span * at as i64 / chars.len().max(1) as i64;
+    // In i128: a span near i64::MAX times the character index would overflow.
+    let span = i128::from(segment.end_ms) - i128::from(segment.start_ms);
+    let offset = span * at as i128 / chars.len().max(1) as i128;
+    let cut = segment.start_ms + i64::try_from(offset).unwrap_or(i64::MAX - segment.start_ms);
     b.apply(Change::new(
         Entity::TranscriptSegment,
         id,
@@ -2698,9 +2714,16 @@ fn check_optional_date(field: &str, value: Option<&str>) -> Result<()> {
     value.map_or(Ok(()), |v| check_date(field, v))
 }
 
+/// Longest estimate, in minutes (about 2,000 working days). Far longer ones put roadmap
+/// bars before year 0, which broke the whole roadmap.
+pub const MAX_ESTIMATE_MIN: i64 = 1_000_000;
+
 fn check_estimate(minutes: Option<i64>) -> Result<()> {
     match minutes {
         Some(m) if m < 0 => Err(Error::invalid("estimate cannot be negative")),
+        Some(m) if m > MAX_ESTIMATE_MIN => Err(Error::invalid(format!(
+            "an estimate is limited to {MAX_ESTIMATE_MIN} minutes"
+        ))),
         _ => Ok(()),
     }
 }

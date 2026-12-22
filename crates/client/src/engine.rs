@@ -17,6 +17,8 @@ use taskmaster_core::{AuthMode, Store, TeamInfo, now_ms};
 use crate::{Client, Files, SyncReport};
 
 /// Edits within this pause make one round.
+/// Most rounds one kick runs back to back (see `run_rounds`).
+const MAX_ROUNDS: u32 = 5;
 const SETTLE: Duration = Duration::from_secs(2);
 /// Edits of a team board go this long after the first one, so someone who keeps drawing is
 /// followed (ADR 043).
@@ -229,6 +231,11 @@ pub trait Host {
     fn pending_elsewhere(&self) -> u32 {
         0
     }
+    /// Of those, the ones never sent ([`Store::unsent`]): not those waiting for rows the
+    /// server lacks, which another round right away would not place either.
+    fn unsent_elsewhere(&self) -> u32 {
+        self.pending_elsewhere()
+    }
     /// The team space's sync cursor when a team space is open.
     fn team_cursor(&self) -> Option<i64> {
         None
@@ -428,7 +435,9 @@ impl Engine {
     }
 
     fn run_rounds(&self, host: &impl Host, mut whole: bool) {
-        loop {
+        // Rounds settle in one or two; the bound keeps a host whose changes never leave
+        // (a phone's team ops waiting on a teammate's rows) from syncing in a loop.
+        for _ in 0..MAX_ROUNDS {
             let _round = lock(&self.round);
             let Some(account) = host.account().filter(|a| a.joined) else {
                 break;
@@ -514,8 +523,12 @@ impl Engine {
             let run = lock(&self.run);
             (run.announced, run.announced_team)
         };
-        let personal = pending_personal(host) > 0 || announced > personal_cursor;
-        let team = host.pending_elsewhere() > 0
+        let unsent = lock(host.store())
+            .unsent(1)
+            .map(|p| !p.ops.is_empty())
+            .unwrap_or(false);
+        let personal = unsent || announced > personal_cursor;
+        let team = host.unsent_elsewhere() > 0
             || team_cursor.is_some_and(|cursor| announced_team > cursor);
         (personal, team)
     }

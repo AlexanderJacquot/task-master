@@ -469,7 +469,7 @@ pub fn terminal_command_for(
 /// Starts the line that ends a run log (`agents/<id>/run.log`).
 pub const RUN_END_PREFIX: &str = "=== Run ended";
 
-/// Windows without Windows Terminal: a console window through `cmd /c start` for Claude.
+/// Windows without Windows Terminal: Claude in a console window of its own.
 #[allow(dead_code)]
 pub fn windows_console_fallback(
     settings: &AgentSettings,
@@ -488,7 +488,9 @@ pub fn windows_console_fallback(
     )
 }
 
-/// Windows without Windows Terminal: a console window through `cmd /c start`.
+/// Windows without Windows Terminal: the agent itself, which the caller starts in a console
+/// window of its own (`CREATE_NEW_CONSOLE`). Not through `cmd /c start`: cmd parses the
+/// line again, so a folder named `R&D` or `100%` would run part of it as a command.
 pub fn windows_console_fallback_for(
     settings: &AgentSettings,
     provider: AgentProvider,
@@ -498,23 +500,9 @@ pub fn windows_console_fallback_for(
     pid_file: Option<&str>,
 ) -> Launch {
     let cli_path = settings.cli_path(provider);
-    let resume = resume.to_vec();
-    let mut args = vec!["/c".to_owned(), "start".into(), String::new()];
     match runtime {
-        AgentRuntime::Wsl => {
-            let inner = wsl_resume(settings, cli_path, folder, &resume, pid_file);
-            args.push(inner.program);
-            args.extend(inner.args);
-        }
-        AgentRuntime::Native => {
-            args.extend(["/D".into(), folder.to_owned(), cli_path.to_owned()]);
-            args.extend(resume);
-        }
-    }
-    Launch {
-        program: "cmd.exe".into(),
-        args,
-        cwd: None,
+        AgentRuntime::Wsl => wsl_resume(settings, cli_path, folder, resume, pid_file),
+        AgentRuntime::Native => in_runtime(settings, runtime, folder, cli_path, resume.to_vec()),
     }
 }
 
@@ -1084,19 +1072,18 @@ mod tests {
             &resume,
             None,
         );
-        assert_eq!(console.program, "cmd.exe");
-        assert_eq!(console.args[..4], ["/c", "start", "", "wsl.exe"]);
+        assert_eq!(console.program, "wsl.exe");
+        // The folder is an argument of its own, never parsed by cmd: `&` and `%` stay text.
         let console = windows_console_fallback(
             &settings(AgentRuntime::Native),
             AgentRuntime::Native,
-            r"C:\dev",
+            r"C:\dev\R&D 100%",
             &resume,
             None,
         );
-        assert_eq!(
-            console.args[3..],
-            ["/D", r"C:\dev", "claude", "--resume", id]
-        );
+        assert_eq!(console.program, "claude");
+        assert_eq!(console.args, ["--resume", id]);
+        assert_eq!(console.cwd, Some(PathBuf::from(r"C:\dev\R&D 100%")));
 
         // With the session's MCP config, the terminal keeps the task-master tools.
         let with_tools = plain_resume(id, Some("/data/agents/s1/mcp.json"));
@@ -1182,7 +1169,8 @@ mod tests {
             &resume,
             Some("/mnt/c/agents/s1/terminal.pid"),
         );
-        assert_eq!(console.args[3..10], wt.args[..7]);
+        assert_eq!(console.program, wt.args[0]);
+        assert_eq!(console.args, wt.args[1..]);
 
         let native = settings(AgentRuntime::Native);
         let probe = probe_command(&native, AgentRuntime::Native, Os::Linux, 4242).unwrap();

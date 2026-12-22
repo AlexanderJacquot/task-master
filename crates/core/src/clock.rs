@@ -54,6 +54,9 @@ pub(crate) fn check_date(field: &str, value: &str) -> Result<()> {
     Ok(())
 }
 
+/// Largest counter that fits the five digits of the encoding.
+const MAX_COUNTER: u32 = 99_999;
+
 /// Hybrid logical clock: wall time + counter + device.
 ///
 /// Encoded as `{wall_ms:013}-{counter:05}-{device_id}` so string order is clock order.
@@ -76,11 +79,16 @@ impl Hlc {
         }
     }
 
+    /// Reads a clock of the padded shape only: an unpadded one (`5-0-x`) would sort after
+    /// every real clock and win every field it touched. A counter wider than five digits,
+    /// which older versions could write, still reads.
     pub(crate) fn parse(hlc: &str) -> Option<(i64, u32)> {
         let mut parts = hlc.splitn(3, '-');
-        let wall = parts.next()?.parse().ok()?;
-        let counter = parts.next()?.parse().ok()?;
-        Some((wall, counter))
+        let digits = |s: &str| s.bytes().all(|b| b.is_ascii_digit());
+        let wall = parts.next().filter(|w| w.len() == 13 && digits(w))?;
+        let counter = parts.next().filter(|c| c.len() >= 5 && digits(c))?;
+        parts.next().filter(|device| !device.is_empty())?;
+        Some((wall.parse().ok()?, counter.parse().ok()?))
     }
 
     /// Receive rule: moves the clock to `seen` (another replica's or another process's
@@ -99,8 +107,13 @@ impl Hlc {
         if now > self.wall {
             self.wall = now;
             self.counter = 0;
-        } else {
+        } else if self.counter < MAX_COUNTER {
             self.counter += 1;
+        } else {
+            // Five digits used up (a peer's clock far ahead, many writes): the next
+            // millisecond, so the string keeps its width and its order.
+            self.wall += 1;
+            self.counter = 0;
         }
         format!("{:013}-{:05}-{}", self.wall, self.counter, self.device_id)
     }
@@ -166,6 +179,33 @@ mod tests {
         assert!(clock.tick(2_000) > next);
         clock.observe("garbage");
         assert_eq!(Hlc::parse(&remote), Some((9_000, 0)));
+    }
+
+    #[test]
+    fn hlc_stays_ordered_when_the_counter_runs_out() {
+        // A peer far ahead: every local tick counts up until real time catches up.
+        let mut clock = Hlc::new("d".into(), None);
+        clock.observe("9000000000000-99998-x");
+        let a = clock.tick(1);
+        let b = clock.tick(1);
+        let c = clock.tick(1);
+        assert!(a < b && b < c, "{a} {b} {c}");
+        assert_eq!(b.len(), a.len(), "the counter keeps its width: {b}");
+    }
+
+    #[test]
+    fn hlc_parse_wants_the_padded_shape() {
+        assert_eq!(Hlc::parse("0000000009000-00000-b"), Some((9_000, 0)));
+        // An unpadded clock would sort after every real one.
+        for bad in [
+            "5-0-x",
+            "9000-00000-x",
+            "0000000009000-0-x",
+            "0000000009000-00000-",
+            "garbage",
+        ] {
+            assert_eq!(Hlc::parse(bad), None, "{bad}");
+        }
     }
 
     #[test]

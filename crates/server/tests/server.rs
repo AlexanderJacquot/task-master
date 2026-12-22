@@ -309,6 +309,78 @@ fn the_device_clock_is_corrected_from_the_server() {
     assert!((now_ms() - at).abs() < 5_000);
 }
 
+/// A clock far ahead (or not of the padded shape, which sorts after every real one) would
+/// win its fields against every later edit, everywhere: the server refuses such an op.
+#[test]
+fn ops_stamped_in_the_future_are_refused() {
+    let (url, state) = server(Config::default());
+    let a = device();
+    let id = add_task(&a, "one");
+    let client = Client::new(&url, None);
+    sync(&client, &a).unwrap();
+    let schema_version = a.lock().unwrap().schema_version().unwrap();
+    let op = |hlc: String| SyncOp {
+        op_id: new_id(),
+        device_id: "evil".into(),
+        hlc,
+        entity: "task".into(),
+        entity_id: id.clone(),
+        kind: "update".into(),
+        patch: json!({ "title": "frozen" }).as_object().unwrap().clone(),
+        batch_id: None,
+        author_id: None,
+    };
+    for hlc in ["9999999999998-00000-evil".to_owned(), "9-0-evil".to_owned()] {
+        match client.push(&PushRequest {
+            schema_version,
+            ops: vec![op(hlc.clone())],
+        }) {
+            Err(ClientError::Http(400, message)) => assert!(message.contains("clock"), "{message}"),
+            other => panic!("{hlc}: expected a refusal, got {other:?}"),
+        }
+    }
+    // Two days ahead is refused; a few hours ahead is a date briefly wrong: let through.
+    let days = format!("{:013}-00000-far", now_ms() + 2 * 24 * 3_600_000);
+    assert!(matches!(
+        client.push(&PushRequest {
+            schema_version,
+            ops: vec![op(days)]
+        }),
+        Err(ClientError::Http(400, _))
+    ));
+    let soon = format!("{:013}-00000-ok", now_ms() + 3 * 3_600_000);
+    client
+        .push(&PushRequest {
+            schema_version,
+            ops: vec![op(soon)],
+        })
+        .unwrap();
+    let titles: Vec<String> = state
+        .store()
+        .snapshot()
+        .unwrap()
+        .tasks
+        .into_iter()
+        .map(|t| t.title)
+        .collect();
+    assert_eq!(titles, ["frozen"]);
+
+    // A log that took in a future clock before this check: every replica's clock moved
+    // there, and their next writes still go through.
+    let year = 365 * 24 * 3_600_000;
+    let ahead = now_ms() + year;
+    state
+        .store()
+        .apply_remote(vec![op(format!("{ahead:013}-00000-past"))], None)
+        .unwrap();
+    client
+        .push(&PushRequest {
+            schema_version,
+            ops: vec![op(format!("{ahead:013}-00001-next"))],
+        })
+        .unwrap();
+}
+
 // ---------------------------------------------------------------------------------------
 // OpenID Connect
 
@@ -401,6 +473,37 @@ fn oidc_sign_in_gives_a_device_token() {
     let mut forged = id_token(&issuer, "task-master", &["family"], 300);
     forged.replace_range(forged.len() - 4.., "AAAA");
     assert!(anonymous.oidc_exchange(&forged, "x").is_err());
+}
+
+#[test]
+fn oidc_sign_in_on_a_team_server_makes_a_member() {
+    let issuer = fake_provider();
+    let (url, state) = server(Config {
+        auth: AuthMode::Oidc,
+        oidc_issuer: Some(issuer.clone()),
+        team: true,
+        team_name: "Platform".into(),
+        ..Config::default()
+    });
+    let anonymous = Client::new(&url, None);
+    let sign_in = |device: &str| {
+        anonymous
+            .oidc_exchange(&id_token(&issuer, "task-master", &[], 300), device)
+            .unwrap()
+            .token
+    };
+    // The first sign-in makes the user; the next device is the same member.
+    let laptop = state.tokens.grant(&sign_in("Laptop")).unwrap();
+    let alex = laptop.user.expect("a member's token");
+    assert_eq!(alex.name, "alex");
+    let phone = state.tokens.grant(&sign_in("Phone")).unwrap();
+    assert_eq!(phone.user.map(|u| u.id), Some(alex.id.clone()));
+    // Removed from the team: signing in again does not bring them back.
+    state.tokens.remove_user(&alex.id).unwrap();
+    let err = anonymous
+        .oidc_exchange(&id_token(&issuer, "task-master", &[], 300), "Laptop")
+        .unwrap_err();
+    assert!(matches!(err, ClientError::Unauthorized(_)), "{err}");
 }
 
 #[test]
@@ -543,14 +646,54 @@ fn skipped_pushes_remain_pending() {
                         ..PushResult::default()
                     })
                 }),
+            )
+            .route(
+                "/sync/pull",
+                axum::routing::get(|| async { axum::Json(PullPage::default()) }),
             ),
     );
     let a = device();
     add_task(&a, "must stay pending");
     assert_eq!(a.lock().unwrap().schema_version().unwrap(), schema);
-    let err = sync(&Client::new(&fake, None), &a).unwrap_err();
-    assert!(matches!(err, ClientError::Protocol(_)));
+    // The round goes on (it pulls); the op waits in the outbox, sent again next round.
+    let report = sync(&Client::new(&fake, None), &a).unwrap();
+    assert_eq!((report.waiting, report.pushed), (1, 0));
     assert_eq!(a.lock().unwrap().outbox(10).unwrap().ops.len(), 1);
+    assert!(a.lock().unwrap().unsent(10).unwrap().ops.is_empty());
+    assert_eq!(sync(&Client::new(&fake, None), &a).unwrap().waiting, 1);
+}
+
+#[test]
+fn a_restored_server_that_caught_up_is_noticed() {
+    let (old_url, _) = server(Config::default());
+    let a = device();
+    add_task(&a, "only on a");
+    sync(&Client::new(&old_url, None), &a).unwrap();
+    let cursor = a.lock().unwrap().sync_cursor().unwrap();
+
+    // Restored from an older backup, then other devices pushed past a's cursor.
+    let (new_url, state) = server(Config::default());
+    let c = device();
+    while state.store().last_seq().unwrap() <= cursor {
+        add_task(&c, "from c");
+        sync(&Client::new(&new_url, None), &c).unwrap();
+    }
+    let report = sync(&Client::new(&new_url, None), &a).unwrap();
+    assert!(
+        report.server_reset,
+        "the server's op at a's cursor is another"
+    );
+    assert!(titles(&a).contains(&"from c".to_owned()));
+    let on_server: Vec<String> = state
+        .store()
+        .snapshot()
+        .unwrap()
+        .tasks
+        .into_iter()
+        .map(|t| t.title)
+        .collect();
+    assert!(on_server.contains(&"only on a".to_owned()));
+    assert!(!sync(&Client::new(&new_url, None), &a).unwrap().server_reset);
 }
 
 #[allow(dead_code)]

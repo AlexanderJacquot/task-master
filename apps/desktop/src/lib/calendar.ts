@@ -92,9 +92,10 @@ export function periodLabel(mode: CalendarMode, iso: string): string {
 
 /** Local time for a minute of a day (minutes past 24:00 roll into the next day). */
 export function atMinute(iso: string, minute: number): number {
-  const date = parseIso(iso);
-  date.setMinutes(minute);
-  return date.getTime();
+  // From the date's parts, not from its midnight: where DST skips midnight (Santiago),
+  // that is 01:00, and adding minutes to it lands an hour late.
+  const [y, m, d] = iso.split("-").map(Number);
+  return new Date(y ?? 1970, (m ?? 1) - 1, d ?? 1, 0, minute).getTime();
 }
 
 /** Minutes since local midnight. */
@@ -173,18 +174,26 @@ export interface Segment<T extends Span> {
 export function segmentsOn<T extends Span>(items: Iterable<T>, iso: string): Array<Segment<T>> {
   const dayStart = parseIso(iso).getTime();
   const dayEnd = parseIso(addDays(iso, 1)).getTime();
-  const dayLength = (dayEnd - dayStart) / 60_000; // 23 or 25 hours on DST days
   const out: Array<Segment<T>> = [];
   for (const item of items) {
     if (item.end_at <= dayStart || item.start_at >= dayEnd) continue;
     const continuesBefore = item.start_at < dayStart;
     const continuesAfter = item.end_at > dayEnd;
     const startMin = continuesBefore ? 0 : minuteOfDay(item.start_at);
+    // The grid is wall-clock time: the end is where its clock time is, not the start plus
+    // the minutes elapsed (an hour apart across a DST change). Ending at the next midnight
+    // fills the day. Within the hour a fall-back day repeats, the end can read before the
+    // start: then the elapsed minutes.
+    const wallEnd = item.end_at >= dayEnd ? DAY_MIN : minuteOfDay(item.end_at);
     const shown = (item.end_at - Math.max(item.start_at, dayStart)) / 60_000;
     out.push({
       item,
       startMin,
-      endMin: continuesAfter ? DAY_MIN : Math.min(startMin + shown, dayLength, DAY_MIN),
+      endMin: continuesAfter
+        ? DAY_MIN
+        : wallEnd > startMin
+          ? wallEnd
+          : Math.min(startMin + shown, DAY_MIN),
       continuesBefore,
       continuesAfter,
     });

@@ -1,5 +1,5 @@
 //! `GET /roadmap.svg` and `GET /roadmap.png` (ADR 035): a roadmap drawn from the server's
-//! replica, for integrations (a status page, a wiki, a chat bot). The core builds the
+//! own replica (on a team server, refused to members' tokens), for integrations (a status page, a wiki, a chat bot). The core builds the
 //! roadmap a saved view or the query shows (`roadmap_image`) and draws it
 //! (`render_roadmap`), the same code as the desktop's "Export image" (ADR 034); the PNG is
 //! that SVG rasterized here (`raster`).
@@ -18,7 +18,7 @@ use taskmaster_core::{
 
 use crate::auth::Scope;
 use crate::raster;
-use crate::{ApiError, ApiResult, AppState, authorize_any, blocking};
+use crate::{ApiError, ApiResult, AppState, authorize_any, blocking, own_space_only};
 
 /// The query: a saved roadmap view, or the plain roadmap's filters. `zoom`, `theme` and
 /// `today` go with either.
@@ -164,7 +164,11 @@ pub async fn svg(
     headers: HeaderMap,
     query: QueryResult,
 ) -> ApiResult<Response> {
-    authorize_any(&state, &headers, &[Scope::ApiRead, Scope::Sync])?;
+    // Drawn from the server's own space: not a team member's to read.
+    own_space_only(
+        &state,
+        authorize_any(&state, &headers, &[Scope::ApiRead, Scope::Sync])?,
+    )?;
     let Query(q) = query.map_err(|e| bad(e.body_text()))?;
     if q.scale.is_some() {
         return Err(bad("scale goes with roadmap.png"));
@@ -199,7 +203,11 @@ pub async fn png(
     headers: HeaderMap,
     query: QueryResult,
 ) -> ApiResult<Response> {
-    authorize_any(&state, &headers, &[Scope::ApiRead, Scope::Sync])?;
+    // Drawn from the server's own space: not a team member's to read.
+    own_space_only(
+        &state,
+        authorize_any(&state, &headers, &[Scope::ApiRead, Scope::Sync])?,
+    )?;
     let Query(q) = query.map_err(|e| bad(e.body_text()))?;
     let scale = q.scale.unwrap_or(raster::DEFAULT_SCALE);
     if !(1.0..=raster::MAX_SCALE).contains(&scale) {

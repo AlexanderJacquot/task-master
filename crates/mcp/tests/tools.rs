@@ -2837,3 +2837,108 @@ async fn board_input_is_checked() {
     refused(&client, "get_board", json!({ "board_id": "x" })).await;
     client.cancel().await.unwrap();
 }
+
+/// A session reads files by path only inside its own folder: in "Plan only" or "Ask first"
+/// Claude Code refuses to read elsewhere, and attaching a file is a way to read it (and
+/// to sync it out).
+#[tokio::test(flavor = "current_thread")]
+async fn a_session_attaches_files_only_from_its_folder() {
+    let mut f = fixture();
+    let folder = temp_dir("session-folder");
+    let session = f
+        .store
+        .execute_without_undo(vec![Command::CreateAgentSession {
+            session: NewAgentSession {
+                id: None,
+                task_id: f.task.clone(),
+                provider: AgentProvider::Claude,
+                claude_session_id: new_id(),
+                folder: folder.display().to_string(),
+                runtime: AgentRuntime::Native,
+                permission_mode: "plan".into(),
+                model: None,
+                prompt: String::new(),
+            },
+        }])
+        .unwrap()
+        .agent_sessions
+        .remove(0)
+        .id;
+    let store = f.store.with_files(temp_dir("files"));
+    let client = connect(TaskServer::new(store, Some(&session)).unwrap()).await;
+    let task = f.task.clone();
+
+    let inside = folder.join("notes.txt");
+    std::fs::write(&inside, "mine").unwrap();
+    ok(
+        &client,
+        "attach_file",
+        json!({ "task_id": task, "path": inside.display().to_string() }),
+    )
+    .await;
+
+    let outside = temp_dir("elsewhere").join("id_ed25519");
+    std::fs::write(&outside, "secret").unwrap();
+    let message = refused(
+        &client,
+        "attach_file",
+        json!({ "task_id": task, "path": outside.display().to_string() }),
+    )
+    .await;
+    assert!(message.contains("folder"), "{message}");
+    let sneaky = format!("{}/../{}", folder.display(), "x");
+    refused(
+        &client,
+        "attach_file",
+        json!({ "task_id": task, "path": sneaky }),
+    )
+    .await;
+    #[cfg(unix)]
+    {
+        let link = folder.join("link.txt");
+        std::os::unix::fs::symlink(&outside, &link).unwrap();
+        refused(
+            &client,
+            "attach_file",
+            json!({ "task_id": task, "path": link.display().to_string() }),
+        )
+        .await;
+    }
+    client.cancel().await.unwrap();
+}
+
+/// With editing turned off, deleting an agent task does not take the user's own subtasks
+/// under it along.
+#[tokio::test(flavor = "current_thread")]
+async fn deleting_an_agent_task_spares_the_users_subtasks_when_editing_is_off() {
+    let mut f = fixture();
+    let agent_task = f
+        .store
+        .execute(Command::CreateTask {
+            task: NewTask {
+                title: "Agent step".into(),
+                owner: TaskOwner::Agent,
+                ..NewTask::default()
+            },
+        })
+        .unwrap()
+        .tasks
+        .remove(0)
+        .id;
+    f.store
+        .execute(Command::CreateTask {
+            task: NewTask {
+                title: "My own subtask".into(),
+                parent_id: Some(agent_task.clone()),
+                ..NewTask::default()
+            },
+        })
+        .unwrap();
+    let server = TaskServer::new(f.store, None)
+        .unwrap()
+        .with_edit_user_tasks(false);
+    let client = connect(server).await;
+    let message = refused(&client, "delete_task", json!({ "task_id": agent_task })).await;
+    assert!(message.contains("turned off"), "{message}");
+    client.cancel().await.unwrap();
+}

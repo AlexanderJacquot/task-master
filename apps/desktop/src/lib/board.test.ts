@@ -320,6 +320,17 @@ describe("buildBoard", () => {
   });
 });
 
+describe("ranked", () => {
+  it("is the drag order under the manual sort only", () => {
+    const t = [task({ priority: "low" }), task({ priority: "urgent" })];
+    const by = (sort: SortBy) =>
+      build(t, { kind: "all" }, ctx(), statuses, none, { ...plain, sort }).ranked;
+    expect(by("manual")).toBe(true);
+    expect(by("default")).toBe(true);
+    expect(by("priority")).toBe(false);
+  });
+});
+
 describe("ranksForDrop", () => {
   it("returns one key between the new neighbours", () => {
     const ranks = { a: "a0", b: "a1", m: "a5" };
@@ -364,6 +375,16 @@ describe("ranksForDrop", () => {
       (merged[p] as string) < (merged[q] as string) ? -1 : 1,
     );
     expect(sorted).toEqual(order);
+  });
+
+  it("keeps the ranks above a tie, so cards a filter hides keep their place", () => {
+    // `h` is hidden by a filter: the cards shown are renumbered only between a1 and a2.
+    const ranks = { a: "a0", b: "a1", c: "a1", d: "a2", m: "a9", h: "a05" };
+    const order = ["a", "b", "m", "c", "d"];
+    const out = ranksForDrop(order, "m", ranks);
+    expect(Object.keys(out).sort()).toEqual(["c", "m"]);
+    for (const key of Object.values(out)) expect(key > "a1" && key < "a2").toBe(true);
+    expect((out.m as string) < (out.c as string)).toBe(true);
   });
 
   it("refuses cards that are not next to each other", () => {

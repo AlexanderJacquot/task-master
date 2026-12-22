@@ -76,6 +76,11 @@ export interface Lane {
 export interface Board {
   columns: Column[];
   lanes: Lane[];
+  /**
+   * Cards sit in their drag order (rank). False under another sort, which places them: a
+   * drag then only moves a card to another column or lane, and ranks stay as they are.
+   */
+  ranked: boolean;
 }
 
 export interface BoardLookups {
@@ -268,8 +273,8 @@ export function buildBoard(
   }
 
   // Manual (and the smart order, which a board has no use for) is the drag order.
-  const byCard =
-    query.sort === "default" || query.sort === "manual" ? compareRank : comparator(query.sort, ctx);
+  const ranked = query.sort === "default" || query.sort === "manual";
+  const byCard = ranked ? compareRank : comparator(query.sort, ctx);
   for (const lane of lanes.values()) {
     for (const cell of Object.values(lane.cells)) cell.sort((a, b) => byCard(a.task, b.task));
   }
@@ -290,6 +295,7 @@ export function buildBoard(
       };
     }),
     lanes: ordered.map(({ order: _order, ...lane }) => lane),
+    ranked,
   };
 }
 
@@ -297,8 +303,11 @@ export function buildBoard(
  * New ranks after dropping `moved` (one card, or several dragged together) so that a cell
  * reads `order` (ids, top to bottom, the moved cards included; several cards must sit next
  * to each other). Usually new keys between the new neighbours only. When those neighbours
- * share a rank (or are out of order), the whole cell is renumbered so the drop still lands
- * where it was shown. Returns only the ranks that change.
+ * share a rank (or are out of order), the cards below the drop that are not above the card
+ * before it get new keys too, between that card and the next higher rank, so the drop still
+ * lands where it was shown. The rest keep theirs: `order` may be only the cards a filter
+ * shows, and renumbering it from scratch would collide with the hidden ones. Returns only
+ * the ranks that change.
  */
 export function ranksForDrop(
   order: string[],
@@ -323,11 +332,13 @@ export function ranksForDrop(
     }
     return out;
   }
-  let prev: string | null = null;
-  for (const id of order) {
-    const key = rankBetween(prev, null);
-    if (ranks[id] !== key || movedSet.has(id)) out[id] = key;
-    prev = key;
+  let end = next;
+  while (end < order.length && (ranks[order[end] as string] as string) <= before) end += 1;
+  const upper = end < order.length ? (ranks[order[end] as string] as string) : null;
+  let prev = before;
+  for (const id of order.slice(at, end)) {
+    prev = rankBetween(prev, upper);
+    out[id] = prev;
   }
   return out;
 }

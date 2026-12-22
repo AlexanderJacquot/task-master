@@ -1,6 +1,6 @@
 import { Link, useNavigate } from "@tanstack/react-router";
 import { ChevronRight } from "lucide-react";
-import { type ReactNode, useEffect, useMemo } from "react";
+import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { DatePicker } from "../../components/DatePicker";
 import {
   ArrowLeftIcon as ArrowLeft,
@@ -49,7 +49,7 @@ import { PropertyPills } from "./PropertyPills";
 import { SubtaskList } from "./SubtaskList";
 import { TagPicker } from "./TagPicker";
 import { TaskPicker } from "./TaskPicker";
-import { TitleField } from "./TitleField";
+import { fitHeight, TitleField } from "./TitleField";
 import { descriptionExcerpt, useDescriptionFolded } from "./useDescriptionFolded";
 import { useTaskAttachments, useTaskFiles } from "./useTaskFiles";
 
@@ -66,6 +66,103 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
 
 const fieldInput =
   "w-full rounded-md border border-transparent bg-transparent px-1.5 py-0.5 text-ink hover:border-line-strong focus:border-accent focus:outline-none";
+
+/**
+ * Keeps what is typed in a field while the task changes elsewhere (an agent, a sync, another
+ * window): those edits show only while it is not focused, so a write landing meanwhile
+ * neither wipes the text nor takes the focus. `edited` says whether the user typed since
+ * focusing, so leaving the field untouched never writes the old value back.
+ */
+function useDraft<T extends HTMLElement>(value: string) {
+  const [draft, setDraft] = useState(value);
+  const ref = useRef<T>(null);
+  const edited = useRef(false);
+  useEffect(() => {
+    const el = ref.current;
+    if (el && document.activeElement !== el) setDraft(value);
+  }, [value]);
+  const type = (next: string) => {
+    edited.current = true;
+    setDraft(next);
+  };
+  /** Ends the edit: what was typed, or null when nothing was (the field shows `value`). */
+  const finish = (): string | null => {
+    const typed = edited.current ? draft : null;
+    edited.current = false;
+    if (typed === null) setDraft(value);
+    return typed;
+  };
+  return { draft, setDraft, ref, type, finish };
+}
+
+function TaskTitle({
+  title,
+  onSave,
+  className,
+}: {
+  title: string;
+  onSave(title: string): void;
+  className: string;
+}) {
+  const { draft, setDraft, ref, type, finish } = useDraft<HTMLTextAreaElement>(title);
+  // The height follows a title set from outside too (TitleField fits it only as it is typed in).
+  // biome-ignore lint/correctness/useExhaustiveDependencies: refits whenever the text changes
+  useLayoutEffect(() => {
+    if (ref.current) fitHeight(ref.current);
+  }, [draft]);
+  return (
+    <TitleField
+      ref={ref}
+      value={draft}
+      aria-label="Title"
+      className={className}
+      onChange={(e) => type(e.currentTarget.value)}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          e.currentTarget.blur();
+        }
+      }}
+      onBlur={() => {
+        const value = finish()?.trim();
+        if (!value || value === title) setDraft(title);
+        else onSave(value);
+      }}
+    />
+  );
+}
+
+function EstimateInput({
+  minutes,
+  onSave,
+}: {
+  minutes: number | null;
+  onSave(minutes: number | null): void;
+}) {
+  const { draft, setDraft, ref, type, finish } = useDraft<HTMLInputElement>(
+    minutes === null ? "" : String(minutes),
+  );
+  return (
+    <input
+      ref={ref}
+      type="number"
+      min={0}
+      step={5}
+      aria-label="Estimate in minutes"
+      placeholder="minutes"
+      value={draft}
+      onChange={(e) => type(e.currentTarget.value)}
+      onBlur={() => {
+        const raw = finish();
+        if (raw === null) return;
+        const value = raw === "" ? null : Math.max(0, Math.round(Number(raw)));
+        if (value !== minutes && !Number.isNaN(value)) onSave(value);
+        else setDraft(minutes === null ? "" : String(minutes));
+      }}
+      className={fieldInput}
+    />
+  );
+}
 
 function useProjectOptions(task: Task | undefined) {
   const projects = useStoreState((s) => s.projects);
@@ -167,10 +264,10 @@ export function TaskEditor({
           size={page ? "lg" : "md"}
         />
       </span>
-      <TitleField
-        key={`title-${task.updated_at}`}
-        defaultValue={task.title}
-        aria-label="Title"
+      <TaskTitle
+        key={task.id}
+        title={task.title}
+        onSave={(title) => change([{ title }])}
         className={cx(
           "w-full resize-none overflow-hidden rounded-lg border border-transparent bg-transparent px-1 focus:outline-none",
           page
@@ -178,17 +275,6 @@ export function TaskEditor({
             : "font-display text-[22px] leading-tight hover:border-line-strong focus:border-accent",
           done && "text-ink-3",
         )}
-        onKeyDown={(e) => {
-          if (e.key === "Enter") {
-            e.preventDefault();
-            e.currentTarget.blur();
-          }
-        }}
-        onBlur={(e) => {
-          const value = e.currentTarget.value.trim();
-          if (!value) e.currentTarget.value = task.title;
-          else if (value !== task.title) change([{ title: value }]);
-        }}
       />
     </div>
   );
@@ -299,21 +385,10 @@ export function TaskEditor({
         </button>
       </Field>
       <Field label="Estimate">
-        <input
-          key={`estimate-${task.updated_at}`}
-          type="number"
-          min={0}
-          step={5}
-          aria-label="Estimate in minutes"
-          placeholder="minutes"
-          defaultValue={task.estimate_min ?? ""}
-          onBlur={(e) => {
-            const raw = e.currentTarget.value;
-            const value = raw === "" ? null : Math.max(0, Math.round(Number(raw)));
-            if (value !== task.estimate_min && !Number.isNaN(value))
-              change([{ estimate_min: value }]);
-          }}
-          className={fieldInput}
+        <EstimateInput
+          key={task.id}
+          minutes={task.estimate_min}
+          onSave={(estimate_min) => change([{ estimate_min }])}
         />
       </Field>
       <Field label="Time">

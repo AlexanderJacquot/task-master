@@ -199,3 +199,18 @@ optional.
 - **M13 desktop sync**: worker, Settings → Sync, join flow, blobs, calendar runner choice.
 - **M14 API**: `/api/v1` (needs ViewSpec compiled to SQL), dashboard integration.
 - **M15 CLI and MCP** (local, and remote for MCP).
+
+## Amendment (2026-12-22): noticing a restore, ops the server cannot place
+
+- A device detected a restored server only when the server's newest `seq` was below its
+  cursor. Once other devices pushed past that point it could not tell, and its ops newer
+  than the backup stayed off the server. Pull pages now carry `at_cursor`, the id of the
+  server's op at the `seq` asked for. The device remembers the id of the op at its cursor
+  (`sync_state.cursor_op`), and a different one also means "send everything again".
+  Servers that do not send it are checked as before.
+- A push the server partly skips (ops on rows it lacks) no longer fails the round. The
+  device sends those ops again next round (`keep_pending_after`), reports them as
+  `waiting`, and goes on to pull. `sync_state.tried_seq` tells them from changes never sent,
+  so the engine does not loop on them. On a team server they are a member's edits to rows
+  whose create no device has sent again yet after a restore. Any member's device that
+  pulled the create sends it again too (ADR 033), and then they land.

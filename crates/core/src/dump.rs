@@ -217,7 +217,9 @@ pub(crate) fn import(
         let list = match file.tables.get(*table) {
             Some(Value::Array(list)) => list.as_slice(),
             Some(_) => return Err(Error::invalid(format!("'{table}' must be a list of rows"))),
-            None => &[],
+            // Every export of this schema version lists every table, empty or not: one
+            // missing means a truncated or hand-made file, which would empty it.
+            None => return Err(Error::invalid(format!("the file has no '{table}' table"))),
         };
         for row in list {
             let Value::Object(row) = row else {

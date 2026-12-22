@@ -13,6 +13,69 @@ now passes its loaded status down, so there is one fetch. Regression test "choos
 project even when a later status call is slow" fails on the old component. The test file passed
 50 runs in a row, and 60 more in 4 parallel loops under load.
 
+**Stress test and audit** (2026-12-21, branch `fix/stress-audit` from `main`; task "Deep stress
+test and audit" `01a2960b`). Five parallel code audits (core mutations, sync and server,
+parsing and dates, shell security, frontend store), a randomized stress test of the core, a
+walk through every page of the showcase. Every fix ships with a test that failed before it.
+- Stress test `crates/core/tests/stress.rs`: seeded random sequences of valid and invalid
+  commands (single and batched); after each, the store is coherent and a refusal changed
+  nothing; then undo and redo walk every state back and forth exactly. 300 seeds × 500 steps
+  pass (`STRESS_SEEDS`/`STRESS_STEPS`, in `--release`).
+- Crash: `^+é` in capture panicked the parser (byte `split_at`), and the panic poisoned the
+  desktop store lock: every later command failed until restart. Parser is char-safe (a test
+  parses every prefix of odd input); the shell now recovers a poisoned space lock (`lock()` in
+  `lib.rs`), as the sync modules already did. `^02-29` finds the next leap year.
+- Undo, redo and revert replayed inverses without any check: after related rows changed (an
+  agent, another process, sync) they could leave parent or project cycles, subtasks of deleted
+  parents, tasks in deleted projects or statuses, `completed_at` out of step. `history::replay`
+  now runs the sync repair pass after the inverse, and refuses a dependency circle (the entry
+  is dropped so the stack does not jam). 3.5 ms per undo on 10k tasks (perf test added).
+- Core: two `StatusId` changes in one update left `completed_at`; blocks and sessions on team
+  tasks could not be moved or ended, and one running session on a team task made the start-up
+  interrupt fail for all; `split_segment` overflow; the HLC counter past 99 999 grew a digit
+  and broke ordering (now rolls into the next ms), unpadded remote clocks (`5-0-x`) beat every
+  real one (now refused); note folders in a cycle or a deleted folder after sync (repaired);
+  estimates capped at 1,000,000 min (bigger broke the roadmap image).
+- Security: an agent session may attach files by path only from its own folder (a plan-mode
+  agent could attach `~/.ssh` keys, and the copy synced out); deleting an agent task no longer
+  takes the user's own subtasks with editing off; importing attachments hashes before storing
+  (a wrong-named copy of an existing file deleted it); an export missing a table is refused
+  (it emptied it); `open_attachment` refuses programs and scripts; a `config.json` that does
+  not parse keeps every section that does and is copied aside (it reset the data folder and
+  sync account, then was overwritten), and is written 0600 from creation.
+- Follow-ups (2026-12-22): secrets (S3 secret key, Google client secret and refresh token,
+  sync token) moved from `config.json` to the OS keychain, with the file as fallback where
+  there is none (ADR 007 amendment); the server's remote MCP refuses team members' tokens;
+  OIDC sign-in on a team server makes the person a member (a removed one stays out); a
+  refused part of an action over both spaces puts back the parts done and keeps the rest
+  undoable; a device notices a restored server even after it caught up past its cursor
+  (`at_cursor` in pull pages), and ops the server cannot place yet wait without failing the
+  round (ADR 015 amendment). After a restore, a teammate's lost ops are taken in from any
+  member's device (they were dropped: a member's edits waited for that teammate for good);
+  deletes stick, tested (ADR 033); the Windows console fallback starts the agent itself, not
+  through `cmd /c start` (a folder named `R&D` ran `D`).
+- Frontend: capture Enter twice made two tasks and wiped text typed meanwhile or refused; the
+  detail title and estimate remounted on every `updated_at` and lost what was typed; a failed
+  background re-read replaced the whole app with the load error; a re-read started before an
+  edit could overwrite it; overlapping edits to one task (two failures, an earlier answer, a
+  delete during an update) now use the per-entity `unconfirmed` guard boards had; board drag
+  under a priority/due sort rewrote the whole cell's ranks; Plan my day digits fired inside
+  menus; calendar blocks crossing a DST change drew an hour off, and `atMinute` was an hour late
+  where DST skips midnight; list rows lost their titles with the panel open at 1024 px.
+- Sync server: any team member could fetch the stored calendar password or Google token
+  (`POST /calendar/runner`) and read the server's own calendar and roadmap: those routes now
+  serve tokens of no user only. A member could rewrite another's comment or post as them:
+  refused (400, never 403, which makes the desktop close the team space). After a server
+  restore a member was refused for good (resent member and teammates' ops): those are now
+  dropped, not fatal. A removed member's share links kept working, a deleted board stayed
+  readable by link: both stop. Clocks more than a day ahead of the server's time (or of
+  its newest stored clock, so an old future clock does not lock devices out) are refused;
+  a replica pulling an old malformed clock skips that op instead of stalling at it.
+- Checked clean: FTS search escaping, rank agreement Rust/TS (16k cases), markdown (no raw
+  HTML, `javascript:` and `file:` links neutralised, checked in the showcase), `open_url`
+  schemes, the `tm:` protocol, CSP, shell quoting of agent launches, every route with a
+  missing id.
+
 **iPhone app WIP merged to `main`** (2026-12-21, merged `p2-ios-ui` + the 3 patch worktrees
 `ios-capture-close`, `ios-notification-open`, `ios-task-epic`):
 Merged the iOS app (`apps/ios/`, `crates/mobile/`, `crates/core/src/views.rs`,
@@ -4368,6 +4431,19 @@ Verified locally: all checks pass; the app creates and migrates its DB on first 
 3. Then Phase 2 (folder workspaces and the `tk` CLI on the same core and parser).
 
 ## Later
+
+- Audit 2026-12: on a team server, "run Calendar on the server" now answers 403 to every
+  `--user` token, the operator's included (it never synced their space, ADR 033): a
+  per-member runner, or admins through once ADR 048's roles exist.
+- Audit 2026-12 (open, kept as they are by decision 2026-12-22): "Plan only"/"Ask first"
+  agent sessions keep every MCP write and delete tool; sessions opened from the Claude
+  desktop app use the global server without `--session`; `reporter_id`/`assignee_id` are not
+  checked against the pushing member; personal undo overwrites a later edit synced from
+  another device. Still open: opened attachments are copied to the shared `/tmp` on Linux
+  and never cleaned (minor); Rust `views` title sort is byte order while the desktop's is
+  locale and numeric; a due date of 9999-12-31 makes an all-day event end in year 10000;
+  a member's device can now write an edit under a teammate's name (the price of restores
+  repairing from any device; comments and authors in the row stay checked).
 
 - Jira (ADR 049, Later): Jira epics as epics here; comments; running the sync on the server
   like the calendar; a mark on linked tasks in lists and boards; Server/Data Center.

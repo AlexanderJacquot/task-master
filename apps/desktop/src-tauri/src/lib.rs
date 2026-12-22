@@ -103,10 +103,7 @@ fn with_store<T>(
     state: &AppState,
     f: impl FnOnce(&mut Store) -> taskmaster_core::Result<T>,
 ) -> CommandResult<T> {
-    let mut store = state
-        .store
-        .lock()
-        .map_err(|_| internal("store lock poisoned"))?;
+    let mut store = lock(&state.store);
     f(&mut store).map_err(Into::into)
 }
 
@@ -118,18 +115,9 @@ fn with_spaces<T>(
         &mut Spaces<&mut Store, &mut Store, &mut SpacesHistory>,
     ) -> taskmaster_core::Result<T>,
 ) -> CommandResult<T> {
-    let mut history = state
-        .history
-        .lock()
-        .map_err(|_| internal("history lock poisoned"))?;
-    let mut store = state
-        .store
-        .lock()
-        .map_err(|_| internal("store lock poisoned"))?;
-    let mut team = state
-        .team
-        .lock()
-        .map_err(|_| internal("team lock poisoned"))?;
+    let mut history = lock(&state.history);
+    let mut store = lock(&state.store);
+    let mut team = lock(&state.team);
     let mut spaces = Spaces::borrowed(&mut store, team.as_mut(), &mut history);
     f(&mut spaces).map_err(Into::into)
 }
@@ -147,14 +135,20 @@ fn with_attachment_store<T>(
     if personal.is_ok() {
         return personal;
     }
-    let team = state
-        .team
-        .lock()
-        .map_err(|_| internal("team lock poisoned"))?;
+    let team = lock(&state.team);
     match team.as_ref() {
         Some(t) if t.attachment(id).is_ok() => f(t).map_err(Into::into),
         _ => personal,
     }
+}
+
+/// Locks a space or its history even when an earlier command panicked while holding it.
+/// A panic inside a write rolls its SQLite transaction back, and the store's per-call flags
+/// (`linked`, `revive`) are taken when its write starts, so what it holds is still
+/// consistent: refusing every later command ("lock poisoned") until a restart would only
+/// turn one bad input into a dead app.
+fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 fn internal(message: impl Into<String>) -> CommandError {
@@ -212,10 +206,7 @@ fn team_notices(
     after: i64,
     limit: u32,
 ) -> CommandResult<Vec<taskmaster_core::Notice>> {
-    let team = state
-        .team
-        .lock()
-        .map_err(|_| internal("team lock poisoned"))?;
+    let team = lock(&state.team);
     match team.as_ref() {
         Some(store) => store.notices(after, limit).map_err(Into::into),
         None => Ok(Vec::new()),
@@ -383,10 +374,7 @@ fn with_store_ref<T>(
     state: &AppState,
     f: impl FnOnce(&Store) -> taskmaster_core::Result<T>,
 ) -> CommandResult<T> {
-    let store = state
-        .store
-        .lock()
-        .map_err(|_| internal("store lock poisoned"))?;
+    let store = lock(&state.store);
     f(&store).map_err(Into::into)
 }
 
@@ -465,10 +453,82 @@ fn named_copy(state: &AppState, id: &str) -> CommandResult<PathBuf> {
     Ok(target)
 }
 
-/// Opens the attachment with the system's default app for its type.
+/// File types the system would run rather than show: programs, scripts, installers and
+/// shortcuts. An attachment's name and content can come from a teammate, an import or an
+/// agent, and the copy opened carries no "downloaded" mark, so a click would run it.
+const RUNS_CODE: &[&str] = &[
+    "app",
+    "appimage",
+    "apk",
+    "applescript",
+    "bat",
+    "cmd",
+    "com",
+    "command",
+    "cpl",
+    "deb",
+    "desktop",
+    "dmg",
+    "exe",
+    "gadget",
+    "hta",
+    "inf",
+    "ins",
+    "isp",
+    "jar",
+    "js",
+    "jse",
+    "ksh",
+    "lnk",
+    "mpkg",
+    "msc",
+    "msi",
+    "msix",
+    "msp",
+    "pif",
+    "pkg",
+    "ps1",
+    "psm1",
+    "reg",
+    "rpm",
+    "run",
+    "scf",
+    "scr",
+    "sct",
+    "sh",
+    "shb",
+    "terminal",
+    "tool",
+    "url",
+    "vb",
+    "vbe",
+    "vbs",
+    "workflow",
+    "ws",
+    "wsc",
+    "wsf",
+    "wsh",
+];
+
+/// Whether opening a file of this name would run code (see [`RUNS_CODE`]).
+fn runs_code(name: &str) -> bool {
+    let name = name.trim_end_matches(['.', ' ']);
+    name.rsplit_once('.')
+        .is_some_and(|(_, ext)| RUNS_CODE.contains(&ext.to_ascii_lowercase().as_str()))
+}
+
+/// Opens the attachment with the system's default app for its type. Programs and scripts
+/// are refused: they can still be saved and checked first.
 #[tauri::command]
 #[specta::specta]
 fn open_attachment(app: AppHandle, state: State<'_, AppState>, id: Id) -> CommandResult<()> {
+    let name = with_attachment_store(&state, &id, |s| Ok(s.attachment(&id)?.name))?;
+    if runs_code(&name) {
+        return Err(invalid(format!(
+            "{name} is a program or script: task-master does not open those. Save it and \
+             check it before you run it."
+        )));
+    }
     let path = named_copy(&state, &id)?;
     app.opener()
         .open_path(path.to_string_lossy(), None::<&str>)
@@ -599,10 +659,9 @@ fn serve_member_picture(state: &AppState, hash: &str) -> Response<Vec<u8>> {
             .body(Vec::new())
             .unwrap_or_default()
     };
-    let path = match state.team.lock() {
-        Ok(team) => team.as_ref().map(|t| t.member_picture_path(hash)),
-        Err(_) => return empty(StatusCode::INTERNAL_SERVER_ERROR),
-    };
+    let path = lock(&state.team)
+        .as_ref()
+        .map(|t| t.member_picture_path(hash));
     let Some(Ok(path)) = path else {
         return empty(StatusCode::NOT_FOUND);
     };
@@ -731,10 +790,7 @@ fn test_remote_backup(state: State<'_, AppState>, input: RemoteInput) -> Command
             .config
             .lock()
             .map_err(|_| internal("config lock poisoned"))?;
-        let store = state
-            .store
-            .lock()
-            .map_err(|_| internal("store lock poisoned"))?;
+        let store = lock(&state.store);
         (
             input.into_remote(config.remote.as_ref()),
             store.device_id().to_owned(),
@@ -765,7 +821,8 @@ fn backup_now(state: State<'_, AppState>) -> CommandResult<BackupStatus> {
 /// lock is released before the network call.
 fn backup_cycle(state: &AppState, force_upload: bool) {
     let (newest, device_id, files) = {
-        let (Ok(store), Ok(mut status)) = (state.store.lock(), state.backup.lock()) else {
+        let store = lock(&state.store);
+        let Ok(mut status) = state.backup.lock() else {
             return;
         };
         let newest = backups::local_cycle(&store, &state.data_dir, &mut status);
@@ -1309,6 +1366,31 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn programs_and_scripts_are_not_opened() {
+        for name in [
+            "setup.EXE",
+            "invoice.hta",
+            "a.bat",
+            "x.js",
+            "run.command",
+            "y.lnk",
+            "z.vbs.",
+        ] {
+            assert!(super::runs_code(name), "{name}");
+        }
+        for name in [
+            "report.pdf",
+            "photo.png",
+            "notes",
+            "exe",
+            "archive.tar.gz",
+            "page.html",
+        ] {
+            assert!(!super::runs_code(name), "{name}");
+        }
+    }
+
     #[test]
     fn capture_is_centred_in_the_work_area_of_its_screen() {
         // A 1320x440 window (660x220 at 2x) on a 3024x1964 screen with a 75 px menu bar.

@@ -66,7 +66,9 @@ export const TaskRow = memo(function TaskRow(p: Props) {
   return (
     <div
       className={cx(
-        "group mx-6 flex h-[34px] items-center gap-3 rounded-[9px] pr-2 transition-colors",
+        // A size container: on a narrow row (the detail panel open in a small window) the
+        // hover controls give their width to the title instead of hiding it entirely.
+        "group @container/row mx-6 flex h-[34px] items-center gap-3 rounded-[9px] pr-2 transition-colors",
         p.picked
           ? "bg-selected ring-1 ring-accent/50 ring-inset"
           : p.selected
@@ -189,7 +191,7 @@ export const TaskRow = memo(function TaskRow(p: Props) {
         />
       )}
 
-      <span className="flex shrink-0 items-center gap-1 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
+      <span className="flex shrink-0 items-center gap-1 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100 @max-[32rem]/row:hidden">
         <Select
           aria-label="Priority"
           value={task.priority}

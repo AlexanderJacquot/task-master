@@ -145,6 +145,15 @@ impl Host for Desktop<'_> {
         })
     }
 
+    fn unsent_elsewhere(&self) -> u32 {
+        lock(&self.state.team).as_ref().map_or(0, |store| {
+            store
+                .unsent(1000)
+                .map(|p| u32::try_from(p.ops.len()).unwrap_or(u32::MAX))
+                .unwrap_or(0)
+        })
+    }
+
     fn team_cursor(&self) -> Option<i64> {
         lock(&self.state.team)
             .as_ref()

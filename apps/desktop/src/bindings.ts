@@ -85,7 +85,10 @@ export const commands = {
 	 *  the clipboard reported; empty means unknown.
 	 */
 	storeData: (name: string, mime: string, base64: string) => typedError<StoredUpload_Serialize, CommandError>(__TAURI_INVOKE("store_data", { name, mime, base64 })),
-	/**  Opens the attachment with the system's default app for its type. */
+	/**
+	 *  Opens the attachment with the system's default app for its type. Programs and scripts
+	 *  are refused: they can still be saved and checked first.
+	 */
 	openAttachment: (id: string) => typedError<null, CommandError>(__TAURI_INVOKE("open_attachment", { id })),
 	/**  Saves a copy of the attachment to `path` (chosen in a save dialog). */
 	saveAttachment: (id: string, path: string) => typedError<null, CommandError>(__TAURI_INVOKE("save_attachment", { id, path })),

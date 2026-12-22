@@ -15,7 +15,7 @@ pub mod raster;
 pub mod roadmap;
 pub mod share;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::convert::Infallible;
 use std::net::SocketAddr;
 use std::path::PathBuf;
@@ -350,6 +350,27 @@ pub(crate) fn authorize_any(
     }
 }
 
+/// The team member a grant belongs to, on a team server (ADR 033). Routes of the server's
+/// own space (its calendar runner and account, its roadmap) are for whoever runs the
+/// server, with tokens of no user: a member's token reaches only their personal space and
+/// the team's, and must not read or take over what the server keeps for itself.
+pub(crate) fn team_member(state: &AppState, grant: Option<Grant>) -> Option<User> {
+    state.team.as_ref()?;
+    grant.and_then(|g| g.user)
+}
+
+/// Refuses a team member's token on a route of the server's own space (see
+/// [`team_member`]).
+pub(crate) fn own_space_only(state: &AppState, grant: Option<Grant>) -> ApiResult<()> {
+    match team_member(state, grant) {
+        Some(_) => Err(ApiError::new(
+            StatusCode::FORBIDDEN,
+            "this belongs to the server's own space, which team members do not reach",
+        )),
+        None => Ok(()),
+    }
+}
+
 pub(crate) fn bearer(headers: &HeaderMap) -> Option<&str> {
     headers
         .get(header::AUTHORIZATION)
@@ -566,9 +587,25 @@ async fn push(
             ));
         }
         if space == Space::Team {
-            let user = user.as_ref().map(|u| u.id.as_str());
-            request.ops = team_ops(&store, request.ops, user)?;
+            // `replica` lets only members' tokens reach the team space.
+            let user = user.as_ref().map(|u| u.id.as_str()).ok_or_else(|| {
+                ApiError::new(
+                    StatusCode::FORBIDDEN,
+                    "this token belongs to no team member",
+                )
+            })?;
+            let members: HashSet<String> = shared
+                .tokens
+                .users()
+                .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, e))?
+                .into_iter()
+                .map(|u| u.id)
+                .collect();
+            request.ops = team_ops(&store, request.ops, user, &members)?;
         }
+        // On the team space, after `team_ops`: a teammate's op it drops (one the server lost
+        // in a restore, say) does not get the caller's push refused.
+        check_clocks(&store, &request.ops)?;
         let merged = store.apply_remote(request.ops, None)?;
         Ok(PushResult {
             applied: merged.applied,
@@ -586,33 +623,234 @@ async fn push(
     Ok(Json(result))
 }
 
-/// The ops a member may push to the team space (ADR 033): their own, never a member (the
-/// server writes those). Ops of others the server already has are dropped as duplicates
-/// (a device resending everything after a server reset); any other is refused, so nobody
-/// writes in someone else's name.
+/// How far ahead of the server's clock an op's clock may be. Devices set their clocks by
+/// the server's (`/info` `server_time`), so only a broken clock or a forged op goes past.
+/// A day: wide enough that a device whose date was briefly wrong is not locked out (its
+/// clock never goes back, so every later op carries the same lead until real time catches
+/// up), narrow enough that no op wins its fields for years.
+const MAX_CLOCK_AHEAD_MS: i64 = 24 * 3_600_000;
+
+/// Refuses ops the server lacks whose clock is not of the padded shape or runs ahead of
+/// the server's. A field goes to the latest clock that wrote it, so an op stamped years
+/// ahead (or `9-0-x`, which sorts after every real clock) would win its fields against
+/// every later edit, on every replica, for good. 400, not 403: the device's token is fine.
+fn check_clocks(store: &Store, ops: &[taskmaster_core::SyncOp]) -> ApiResult<()> {
+    // Ahead of the server's time, or of the newest clock it already holds: a log that took
+    // in a future clock before this check existed moved every replica's clock there, and
+    // their next writes must still be taken.
+    let base = now_ms().max(store.newest_clock_ms()?);
+    let limit = base + MAX_CLOCK_AHEAD_MS;
+    for op in ops {
+        let wall = op
+            .hlc
+            .split('-')
+            .next()
+            .filter(|w| w.len() == 13 && w.bytes().all(|b| b.is_ascii_digit()))
+            .and_then(|w| w.parse::<i64>().ok());
+        let problem = match wall {
+            None => format!("op {} has a bad clock '{}'", op.op_id, op.hlc),
+            Some(wall) if wall > limit => format!(
+                "op {} has a clock {} hours ahead of the server's: the device that made it \
+                 had its date set ahead. Correct the date there; changes it made meanwhile \
+                 sync once the server's time comes within a day of them",
+                op.op_id,
+                (wall - base) / 3_600_000
+            ),
+            Some(_) => continue,
+        };
+        // Already here (written before this check existed): nothing more to win.
+        if !store.has_op(&op.op_id)? {
+            return Err(ApiError::new(StatusCode::BAD_REQUEST, problem));
+        }
+    }
+    Ok(())
+}
+
+/// The ops of a team push the server takes in (ADR 033). Those it already has are left out.
+/// The caller's own are checked, and one that breaks a rule refuses the push. Ops of other
+/// members it lacks are taken in too: after a restore, the device that pulled them may be
+/// the only copy left (their author's may be gone for good). They are checked the same
+/// way, against their own author, and one that breaks a rule is left out, so it never
+/// blocks the caller. Ops of no member of this server (or of none) are left out; member
+/// ops are the server's.
 fn team_ops(
     store: &Store,
     ops: Vec<taskmaster_core::SyncOp>,
-    user: Option<&str>,
+    user: &str,
+    members: &HashSet<String>,
 ) -> ApiResult<Vec<taskmaster_core::SyncOp>> {
-    let mut mine = Vec::with_capacity(ops.len());
+    let mut authors = Authors::default();
+    let mut taken = Vec::with_capacity(ops.len());
     for op in ops {
-        if op.entity == "member" {
-            return Err(ApiError::new(
-                StatusCode::FORBIDDEN,
-                "members are written by the server",
-            ));
+        if store.has_op(&op.op_id)? {
+            continue;
         }
-        if op.author_id.as_deref() == user && user.is_some() {
-            mine.push(op);
-        } else if !store.has_op(&op.op_id)? {
-            return Err(ApiError::new(
-                StatusCode::FORBIDDEN,
-                format!("op {} names another author", op.op_id),
-            ));
+        let Some(author) = op.author_id.clone() else {
+            continue;
+        };
+        let own = author == user;
+        if !own && !members.contains(&author) {
+            continue;
+        }
+        if op.entity == "member" {
+            if own {
+                return Err(ApiError::new(
+                    StatusCode::FORBIDDEN,
+                    "members are written by the server",
+                ));
+            }
+            continue;
+        }
+        match written_as(store, &mut authors, &op, &author)? {
+            Ok(()) => taken.push(op),
+            // 400, not 403: the desktop takes a 403 for a revoked membership and deletes its
+            // copy of the team space, unpushed edits included. The token is fine; the op
+            // is not.
+            Err(why) if own => return Err(ApiError::new(StatusCode::BAD_REQUEST, why)),
+            Err(_) => {}
         }
     }
-    Ok(mine)
+    Ok(taken)
+}
+
+/// Whether `op` keeps to what its author may write: a comment, board comment or element
+/// shows who wrote it by its `author_id` column, which must be the op's author, and only a
+/// comment's author changes it (but see [`anyone_may`]). `Err` says why not.
+fn written_as(
+    store: &Store,
+    authors: &mut Authors,
+    op: &taskmaster_core::SyncOp,
+    author: &str,
+) -> ApiResult<Result<(), String>> {
+    if op
+        .patch
+        .get("author_id")
+        .is_some_and(|named| named.as_str() != Some(author))
+    {
+        return Ok(Err(format!("op {} names another author", op.op_id)));
+    }
+    if matches!(op.entity.as_str(), "comment" | "board_comment") {
+        let written_by = if op.kind == "create" {
+            // A create names its author (the app always writes it): one under the id of a
+            // comment gone from sight would make that comment the op author's, never put
+            // words in its author's mouth. So only live comments need a look.
+            if !op.patch.contains_key("author_id") {
+                return Ok(Err(format!(
+                    "op {} creates a comment of no author",
+                    op.op_id
+                )));
+            }
+            authors.live(store, &op.entity, &op.entity_id)?
+        } else if anyone_may(op) {
+            None
+        } else {
+            authors.of(store, &op.entity, &op.entity_id)?
+        };
+        if written_by.is_some_and(|by| by.as_deref() != Some(author)) {
+            return Ok(Err(format!(
+                "op {} changes a comment someone else wrote",
+                op.op_id
+            )));
+        }
+        if op.kind == "create" {
+            authors.created(&op.entity_id, author);
+        }
+    }
+    Ok(Ok(()))
+}
+
+/// What anyone may change on someone else's board comment (as the core lets them):
+/// resolve or reopen its thread, or move it to a point when its element goes.
+fn anyone_may(op: &taskmaster_core::SyncOp) -> bool {
+    op.entity == "board_comment"
+        && op.kind == "update"
+        && op.patch.keys().all(|k| {
+            matches!(
+                k.as_str(),
+                "resolved_at" | "element_id" | "x" | "y" | "updated_at"
+            )
+        })
+}
+
+/// Who wrote each comment and board comment of the team space, read the first time a push
+/// needs it (the core has no read of one row's author): the live comments of live tasks,
+/// the live comments of live boards, and those the push itself creates. A comment hidden
+/// from those (deleted, or on a deleted task or board, which anyone may restore) is looked
+/// up in the op log: the author its create named.
+#[derive(Default)]
+struct Authors {
+    comments: Option<HashMap<String, Option<String>>>,
+    board_comments: Option<HashMap<String, Option<String>>>,
+    /// Comments and board comments created earlier in this push, by id.
+    pushed: HashMap<String, String>,
+    /// Every comment's and board comment's author by the op log, read on a first miss.
+    logged: Option<HashMap<String, Option<String>>>,
+}
+
+impl Authors {
+    /// `None` when no comment has this id; else its author.
+    fn of(&mut self, store: &Store, entity: &str, id: &str) -> ApiResult<Option<Option<String>>> {
+        if let Some(author) = self.live(store, entity, id)? {
+            return Ok(Some(author));
+        }
+        Ok(self.logged(store)?.get(id).cloned())
+    }
+
+    /// As [`Authors::of`], among live comments and those of this push only.
+    fn live(&mut self, store: &Store, entity: &str, id: &str) -> ApiResult<Option<Option<String>>> {
+        if let Some(author) = self.pushed.get(id) {
+            return Ok(Some(Some(author.clone())));
+        }
+        let rows = if entity == "comment" {
+            if self.comments.is_none() {
+                let rows = store.snapshot()?.comments.into_iter();
+                self.comments = Some(rows.map(|c| (c.id, c.author_id)).collect());
+            }
+            self.comments.as_ref()
+        } else {
+            if self.board_comments.is_none() {
+                let mut rows = HashMap::new();
+                for board in store.snapshot()?.boards {
+                    for c in store.board_elements(&board.id)?.comments {
+                        rows.insert(c.id, c.author_id);
+                    }
+                }
+                self.board_comments = Some(rows);
+            }
+            self.board_comments.as_ref()
+        };
+        Ok(rows.and_then(|rows| rows.get(id).cloned()))
+    }
+
+    /// Authors by the op log: the latest op on each comment that wrote `author_id` (its
+    /// create: no other op may write it).
+    fn logged(&mut self, store: &Store) -> ApiResult<&HashMap<String, Option<String>>> {
+        if self.logged.is_none() {
+            let mut rows = HashMap::new();
+            let mut after = 0;
+            loop {
+                let page = store.ops_after(after, MAX_PULL)?;
+                for op in page.ops {
+                    if matches!(op.entity.as_str(), "comment" | "board_comment")
+                        && let Some(author) = op.patch.get("author_id")
+                    {
+                        rows.insert(op.entity_id, author.as_str().map(str::to_owned));
+                    }
+                }
+                if !page.more {
+                    break;
+                }
+                after = page.last_seq;
+            }
+            self.logged = Some(rows);
+        }
+        Ok(self.logged.get_or_insert_default())
+    }
+
+    /// A comment this push creates: its later ops in the same push are its author's.
+    fn created(&mut self, id: &str, user: &str) {
+        self.pushed.insert(id.to_owned(), user.to_owned());
+    }
 }
 
 #[derive(Deserialize)]
@@ -640,6 +878,7 @@ async fn pull(
         Ok(Json(PullPage {
             page: store.ops_after(q.after, limit)?,
             head: store.last_seq()?,
+            at_cursor: store.op_id_at(q.after)?,
         }))
     })
     .await
@@ -814,14 +1053,39 @@ async fn oidc_exchange(
         } else {
             device
         };
+        // On a team server the token is a member's (ADR 033): else it would reach the
+        // server's own space, and stay out of the team.
+        let member = match state.team {
+            Some(_) => Some(oidc_member(&state.tokens, &user)?.id),
+            None => None,
+        };
         let name = format!("{user}@{}", device.trim());
         let token = state
             .tokens
-            .add(&name, Scope::Sync)
+            .add_for(&name, Scope::Sync, member.as_deref())
             .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, e))?;
         Ok(Json(IssuedToken { token, name }))
     })
     .await
+}
+
+/// The team member an OpenID sign-in is: the current user of that name, or a new one (the
+/// provider's allowed groups already decide who may join). Someone removed from the team
+/// stays out: signing in again does not bring them back under a new id.
+fn oidc_member(tokens: &Tokens, login: &str) -> ApiResult<User> {
+    let internal = |e: String| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, e);
+    let users = tokens.users().map_err(internal)?;
+    let named = |u: &&User| u.name.trim().eq_ignore_ascii_case(login.trim());
+    if let Some(user) = users.iter().filter(named).find(|u| u.removed_at.is_none()) {
+        return Ok(user.clone());
+    }
+    if users.iter().any(|u| named(&u)) {
+        return Err(ApiError::new(
+            StatusCode::FORBIDDEN,
+            "you were removed from this team; ask whoever runs the server",
+        ));
+    }
+    tokens.add_user(login).map_err(internal)
 }
 
 /// A listener whose connections send small events at once: held back until the last one is

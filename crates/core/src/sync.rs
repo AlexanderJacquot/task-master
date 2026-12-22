@@ -23,6 +23,13 @@ use crate::store::Changes;
 pub(crate) const PUSHED_SEQ: &str = "pushed_seq";
 /// `sync_state` key: the last server op applied here.
 pub(crate) const CURSOR: &str = "cursor";
+/// `sync_state` key: the id of the server op at [`CURSOR`]. A server whose op there is
+/// another was restored from a backup and has caught up past this replica since.
+pub(crate) const CURSOR_OP: &str = "cursor_op";
+/// `sync_state` key: the last local op sent, taken or not. Above [`PUSHED_SEQ`] when the
+/// server could not place some ops yet (rows it lacks): those wait, and what is above
+/// this is new.
+pub(crate) const TRIED_SEQ: &str = "tried_seq";
 
 /// Rebuilds `field_clocks` from the ops log (after an import). Same rule as migration 0007.
 pub(crate) const REBUILD_CLOCKS: &str = "
@@ -146,6 +153,10 @@ pub struct PullPage {
     pub page: OpsPage,
     /// The server's newest op `seq`.
     pub head: i64,
+    /// The id of the server's op at the `seq` asked to pull after, when there is one: a
+    /// replica that remembers another op there knows the server's log was replaced.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at_cursor: Option<String>,
 }
 
 /// `POST /auth/oidc`: trade an ID token from the provider for a device token.
@@ -183,6 +194,10 @@ pub struct Merged {
     /// Ops changing a row this replica has never seen. Not recorded; they cannot happen
     /// when a server relays each device's ops in order.
     pub skipped: u32,
+    /// Ops whose clock is not of the padded shape: not recorded, and unlike `skipped` they
+    /// do not hold the pull back (they will never apply). Servers refuse new ones on push.
+    #[serde(default)]
+    pub ignored: u32,
     /// Local ops written by [`repair`].
     pub repairs: u32,
     /// Entities changed, as they are now.
@@ -196,6 +211,23 @@ pub(crate) fn state(conn: &Connection, key: &str) -> Result<i64> {
         })
         .optional()?;
     Ok(value.and_then(|v| v.parse().ok()).unwrap_or(0))
+}
+
+pub(crate) fn text_state(conn: &Connection, key: &str) -> Result<Option<String>> {
+    Ok(conn
+        .query_row("SELECT value FROM sync_state WHERE key = ?1", [key], |r| {
+            r.get(0)
+        })
+        .optional()?)
+}
+
+pub(crate) fn set_text_state(conn: &Connection, key: &str, value: &str) -> Result<()> {
+    conn.execute(
+        "INSERT INTO sync_state (key, value) VALUES (?1, ?2)
+         ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+        rusqlite::params![key, value],
+    )?;
+    Ok(())
 }
 
 pub(crate) fn set_state(conn: &Connection, key: &str, value: i64) -> Result<()> {
@@ -282,6 +314,7 @@ pub(crate) fn apply(
         match apply_one(tx, clock, op, now, &mut tag_losers)? {
             Outcome::Duplicate => merged.duplicates += 1,
             Outcome::Skipped => merged.skipped += 1,
+            Outcome::Ignored => merged.ignored += 1,
             Outcome::Applied { kind, id, seq } => {
                 merged.applied += 1;
                 touched.insert((kind, id));
@@ -308,6 +341,7 @@ pub(crate) fn apply(
 enum Outcome {
     Duplicate,
     Skipped,
+    Ignored,
     Applied { kind: EntityKind, id: Id, seq: i64 },
 }
 
@@ -325,8 +359,11 @@ fn apply_one(
     if known.is_some() {
         return Ok(Outcome::Duplicate);
     }
+    // Not of the padded shape: it would sort after every real clock and win its fields for
+    // good. Ignored, not refused: a server log that took one in before servers checked
+    // clocks on push (they refuse new ones there) must not stall every pull at it.
     if Hlc::parse(&op.hlc).is_none() {
-        return Err(Error::invalid(format!("op {} has a bad clock", op.op_id)));
+        return Ok(Outcome::Ignored);
     }
     let entity = Entity::parse(&op.entity)?;
     let kind = OpKind::parse(&op.kind)?;
@@ -586,6 +623,40 @@ fn repair_pass(b: &mut Batch<'_, '_>) -> Result<()> {
     for id in cycle_breaks(b.tx, Entity::Task, "tasks")? {
         b.apply(Change::new(
             Entity::Task,
+            &id,
+            OpKind::Update,
+            json!({ "parent_id": null }),
+        ))?;
+    }
+
+    // Note folders (ADR 032), as board folders: what sits in a deleted folder moves to the
+    // top level, and in a loop of moves the earliest is undone.
+    for (sql, entity, column) in [
+        (
+            "SELECT c.id FROM note_folders c JOIN note_folders f ON f.id = c.parent_id
+             WHERE c.deleted_at IS NULL AND f.deleted_at IS NOT NULL ORDER BY c.id",
+            Entity::NoteFolder,
+            "parent_id",
+        ),
+        (
+            "SELECT n.id FROM notes n JOIN note_folders f ON f.id = n.folder_id
+             WHERE n.deleted_at IS NULL AND f.deleted_at IS NOT NULL ORDER BY n.id",
+            Entity::Note,
+            "folder_id",
+        ),
+    ] {
+        for id in ids(b.tx, sql)? {
+            b.apply(Change::new(
+                entity,
+                &id,
+                OpKind::Update,
+                json!({ column: null }),
+            ))?;
+        }
+    }
+    for id in cycle_breaks(b.tx, Entity::NoteFolder, "note_folders")? {
+        b.apply(Change::new(
+            Entity::NoteFolder,
             &id,
             OpKind::Update,
             json!({ "parent_id": null }),

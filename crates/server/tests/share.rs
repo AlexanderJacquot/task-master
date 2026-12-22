@@ -390,3 +390,41 @@ fn the_guest_page_is_served_from_the_web_folder() {
         assert_eq!(status, 404, "{path}");
     }
 }
+
+#[test]
+fn a_deleted_board_stops_opening_through_its_links() {
+    let s = setup(Config::default());
+    let (_, view) = make_link(&s, "view");
+    let (_, edit) = make_link(&s, "edit");
+    assert_eq!(
+        call("GET", &format!("{}/share/board", s.url), Some(&view), None).0,
+        200
+    );
+    s.state
+        .store()
+        .execute(Command::DeleteBoard {
+            id: s.board.id.clone(),
+        })
+        .unwrap();
+    let (status, answer) = call("GET", &format!("{}/share/board", s.url), Some(&view), None);
+    assert_eq!(status, 404, "{answer}");
+    let (status, answer) = call(
+        "POST",
+        &format!("{}/share/board/execute", s.url),
+        Some(&edit),
+        Some(json!({ "commands": [{ "op": "add", "elements": [sticky("too late")] }] })),
+    );
+    assert_eq!(status, 404, "{answer}");
+    // The stream is refused before it starts (bounded, so a regression fails, not hangs).
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .http_status_as_error(false)
+        .timeout_global(Some(Duration::from_secs(5)))
+        .build()
+        .into();
+    let events = agent
+        .get(format!("{}/share/board/events", s.url))
+        .header("authorization", format!("Bearer {view}"))
+        .call()
+        .map(|r| r.status().as_u16());
+    assert!(matches!(events, Ok(404)), "{events:?}");
+}
