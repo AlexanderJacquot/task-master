@@ -4,12 +4,26 @@ Running log for task-master. Read at the start of every session; update at the e
 
 ## Current milestone
 
+**macOS swipe back and forward works** (2026-12-22, branch `fix/macos-swipe-navigation`, off
+`main` at 0.42.0; `01a29622`): 0.42.0 turned WebKit's gesture on, but `html` had
+`overscroll-behavior: none` (`7f77766`), and with a horizontal value other than `auto` there
+WebKit never starts the swipe. Now `overscroll-behavior-y: none` only. The board and the roadmap
+lose `overscroll-x-contain`: it blocks the swipe on a pane too, except while the page has a
+non-passive wheel listener (`useUiZoom`), which is luck, not design. A swipe that starts
+mid-scroll still only pans; at the pane's left edge it goes back. The page does not bounce
+sideways. Whiteboards and Lineage keep the wheel for panning, so no swipe over their canvas.
+Test: `swipeNavigation.test.ts` (reads the sources). Checked with synthetic trackpad events in
+a debug build of the app (All tasks, back to Inbox, forward again) and, on the showcase in a
+WKWebView, on the lists, a project board and the roadmap; clippy, `cargo test --workspace`,
+Biome, tsc, `pnpm test`. Not tried with fingers on a trackpad.
+
 **Release 0.42.0** (2026-12-22, on `main`, tag `v0.42.0`; notes `docs/releases/0.42.0.md`):
 PRs #28 to #34 merged. **Schema 30** (migration `0030_project_statuses.sql`): update the sync
 server together with the desktops. The epics ADR became 054, since the Android app has 053.
 Checked on the merged tree: fmt, clippy, `cargo test --workspace`, bindings, Biome, tsc,
 `pnpm test`; iPhone kit tests (24) and app build on the simulator. Not tried in a running
-desktop app: the Epics page, the full-screen Escape and swipe gestures, board drag ordering.
+desktop app: the Epics page, the full-screen Escape, board drag ordering (the swipe gestures
+did not work: see above).
 The release does not publish the Android APK or `android.json`: see "Later".
 
 **Board view, settings & UX batch** (2026-12-21, branch `feat/board-view-settings-ux`, off `main`
@@ -82,7 +96,8 @@ the sync server must be updated together with the desktops.
   20/20 parallel runs of `server`),
   `pnpm biome check`, `tsc --noEmit`, `pnpm test` (128 passed / 1 skipped, 1,113 passed; affected
   14 files / 108 tests re-run after macOS edits).
-- Not checked: the full-screen Escape and swipe gestures in a running Tauri macOS window.
+- Not checked: the full-screen Escape in a running Tauri macOS window. The swipe gestures did not
+  work (fixed on `fix/macos-swipe-navigation`).
 
 **Jira: flaky "sends a task to a Jira project" test fixed** (2026-12-21, branch
 `fix/jira-send-status-race`): a real race in `JiraLink.tsx`. `SendToJira` loaded the Jira

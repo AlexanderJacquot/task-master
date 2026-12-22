@@ -528,7 +528,7 @@ export function RoadmapChart({
         aria-label="Roadmap timeline"
         // biome-ignore lint/a11y/noNoninteractiveTabindex: the chart takes keys to zoom and fit.
         tabIndex={0}
-        className="relative min-h-0 flex-1 overflow-auto overscroll-x-contain bg-canvas select-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent"
+        className="relative min-h-0 flex-1 overflow-auto bg-canvas select-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent"
         onPointerMove={move}
         onPointerUp={finish}
         onLostPointerCapture={() => setDrag(null)}
