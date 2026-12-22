@@ -14,7 +14,7 @@ mid-scroll still only pans; at the pane's left edge it goes back. The page does 
 sideways. Whiteboards and Lineage keep the wheel for panning, so no swipe over their canvas.
 Test: `swipeNavigation.test.ts` (reads the sources). Checked with synthetic trackpad events in
 a debug build of the app (All tasks, back to Inbox, forward again) and, on the showcase in a
-WKWebView, on the lists, a project board and the roadmap; clippy, `cargo test --workspace`,
+WKWebView, on the lists, a project board, the roadmap, a whiteboard and Lineage; clippy, `cargo test --workspace`,
 Biome, tsc, `pnpm test`. Not tried with fingers on a trackpad.
 
 **Release 0.42.0** (2026-12-22, on `main`, tag `v0.42.0`; notes `docs/releases/0.42.0.md`):
