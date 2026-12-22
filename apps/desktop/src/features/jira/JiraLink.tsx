@@ -5,7 +5,7 @@ import { DropdownMenu, Popover } from "radix-ui";
 import { useEffect, useState } from "react";
 import { Button, cx, FOCUS, INPUT, MENU, MENU_ITEM, Select } from "../../components/ui";
 import { isTeamTask } from "../../lib/team";
-import type { JiraIssueType, Task } from "../../lib/types";
+import type { JiraIssueType, JiraStatus, Task } from "../../lib/types";
 import { updateTask } from "../../store/actions";
 import { useApi, useStoreState, useTaskStore } from "../../store/context";
 import { issueUrl, useJiraStatus } from "./useJira";
@@ -66,12 +66,13 @@ export function JiraLink({ task }: { task: Task }) {
 
   // Only your own tasks go to Jira, once a site is connected.
   if (!status?.connected || isTeamTask(task, teamIds) || task.owner !== "me") return null;
-  return <SendToJira task={task} />;
+  return <SendToJira task={task} status={status} />;
 }
 
-function SendToJira({ task }: { task: Task }) {
+// Takes the status JiraLink has loaded: a second useJiraStatus here would start empty, and
+// a click before it loaded opened the picker with no project chosen.
+function SendToJira({ task, status }: { task: Task; status: JiraStatus }) {
   const api = useApi().jira;
-  const { status } = useJiraStatus();
   const [open, setOpen] = useState(false);
   const [projectKey, setProjectKey] = useState("");
   const [types, setTypes] = useState<JiraIssueType[] | null>(null);
@@ -80,7 +81,7 @@ function SendToJira({ task }: { task: Task }) {
   const [error, setError] = useState<string | null>(null);
   const [query, setQuery] = useState("");
 
-  const projects = status?.projects ?? [];
+  const projects = status.projects;
   // Synced projects first: the likely targets.
   const ordered = [...projects.filter((p) => p.synced), ...projects.filter((p) => !p.synced)];
   // A site can have hundreds: a filter, and never more than MAX_OPTIONS in the menu.

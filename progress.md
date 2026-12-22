@@ -4,6 +4,15 @@ Running log for task-master. Read at the start of every session; update at the e
 
 ## Current milestone
 
+**Jira: flaky "sends a task to a Jira project" test fixed** (2026-12-21, branch
+`fix/jira-send-status-race`): a real race in `JiraLink.tsx`. `SendToJira` loaded the Jira
+status a second time with its own `useJiraStatus`. A click on "Send to Jira" before that load
+finished opened the picker with no project chosen. That is why CI failed now and then with
+`expected '' to contain 'DATA · Data platform'`, and why the app left Send disabled. `JiraLink`
+now passes its loaded status down, so there is one fetch. Regression test "chooses the first
+project even when a later status call is slow" fails on the old component. The test file passed
+50 runs in a row, and 60 more in 4 parallel loops under load.
+
 **iPhone app WIP merged to `main`** (2026-12-21, merged `p2-ios-ui` + the 3 patch worktrees
 `ios-capture-close`, `ios-notification-open`, `ios-task-epic`):
 Merged the iOS app (`apps/ios/`, `crates/mobile/`, `crates/core/src/views.rs`,
