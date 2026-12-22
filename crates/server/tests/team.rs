@@ -41,6 +41,10 @@ struct Team {
 
 /// A team server with two members, Ada and Bob, each with a device token.
 fn team_server() -> Team {
+    team_server_with(|_| {})
+}
+
+fn team_server_with(tweak: impl FnOnce(&mut Config)) -> Team {
     let dir = temp_dir("data");
     let tokens = Tokens::open_in_memory().unwrap();
     let ada = tokens.add_user("Ada").unwrap();
@@ -51,14 +55,16 @@ fn team_server() -> Team {
     let bob_token = tokens
         .add_for("bob-laptop", Scope::Sync, Some(&bob.id))
         .unwrap();
+    let mut config = Config {
+        data_dir: dir.clone(),
+        auth: AuthMode::Token,
+        team: true,
+        team_name: "Platform".into(),
+        ..Config::default()
+    };
+    tweak(&mut config);
     let state = AppState::new(
-        Config {
-            data_dir: dir.clone(),
-            auth: AuthMode::Token,
-            team: true,
-            team_name: "Platform".into(),
-            ..Config::default()
-        },
+        config,
         Store::open(dir.join("tasks.sqlite")).unwrap(),
         tokens,
     );
@@ -267,6 +273,38 @@ fn a_token_of_no_member_stays_out_of_the_team() {
     add_task(&device, "Server's own");
     sync(&client, &device).unwrap();
     assert_eq!(t.state.store().snapshot().unwrap().tasks.len(), 1);
+}
+
+#[test]
+fn a_members_api_token_stays_out_of_the_servers_mcp() {
+    let t = team_server_with(|c| c.mcp = true);
+    let ask = |token: &str| {
+        let agent: ureq::Agent = ureq::Agent::config_builder()
+            .http_status_as_error(false)
+            .timeout_global(Some(Duration::from_secs(10)))
+            .build()
+            .into();
+        let body = r#"{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}"#;
+        agent
+            .post(format!("{}/mcp", t.url))
+            .header("Content-Type", "application/json")
+            .header("Accept", "application/json, text/event-stream")
+            .header("MCP-Protocol-Version", "2025-06-18")
+            .header("Authorization", &format!("Bearer {token}"))
+            .send(body)
+            .unwrap()
+            .status()
+            .as_u16()
+    };
+    // The tools serve the server's own space: a member's token, even api:write, is refused.
+    let member = t
+        .state
+        .tokens
+        .add_for("ada-claude", Scope::ApiWrite, Some(&t.ada.0))
+        .unwrap();
+    assert_eq!(ask(&member), 403);
+    let service = t.state.tokens.add("claude", Scope::ApiWrite).unwrap();
+    assert_eq!(ask(&service), 200);
 }
 
 #[test]
@@ -1298,6 +1336,52 @@ fn ops_of_others_the_server_lacks_are_left_out() {
         .map(|t| t.title)
         .collect();
     assert_eq!(on_server, ["Ada's"]);
+}
+
+/// After a restore, Ada's edit to a task only Bob's device still has waits for Bob to
+/// resend it, without holding back Ada's other changes or her pulls.
+#[test]
+fn an_edit_to_a_teammates_lost_row_waits_without_blocking() {
+    let t = team_server();
+    let ada = Client::new(&t.url, Some(t.ada.1.clone())).team();
+    let bob = Client::new(&t.url, Some(t.bob.1.clone())).team();
+    let bdev = team_device(&t.bob.0);
+    let task = add_task(&bdev, "Bob's");
+    // Ada pulled it from the server as it was before the backup it was restored from.
+    let adev = team_device(&t.ada.0);
+    let bobs = bdev.lock().unwrap().outbox(100).unwrap().ops;
+    adev.lock().unwrap().apply_remote(bobs, None).unwrap();
+    run(
+        &adev,
+        Command::UpdateTask {
+            id: task.id.clone(),
+            changes: vec![TaskChange::Title("Bob's, edited by Ada".into())],
+        },
+    );
+    add_task(&adev, "Ada's");
+
+    let report = sync(&ada, &adev).unwrap();
+    assert_eq!(report.waiting, 1);
+    let team = t.state.team.as_ref().unwrap();
+    let on_server = || {
+        let mut titles: Vec<String> = team
+            .store()
+            .snapshot()
+            .unwrap()
+            .tasks
+            .into_iter()
+            .map(|t| t.title)
+            .collect();
+        titles.sort();
+        titles
+    };
+    assert_eq!(on_server(), ["Ada's"]);
+
+    // Bob's device sends its task again: Ada's next round places her edit.
+    sync(&bob, &bdev).unwrap();
+    assert_eq!(sync(&ada, &adev).unwrap().waiting, 0);
+    assert_eq!(on_server(), ["Ada's", "Bob's, edited by Ada"]);
+    assert!(adev.lock().unwrap().outbox(10).unwrap().ops.is_empty());
 }
 
 /// A removed member's share links stop opening with their tokens: an edit link would

@@ -505,9 +505,13 @@ pub struct SyncReport {
     pub clock_offset_ms: i64,
     /// The server's newest op `seq`.
     pub head: i64,
-    /// The server had less than this device last saw (restored from a backup, or a new
-    /// server): this device sent all its ops again.
+    /// The server had less than this device last saw, or other ops where it last pulled
+    /// (restored from a backup, or a new server): this device sent all its ops again.
     pub server_reset: bool,
+    /// Local ops the server could not place yet: they change rows it lacks (a teammate's,
+    /// lost in a restore, until their device sends them again). Sent again each round;
+    /// nothing else waits on them.
+    pub waiting: u32,
 }
 
 /// A store a sync round locks for each step: a `Mutex<Store>`, or one space of an app's
@@ -598,10 +602,18 @@ pub fn sync_with(client: &Client, store: &dyn Replica, files: Files) -> Result<S
     }
 
     // A server behind what this device already pulled lost data: send everything again.
+    // So did one holding another op where this device last pulled: restored, then caught
+    // up past it with other devices' ops.
     let cursor = lock(store)?.sync_cursor()?;
-    if cursor > 0 && client.pull(cursor, 1)?.head < cursor {
-        lock(store)?.restart_sync()?;
-        report.server_reset = true;
+    if cursor > 0 {
+        let probe = client.pull(cursor, 1)?;
+        let known = lock(store)?.sync_cursor_op()?;
+        let replaced =
+            matches!((&probe.at_cursor, &known), (Some(there), Some(here)) if there != here);
+        if probe.head < cursor || replaced {
+            lock(store)?.restart_sync()?;
+            report.server_reset = true;
+        }
     }
 
     push_all(client, store, schema, &mut report)?;
@@ -638,7 +650,34 @@ fn push_all(
     schema: u32,
     report: &mut SyncReport,
 ) -> Result<()> {
+    // Where to send again from: before the first page with ops the server could not place.
+    let mut again_after = None;
+    let mut waiting = 0u32;
+    let result = push_pages(
+        client,
+        store,
+        schema,
+        report,
+        &mut again_after,
+        &mut waiting,
+    );
+    if let Some(seq) = again_after {
+        lock(store)?.keep_pending_after(seq)?;
+    }
+    report.waiting = waiting;
+    result
+}
+
+fn push_pages(
+    client: &Client,
+    store: &dyn Replica,
+    schema: u32,
+    report: &mut SyncReport,
+    again_after: &mut Option<i64>,
+    waiting: &mut u32,
+) -> Result<()> {
     loop {
+        let before = lock(store)?.pushed_seq()?;
         let page = lock(store)?.outbox(PAGE)?;
         if page.ops.is_empty() {
             return Ok(());
@@ -667,12 +706,10 @@ fn push_all(
             ops: page.ops,
         })?;
         if result.skipped > 0 {
-            return Err(Error::Protocol(format!(
-                "the server skipped {} operations for missing rows; changes remain pending",
-                result.skipped
-            )));
+            again_after.get_or_insert(before);
+            *waiting = waiting.saturating_add(result.skipped);
         }
-        report.pushed += count;
+        report.pushed += count.saturating_sub(result.skipped);
         report.head = result.head;
         lock(store)?.mark_pushed(page.last_seq)?;
         if !page.more {

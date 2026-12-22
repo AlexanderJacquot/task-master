@@ -848,6 +848,7 @@ async fn pull(
         Ok(Json(PullPage {
             page: store.ops_after(q.after, limit)?,
             head: store.last_seq()?,
+            at_cursor: store.op_id_at(q.after)?,
         }))
     })
     .await
@@ -1022,14 +1023,39 @@ async fn oidc_exchange(
         } else {
             device
         };
+        // On a team server the token is a member's (ADR 033): else it would reach the
+        // server's own space, and stay out of the team.
+        let member = match state.team {
+            Some(_) => Some(oidc_member(&state.tokens, &user)?.id),
+            None => None,
+        };
         let name = format!("{user}@{}", device.trim());
         let token = state
             .tokens
-            .add(&name, Scope::Sync)
+            .add_for(&name, Scope::Sync, member.as_deref())
             .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, e))?;
         Ok(Json(IssuedToken { token, name }))
     })
     .await
+}
+
+/// The team member an OpenID sign-in is: the current user of that name, or a new one (the
+/// provider's allowed groups already decide who may join). Someone removed from the team
+/// stays out: signing in again does not bring them back under a new id.
+fn oidc_member(tokens: &Tokens, login: &str) -> ApiResult<User> {
+    let internal = |e: String| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, e);
+    let users = tokens.users().map_err(internal)?;
+    let named = |u: &&User| u.name.trim().eq_ignore_ascii_case(login.trim());
+    if let Some(user) = users.iter().filter(named).find(|u| u.removed_at.is_none()) {
+        return Ok(user.clone());
+    }
+    if users.iter().any(|u| named(&u)) {
+        return Err(ApiError::new(
+            StatusCode::FORBIDDEN,
+            "you were removed from this team; ask whoever runs the server",
+        ));
+    }
+    tokens.add_user(login).map_err(internal)
 }
 
 /// A listener whose connections send small events at once: held back until the last one is

@@ -4,7 +4,7 @@ use std::collections::{BTreeSet, HashSet};
 use std::path::Path;
 use std::sync::mpsc::Receiver;
 
-use rusqlite::{Connection, TransactionBehavior};
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 
 use crate::boards::{BoardCard, BoardContent, BoardHit};
@@ -1013,7 +1013,43 @@ impl Store {
     /// Records that the server has every local op up to `seq`.
     pub fn mark_pushed(&mut self, seq: i64) -> Result<()> {
         let pushed = sync::state(&self.conn, sync::PUSHED_SEQ)?;
-        sync::set_state(&self.conn, sync::PUSHED_SEQ, pushed.max(seq))
+        sync::set_state(&self.conn, sync::PUSHED_SEQ, pushed.max(seq))?;
+        let tried = sync::state(&self.conn, sync::TRIED_SEQ)?;
+        sync::set_state(&self.conn, sync::TRIED_SEQ, tried.max(seq))
+    }
+
+    /// The last local op the server has acknowledged.
+    pub fn pushed_seq(&self) -> Result<i64> {
+        sync::state(&self.conn, sync::PUSHED_SEQ)
+    }
+
+    /// Sends the local ops after `seq` again next time: some the server could not place
+    /// yet (rows it lacks, written by a teammate whose device has not resent them since a
+    /// restore). They wait without holding back anything else.
+    pub fn keep_pending_after(&mut self, seq: i64) -> Result<()> {
+        let pushed = sync::state(&self.conn, sync::PUSHED_SEQ)?;
+        sync::set_state(&self.conn, sync::PUSHED_SEQ, pushed.min(seq))
+    }
+
+    /// Local ops never sent yet: the outbox without those waiting (see
+    /// [`Store::keep_pending_after`]). What a finished round leaves to do.
+    pub fn unsent(&self, limit: u32) -> Result<OpsPage> {
+        let pushed = sync::state(&self.conn, sync::PUSHED_SEQ)?;
+        let tried = sync::state(&self.conn, sync::TRIED_SEQ)?;
+        sync::ops_after(&self.conn, pushed.max(tried), limit, true)
+    }
+
+    /// The id of the server op at [`Store::sync_cursor`], as pulled.
+    pub fn sync_cursor_op(&self) -> Result<Option<String>> {
+        sync::text_state(&self.conn, sync::CURSOR_OP)
+    }
+
+    /// The id of this replica's op at `seq` (a server answers pulls with it).
+    pub fn op_id_at(&self, seq: i64) -> Result<Option<String>> {
+        Ok(self
+            .conn
+            .query_row("SELECT op_id FROM ops WHERE seq = ?1", [seq], |r| r.get(0))
+            .optional()?)
     }
 
     /// The last server op applied here: pull from after it.
@@ -1086,6 +1122,7 @@ impl Store {
         // Ops can arrive before the rows they reference within one page.
         tx.execute_batch("PRAGMA defer_foreign_keys = ON")?;
         observe_stored_clock(&tx, &mut self.clock)?;
+        let last_op = ops.last().map(|op| op.op_id.clone());
         let applied = sync::apply(
             &tx,
             &mut self.clock,
@@ -1101,6 +1138,10 @@ impl Store {
         }
         if let Some(cursor) = cursor {
             sync::set_state(&tx, sync::CURSOR, cursor)?;
+            // A server page's last op sits at its `last_seq`, the cursor.
+            if let Some(op_id) = &last_op {
+                sync::set_text_state(&tx, sync::CURSOR_OP, op_id)?;
+            }
         }
         let mut merged = applied.merged;
         if let Some(op_seq) = applied.last_seq {

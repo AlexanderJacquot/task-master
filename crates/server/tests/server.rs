@@ -476,6 +476,37 @@ fn oidc_sign_in_gives_a_device_token() {
 }
 
 #[test]
+fn oidc_sign_in_on_a_team_server_makes_a_member() {
+    let issuer = fake_provider();
+    let (url, state) = server(Config {
+        auth: AuthMode::Oidc,
+        oidc_issuer: Some(issuer.clone()),
+        team: true,
+        team_name: "Platform".into(),
+        ..Config::default()
+    });
+    let anonymous = Client::new(&url, None);
+    let sign_in = |device: &str| {
+        anonymous
+            .oidc_exchange(&id_token(&issuer, "task-master", &[], 300), device)
+            .unwrap()
+            .token
+    };
+    // The first sign-in makes the user; the next device is the same member.
+    let laptop = state.tokens.grant(&sign_in("Laptop")).unwrap();
+    let alex = laptop.user.expect("a member's token");
+    assert_eq!(alex.name, "alex");
+    let phone = state.tokens.grant(&sign_in("Phone")).unwrap();
+    assert_eq!(phone.user.map(|u| u.id), Some(alex.id.clone()));
+    // Removed from the team: signing in again does not bring them back.
+    state.tokens.remove_user(&alex.id).unwrap();
+    let err = anonymous
+        .oidc_exchange(&id_token(&issuer, "task-master", &[], 300), "Laptop")
+        .unwrap_err();
+    assert!(matches!(err, ClientError::Unauthorized(_)), "{err}");
+}
+
+#[test]
 fn oidc_exchange_is_off_in_other_modes() {
     let (url, _) = server(Config::default());
     let err = Client::new(&url, None)
@@ -615,14 +646,54 @@ fn skipped_pushes_remain_pending() {
                         ..PushResult::default()
                     })
                 }),
+            )
+            .route(
+                "/sync/pull",
+                axum::routing::get(|| async { axum::Json(PullPage::default()) }),
             ),
     );
     let a = device();
     add_task(&a, "must stay pending");
     assert_eq!(a.lock().unwrap().schema_version().unwrap(), schema);
-    let err = sync(&Client::new(&fake, None), &a).unwrap_err();
-    assert!(matches!(err, ClientError::Protocol(_)));
+    // The round goes on (it pulls); the op waits in the outbox, sent again next round.
+    let report = sync(&Client::new(&fake, None), &a).unwrap();
+    assert_eq!((report.waiting, report.pushed), (1, 0));
     assert_eq!(a.lock().unwrap().outbox(10).unwrap().ops.len(), 1);
+    assert!(a.lock().unwrap().unsent(10).unwrap().ops.is_empty());
+    assert_eq!(sync(&Client::new(&fake, None), &a).unwrap().waiting, 1);
+}
+
+#[test]
+fn a_restored_server_that_caught_up_is_noticed() {
+    let (old_url, _) = server(Config::default());
+    let a = device();
+    add_task(&a, "only on a");
+    sync(&Client::new(&old_url, None), &a).unwrap();
+    let cursor = a.lock().unwrap().sync_cursor().unwrap();
+
+    // Restored from an older backup, then other devices pushed past a's cursor.
+    let (new_url, state) = server(Config::default());
+    let c = device();
+    while state.store().last_seq().unwrap() <= cursor {
+        add_task(&c, "from c");
+        sync(&Client::new(&new_url, None), &c).unwrap();
+    }
+    let report = sync(&Client::new(&new_url, None), &a).unwrap();
+    assert!(
+        report.server_reset,
+        "the server's op at a's cursor is another"
+    );
+    assert!(titles(&a).contains(&"from c".to_owned()));
+    let on_server: Vec<String> = state
+        .store()
+        .snapshot()
+        .unwrap()
+        .tasks
+        .into_iter()
+        .map(|t| t.title)
+        .collect();
+    assert!(on_server.contains(&"only on a".to_owned()));
+    assert!(!sync(&Client::new(&new_url, None), &a).unwrap().server_reset);
 }
 
 #[allow(dead_code)]

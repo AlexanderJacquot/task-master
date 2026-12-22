@@ -34,6 +34,15 @@ walk through every page of the showcase. Every fix ships with a test that failed
   (it emptied it); `open_attachment` refuses programs and scripts; a `config.json` that does
   not parse keeps every section that does and is copied aside (it reset the data folder and
   sync account, then was overwritten), and is written 0600 from creation.
+- Follow-ups (2026-12-22): secrets (S3 secret key, Google client secret and refresh token,
+  sync token) moved from `config.json` to the OS keychain, with the file as fallback where
+  there is none (ADR 007 amendment); the server's remote MCP refuses team members' tokens;
+  OIDC sign-in on a team server makes the person a member (a removed one stays out); a
+  refused part of an action over both spaces puts back the parts done and keeps the rest
+  undoable; a device notices a restored server even after it caught up past its cursor
+  (`at_cursor` in pull pages), and ops the server cannot place yet wait without failing the
+  round (ADR 015 amendment); the Windows console fallback starts the agent itself, not
+  through `cmd /c start` (a folder named `R&D` ran `D`).
 - Frontend: capture Enter twice made two tasks and wiped text typed meanwhile or refused; the
   detail title and estimate remounted on every `updated_at` and lost what was typed; a failed
   background re-read replaced the whole app with the load error; a re-read started before an
@@ -4415,21 +4424,15 @@ Verified locally: all checks pass; the app creates and migrates its DB on first 
 - Audit 2026-12: on a team server, "run Calendar on the server" now answers 403 to every
   `--user` token, the operator's included (it never synced their space, ADR 033): a
   per-member runner, or admins through once ADR 048's roles exist.
-- Audit 2026-12 (open, see the task's notes): "Plan only"/"Ask first" agent sessions keep every
-  MCP write and delete tool (the MCP server has no idea of the mode; a decision for the user);
-  sessions opened from the Claude desktop app use the global server without `--session`, so
-  its guards do not apply; secrets (S3 key, Google token, sync token) in plain config.json
-  rather than the keychain; Windows `cmd.exe` fallback quotes folders only for spaces;
-  opened attachments are copied to the shared `/tmp` on Linux and never cleaned; personal
-  undo overwrites a later edit synced from another device (team undo is guarded); a failed
-  mixed personal + team action loses the team redo; Rust `views` title sort is byte order
-  while the desktop's is locale and numeric (phones and desktop disagree); a due date of
-  9999-12-31 makes an all-day event end in year 10000; the client cannot tell a restored
-  server that caught up past its cursor (needs a server epoch in `/info`); OIDC tokens on a
-  team server belong to no user; the remote MCP endpoint accepts team members' `api:write`
-  tokens on the server's own space; `reporter_id`/`assignee_id` are not checked against the
-  pushing member; after a restore a member's edits to rows only a teammate created stay
-  pending until that teammate resends.
+- Audit 2026-12 (open, kept as they are by decision 2026-12-22): "Plan only"/"Ask first"
+  agent sessions keep every MCP write and delete tool; sessions opened from the Claude
+  desktop app use the global server without `--session`; `reporter_id`/`assignee_id` are not
+  checked against the pushing member; personal undo overwrites a later edit synced from
+  another device. Still open: opened attachments are copied to the shared `/tmp` on Linux
+  and never cleaned (minor); Rust `views` title sort is byte order while the desktop's is
+  locale and numeric; a due date of 9999-12-31 makes an all-day event end in year 10000;
+  after a restore, a member's edits to rows only a teammate's device still has land only
+  when that device resends (the server never writes an op in another member's name).
 
 - Jira (ADR 049, Later): Jira epics as epics here; comments; running the sync on the server
   like the calendar; a mark on linked tasks in lists and boards; Server/Data Center.

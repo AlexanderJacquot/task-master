@@ -23,6 +23,13 @@ use crate::store::Changes;
 pub(crate) const PUSHED_SEQ: &str = "pushed_seq";
 /// `sync_state` key: the last server op applied here.
 pub(crate) const CURSOR: &str = "cursor";
+/// `sync_state` key: the id of the server op at [`CURSOR`]. A server whose op there is
+/// another was restored from a backup and has caught up past this replica since.
+pub(crate) const CURSOR_OP: &str = "cursor_op";
+/// `sync_state` key: the last local op sent, taken or not. Above [`PUSHED_SEQ`] when the
+/// server could not place some ops yet (rows it lacks): those wait, and what is above
+/// this is new.
+pub(crate) const TRIED_SEQ: &str = "tried_seq";
 
 /// Rebuilds `field_clocks` from the ops log (after an import). Same rule as migration 0007.
 pub(crate) const REBUILD_CLOCKS: &str = "
@@ -146,6 +153,10 @@ pub struct PullPage {
     pub page: OpsPage,
     /// The server's newest op `seq`.
     pub head: i64,
+    /// The id of the server's op at the `seq` asked to pull after, when there is one: a
+    /// replica that remembers another op there knows the server's log was replaced.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at_cursor: Option<String>,
 }
 
 /// `POST /auth/oidc`: trade an ID token from the provider for a device token.
@@ -200,6 +211,23 @@ pub(crate) fn state(conn: &Connection, key: &str) -> Result<i64> {
         })
         .optional()?;
     Ok(value.and_then(|v| v.parse().ok()).unwrap_or(0))
+}
+
+pub(crate) fn text_state(conn: &Connection, key: &str) -> Result<Option<String>> {
+    Ok(conn
+        .query_row("SELECT value FROM sync_state WHERE key = ?1", [key], |r| {
+            r.get(0)
+        })
+        .optional()?)
+}
+
+pub(crate) fn set_text_state(conn: &Connection, key: &str, value: &str) -> Result<()> {
+    conn.execute(
+        "INSERT INTO sync_state (key, value) VALUES (?1, ?2)
+         ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+        rusqlite::params![key, value],
+    )?;
+    Ok(())
 }
 
 pub(crate) fn set_state(conn: &Connection, key: &str, value: i64) -> Result<()> {

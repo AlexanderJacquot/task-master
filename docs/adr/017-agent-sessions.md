@@ -111,8 +111,9 @@ in the same space without cluttering the user's views. Decided with the user:
   confirmation. Approving tools from the app (`--permission-prompt-tool` served by our
   MCP) is a follow-up, noted under Later.
 - **Open in terminal** runs `claude --resume <id>` in the folder: `wt.exe wsl.exe -d … --cd
-  … --exec claude --resume <id>` on Windows (a `cmd /c start` console without Windows
-  Terminal), Terminal.app through `osascript` on macOS, the setting, `$TERMINAL`, else the
+  … --exec claude --resume <id>` on Windows (without Windows Terminal, the same
+  program in a console window of its own, `CREATE_NEW_CONSOLE`, never through `cmd /c start`,
+  which would parse `&` or `%` in a folder name), Terminal.app through `osascript` on macOS, the setting, `$TERMINAL`, else the
   first installed of a known list (`x-terminal-emulator`, kitty, alacritty, wezterm, ghostty,
   foot, konsole, gnome-terminal, xfce4-terminal, xterm; each with its own "run" flag) on
   Linux, since Arch and Fedora have no `x-terminal-emulator`. The terminal gets the

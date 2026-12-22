@@ -171,7 +171,9 @@ Each ships with core tests on in-memory stores; branch per milestone (`t1-spaces
 ## Deferred
 
 - Roles (viewer, admin), per-project permissions, several teams per server.
-- OIDC sign-in for team users (ADR 015's OIDC flow can map `sub` to a user later).
+- OIDC sign-in for team users: done (2026-12-22). On a team server the sign-in gives a
+  member's token: the current user named by `preferred_username` (else `sub`), or a new
+  one; a removed user is refused. Who may join is `TM_OIDC_ALLOWED_GROUPS`.
 - Invites by link instead of handing out tokens.
 
 ## Rejected
