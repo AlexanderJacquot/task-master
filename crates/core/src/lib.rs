@@ -32,6 +32,7 @@ mod store;
 mod sync;
 mod terminal;
 pub mod views;
+mod workflow;
 
 pub use agent_workflow::{AgentWorkflow, IN_PROGRESS_STATUS_ID};
 pub use boards::{
@@ -90,6 +91,7 @@ pub use sync::{
     PushResult, ServerInfo, SyncOp, TeamInfo, TeamMember,
 };
 pub use terminal::{TerminalSessionChange, TerminalSessionRecord, folder_project};
+pub use workflow::{status_in_workflow, workflow_of};
 
 /// Crate version, reported to adapters for diagnostics.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

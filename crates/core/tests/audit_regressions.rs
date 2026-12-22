@@ -161,6 +161,7 @@ fn a_restored_task_lands_on_a_live_status() {
         .execute(Command::CreateStatus {
             status: NewStatus {
                 id: None,
+                project_id: None,
                 name: "Extra".into(),
                 category: StatusCategory::InProgress,
                 color: None,

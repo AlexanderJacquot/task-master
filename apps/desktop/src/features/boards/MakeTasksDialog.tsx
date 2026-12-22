@@ -1,6 +1,7 @@
 import { Dialog } from "radix-ui";
 import { useMemo, useState } from "react";
 import { Button, cx, FOCUS, InlineInput, Select } from "../../components/ui";
+import { statusesForProject } from "../../lib/statuses";
 import type { Board } from "../../lib/types";
 import {
   createEpic,
@@ -34,7 +35,10 @@ export function MakeTasksDialog({
   const teamBoard = teamIds[board.id] === true;
   // A team board's cards are team tasks (ADR 033).
   const team = teamBoard || (fields.project_id !== null && teamIds[fields.project_id] === true);
-  const statuses = (team && teamStatuses) || personalStatuses;
+  const statuses = statusesForProject(
+    (team && teamStatuses) || personalStatuses,
+    fields.project_id,
+  );
 
   const projectOptions = useMemo(() => {
     const list = Object.values(projects)

@@ -19,6 +19,20 @@ the sync server must be updated together with the desktops.
   (`/settings?project=<id>#workflow`), and per-project status lists across `ViewPage`, `TaskRow`,
   `TaskDetail`, `PropertyPills`, `BulkBar`, and `FilterBar`. Tests in `store.rs` and
   `statuses.test.ts`.
+- **Every writer keeps to a project's steps** (2026-12-22, merging #29): only the desktop's
+  pickers knew about them, so a phone, an agent, Jira or a project change left tasks in
+  another workflow's column. The rule is now in the core, `workflow.rs` (`workflow_of`,
+  `status_in_workflow`): a status of another workflow stands for the project's column of the
+  same name, else of the same category; a cancelled task with no such column stays as it is.
+  Task create, update, move, set parent (and the subtasks that follow), the sync repair, agent
+  moves, MCP status names and Jira's two directions go through it; `lib/statuses.ts` mirrors
+  it for optimistic edits. Also fixed: going back to the global columns reset the completion
+  date of done tasks; a team project's own columns were gone after a reload; sharing a project
+  to the team dropped its columns (they go along under the same ids), and editing a team
+  project's column went to the personal space. Phones: the board and the status picker
+  (`TaskDetail.statuses`) use the project's steps, and other boards bring along the column of
+  a task that would otherwise be hidden. Tests: `board_steps.rs`, and one each in `spaces.rs`,
+  `jira_sync.rs`, mobile `plumbing.rs`, MCP `tools.rs`; `boardSteps.test.ts`.
 - **Roadmap view in project view** (`01a29615`): `ViewPage` accepts a `roadmap` prop next to
   `List` and `Board` (remembered per scope in `localStorage`). `RoadmapPage` gains `projectId`
   and `embedded` mode (compact toolbar without duplicate title, locked to the project's epics).

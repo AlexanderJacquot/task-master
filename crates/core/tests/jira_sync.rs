@@ -1031,3 +1031,40 @@ fn an_edit_jira_refuses_for_the_issue_is_sent_once_it_takes_it() {
     assert_eq!(w.jira.get(&id).summary, "Renamed", "{report:?}");
     assert_eq!(w.jira.get(&id).priority.as_deref(), Some("Low"));
 }
+
+#[test]
+fn a_project_with_its_own_columns_syncs_through_them() {
+    let mut w = World::new();
+    let step = |name: &str, category| Command::CreateStatus {
+        status: NewStatus {
+            id: None,
+            project_id: Some(w.project.id.clone()),
+            name: name.into(),
+            category,
+            color: None,
+            rank: None,
+            wip_limit: None,
+        },
+    };
+    let add = |c: Command| w.store.borrow_mut().execute(c).unwrap().statuses.remove(0);
+    let ideas = add(step("Ideas", StatusCategory::Todo));
+    let building = add(step("Building", StatusCategory::InProgress));
+    let shipped = add(step("Shipped", StatusCategory::Done));
+
+    let id = w.jira.add("DATA", "Load the warehouse", true);
+    w.sync();
+    let task = w.task("DATA-1");
+    assert_eq!(task.status_id, ideas.id);
+
+    w.tick();
+    w.jira.edit(&id, |i| i.status = doing());
+    w.sync();
+    assert_eq!(w.task("DATA-1").status_id, building.id);
+
+    // Nothing to send back, then a change made here is sent.
+    let report = w.sync();
+    assert_eq!((report.pulled, report.pushed), (0, 0), "{report:?}");
+    w.update(&task.id, vec![TaskChange::StatusId(shipped.id)]);
+    assert_eq!(w.sync().pushed, 1);
+    assert_eq!(w.jira.get(&id).status, done());
+}

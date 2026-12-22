@@ -1751,7 +1751,12 @@ fn project_board_steps_roundtrip() {
     );
 
     // Cannot delete the project's last todo column.
-    assert!(invalid(s.execute(Command::DeleteStatus { id: todo.id.clone() })).contains("last todo"));
+    assert!(
+        invalid(s.execute(Command::DeleteStatus {
+            id: todo.id.clone()
+        }))
+        .contains("last todo")
+    );
 
     // New task in that project lands in the project's own todo column.
     let mut t = new_task("In custom workflow");

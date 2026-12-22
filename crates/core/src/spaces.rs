@@ -23,9 +23,11 @@ use crate::boards::{
     Board, BoardCard, BoardComment, BoardCommentChange, BoardContent, BoardHit, BoardOwner,
     BoardTemplate, ConnectorEnd, ElementKind, NewBoard, NewBoardComment, NewBoardElement,
 };
-use crate::commands::{Command, NewAttachment, NewEpic, NewProject, NewTag, NewTask, TaskChange};
+use crate::commands::{
+    Command, NewAttachment, NewEpic, NewProject, NewStatus, NewTag, NewTask, TaskChange,
+};
 use crate::error::{Error, Result};
-use crate::model::{Id, Snapshot, Space, StatusCategory, Task};
+use crate::model::{Id, Snapshot, Space, Status, StatusCategory, Task};
 use crate::notes::NewNote;
 use crate::store::{Changes, Store};
 
@@ -564,6 +566,16 @@ where
         Ok((team, personal))
     }
 
+    /// The project whose own column `id` is; `None` for a global one.
+    fn status_project(&self, id: &str) -> Result<Option<Id>> {
+        for store in self.team().into_iter().chain([self.personal()]) {
+            if let Some(status) = store.status(id)? {
+                return Ok(status.project_id);
+            }
+        }
+        Ok(None)
+    }
+
     /// The space a command writes.
     fn route(&self, command: &Command, default: Space) -> Result<Space> {
         use Command as C;
@@ -614,7 +626,10 @@ where
                 follow(status.project_id.as_ref())?
             }
             C::ResetProjectWorkflow { project_id } => follow(Some(project_id))?,
-            C::CreateStatus { .. } | C::UpdateStatus { .. } | C::DeleteStatus { .. } => default,
+            C::UpdateStatus { id, .. } | C::DeleteStatus { id } => {
+                follow(self.status_project(id)?.as_ref())?
+            }
+            C::CreateStatus { .. } => default,
             // A folder inside another one lives where its parent does (ADR 042).
             C::CreateNoteFolder { folder } if folder.parent_id.is_some() => {
                 follow(folder.parent_id.as_ref())?
@@ -916,6 +931,8 @@ struct SharePlan {
     attachments: Vec<crate::model::Attachment>,
     notes: Vec<crate::model::Note>,
     boards: Vec<SharedBoard>,
+    /// Columns of the projects' own (board steps): they move along under the same ids.
+    columns: Vec<Status>,
     /// Personal status id → team status id.
     statuses: HashMap<Id, Id>,
     /// Personal tag id → (team tag id, its name, created here when new).
@@ -1031,30 +1048,46 @@ impl SharePlan {
             .cloned()
             .collect();
 
-        // Statuses by category: the team's first of the same category, else its first.
-        let mut statuses = HashMap::new();
-        let first_team = team
+        // The projects' own columns go along; the global ones become the team's: its first
+        // of the same category, else its first.
+        let columns: Vec<Status> = personal
             .statuses
+            .iter()
+            .filter(|s| {
+                s.project_id
+                    .as_deref()
+                    .is_some_and(|p| project_ids.contains(p))
+            })
+            .cloned()
+            .collect();
+        let team_statuses = crate::workflow::workflow_of(&team.statuses, None);
+        let mut statuses: HashMap<Id, Id> = columns
+            .iter()
+            .map(|s| (s.id.clone(), s.id.clone()))
+            .collect();
+        let first_team = *team_statuses
             .first()
             .ok_or_else(|| Error::invalid("the team space has no status"))?;
         for status in &personal.statuses {
-            let target = team
-                .statuses
+            if statuses.contains_key(&status.id) {
+                continue;
+            }
+            let target = *team_statuses
                 .iter()
                 .find(|s| {
                     s.name.eq_ignore_ascii_case(&status.name) && s.category == status.category
                 })
-                .or_else(|| team.statuses.iter().find(|s| s.category == status.category))
+                .or_else(|| team_statuses.iter().find(|s| s.category == status.category))
                 .or_else(|| {
                     (status.category == StatusCategory::InProgress)
                         .then(|| {
-                            team.statuses
+                            team_statuses
                                 .iter()
                                 .find(|s| s.category == StatusCategory::Todo)
                         })
                         .flatten()
                 })
-                .unwrap_or(first_team);
+                .unwrap_or(&first_team);
             statuses.insert(status.id.clone(), target.id.clone());
         }
 
@@ -1094,6 +1127,7 @@ impl SharePlan {
             attachments,
             notes,
             boards: Vec::new(),
+            columns,
             statuses,
             tags,
         })
@@ -1247,6 +1281,19 @@ impl SharePlan {
                     changes: vec![ProjectChange::Archived(true)],
                 });
             }
+        }
+        for s in &self.columns {
+            out.push(Command::CreateStatus {
+                status: NewStatus {
+                    id: Some(s.id.clone()),
+                    project_id: s.project_id.clone(),
+                    name: s.name.clone(),
+                    category: s.category,
+                    color: s.color.clone(),
+                    rank: Some(s.rank.clone()),
+                    wip_limit: s.wip_limit,
+                },
+            });
         }
         for e in &self.epics {
             out.push(Command::CreateEpic {

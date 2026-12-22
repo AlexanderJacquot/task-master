@@ -17,9 +17,9 @@ import { rankBetween } from "../lib/rank";
 import { playSound } from "../lib/sounds";
 import {
   globalStatuses,
-  remapStatusForProject,
   statusesForProject,
   statusForCategory,
+  statusInWorkflow,
 } from "../lib/statuses";
 import { isTeamTask } from "../lib/team";
 import {
@@ -135,10 +135,13 @@ export async function createTask(
   // The team has its own workflow (ADR 033).
   const team = input.space === "team";
   const statuses = (team && s.team?.statuses) || s.statuses;
+  const project = input.project_id ?? parent?.project_id ?? null;
+  const columns = statusesForProject(statuses, project);
+  const picked = input.status_id && statusInWorkflow(statuses, project, input.status_id);
   const status =
-    (input.status_id && statuses.find((st) => st.id === input.status_id)) ||
-    firstStatus(statuses, "todo") ||
-    statuses[0];
+    (picked && statuses.find((st) => st.id === picked)) ||
+    firstStatus(columns, "todo") ||
+    columns[0];
   if (!status) return null;
   const now = Date.now();
   const id = uuidv7(now);
@@ -263,6 +266,7 @@ export function applyTaskChanges(
 ): Task {
   const next: Task = { ...task, updated_at: now };
   const categoryOf = (id: string) => statuses.find((s) => s.id === id)?.category;
+  let moved = false;
   for (const change of changes) {
     if ("dependency_ids" in change && change.dependency_ids !== undefined)
       next.dependency_ids = [...new Set(change.dependency_ids)].sort();
@@ -280,16 +284,23 @@ export function applyTaskChanges(
     else if ("jira_key" in change) next.jira_key = change.jira_key ?? undefined;
     else if ("assignee_id" in change) next.assignee_id = change.assignee_id ?? undefined;
     else if ("estimate_min" in change) next.estimate_min = change.estimate_min ?? null;
-    else if ("project_id" in change) next.project_id = change.project_id ?? null;
-    else if ("epic_id" in change) next.epic_id = change.epic_id ?? null;
+    else if ("project_id" in change) {
+      next.project_id = change.project_id ?? null;
+      moved = true;
+    } else if ("epic_id" in change) next.epic_id = change.epic_id ?? null;
     else if ("rank" in change && change.rank !== undefined) next.rank = change.rank;
     else if ("status_id" in change && change.status_id !== undefined) {
-      const wasDone = categoryOf(next.status_id) === "done";
-      const isDone = categoryOf(change.status_id) === "done";
-      if (isDone && !wasDone) next.completed_at = now;
-      if (!isDone && wasDone) next.completed_at = null;
       next.status_id = change.status_id;
+      moved = true;
     }
+  }
+  if (moved) {
+    // The core does the same: the project it ends up in may have columns of its own.
+    next.status_id = statusInWorkflow(statuses, next.project_id, next.status_id);
+    const wasDone = categoryOf(task.status_id) === "done";
+    const isDone = categoryOf(next.status_id) === "done";
+    if (isDone && !wasDone) next.completed_at = now;
+    if (!isDone && wasDone) next.completed_at = null;
   }
   return next;
 }
@@ -298,17 +309,8 @@ export function updateTask(store: TaskStore, id: string, changes: TaskChange[]) 
   const s = store.getState();
   const task = s.tasks[id];
   if (!task || !changes.length) return Promise.resolve(null);
-  let effective = changes;
-  const movingProject = changes.find((c) => "project_id" in c);
-  const settingStatus = changes.some((c) => "status_id" in c);
-  if (movingProject && !settingStatus) {
-    const mapped = remapStatusForProject(s.statuses, task, movingProject.project_id ?? null);
-    if (mapped) effective = [...changes, { status_id: mapped }];
-  }
-  const updated = applyTaskChanges(task, effective, s.statuses, Date.now());
-  return s.mutate([{ type: "update_task", id, changes: effective }], {
-    upsert: { tasks: [updated] },
-  });
+  const updated = applyTaskChanges(task, changes, s.statuses, Date.now());
+  return s.mutate([{ type: "update_task", id, changes }], { upsert: { tasks: [updated] } });
 }
 
 /** Puts a task back to an earlier version (lib/history.ts) as one undoable batch. */
@@ -404,7 +406,7 @@ export function setParents(store: TaskStore, ids: Iterable<string>, parentId: st
   const updated: Task[] = [];
   for (const id of roots) {
     commands.push({ type: "set_parent", id, parent_id: parentId });
-    updated.push(...reparented(s.tasks, children, id, parentId, now));
+    updated.push(...reparented(s.tasks, children, id, parentId, s.statuses, now));
   }
   return s.mutate(commands, { upsert: { tasks: updated } });
 }
@@ -424,18 +426,14 @@ function reparented(
   children: ReturnType<typeof childrenByParent>,
   id: string,
   parentId: string | null,
+  statuses: Status[],
   now: number,
 ): Task[] {
   const task = tasks[id] as Task;
   const parent = parentId ? tasks[parentId] : undefined;
+  const belonging = parent ? [{ project_id: parent.project_id }, { epic_id: parent.epic_id }] : [];
   const updated: Task[] = [
-    {
-      ...task,
-      parent_id: parentId,
-      project_id: parent ? parent.project_id : task.project_id,
-      epic_id: parent ? parent.epic_id : task.epic_id,
-      updated_at: now,
-    },
+    { ...applyTaskChanges(task, belonging, statuses, now), parent_id: parentId },
   ];
   // As the core does: subtasks that shared the task's project or epic follow it.
   if (parent) {
@@ -445,7 +443,9 @@ function reparented(
       const project = sub.project_id === task.project_id ? parent.project_id : sub.project_id;
       const epic = sub.epic_id === task.epic_id ? parent.epic_id : sub.epic_id;
       if (project !== sub.project_id || epic !== sub.epic_id) {
-        updated.push({ ...sub, project_id: project, epic_id: epic, updated_at: now });
+        updated.push(
+          applyTaskChanges(sub, [{ project_id: project }, { epic_id: epic }], statuses, now),
+        );
       }
     }
   }
@@ -1213,12 +1213,15 @@ export function resetProjectWorkflow(store: TaskStore, projectId: string) {
     if (task.deleted_at !== null) continue;
     const st = custom.find((c) => c.id === task.status_id);
     if (!st) continue;
-    const target = statusForCategory(globals, st.category);
+    const mapped = statusInWorkflow(s.statuses, null, st.id);
+    const target = globals.find((g) => g.id === mapped) ?? statusForCategory(globals, st.category);
     if (target) {
+      const wasDone = st.category === "done";
+      const isDone = target.category === "done";
       updatedTasks.push({
         ...task,
         status_id: target.id,
-        completed_at: target.category === "done" ? now : null,
+        completed_at: isDone ? (wasDone ? task.completed_at : now) : null,
         updated_at: now,
       });
     }
@@ -1527,7 +1530,10 @@ export async function startTimer(
   const s = store.getState();
   const task = s.tasks[taskId];
   const category = task && s.statuses.find((st) => st.id === task.status_id)?.category;
-  const doing = firstStatus(s.statuses, "in_progress");
+  const doing = firstStatus(
+    statusesForProject(s.statuses, task?.project_id ?? null),
+    "in_progress",
+  );
   if (task && doing && (category === "todo" || category === "backlog")) {
     await updateTask(store, taskId, [{ status_id: doing.id }]);
   }
@@ -1654,7 +1660,7 @@ export function setBlockOutcome(store: TaskStore, id: string, outcome: BlockOutc
   const now = Date.now();
   const commands: Command[] = [{ type: "update_time_block", id, changes: [{ outcome }] }];
   let task = s.tasks[block.task_id];
-  const done = firstStatus(s.statuses, "done");
+  const done = firstStatus(statusesForProject(s.statuses, task?.project_id ?? null), "done");
   const category = task && s.statuses.find((st) => st.id === task?.status_id)?.category;
   if (task && outcome === "done" && done && category !== "done" && category !== "cancelled") {
     const change: TaskChange = { status_id: done.id };
@@ -2585,8 +2591,9 @@ export function makeTasks(
     s.teamIds[boardId] === true ||
     (fields.project_id !== null && s.teamIds[fields.project_id] === true);
   const statuses = (team && s.team?.statuses) || s.statuses;
+  const columns = statusesForProject(statuses, fields.project_id);
   const status =
-    statuses.find((x) => x.id === fields.status_id) ?? firstStatus(statuses, "todo") ?? statuses[0];
+    columns.find((x) => x.id === fields.status_id) ?? firstStatus(columns, "todo") ?? columns[0];
   if (s.board?.id !== boardId || !status) return Promise.resolve(null);
   const now = Date.now();
   const reporter = team ? s.team?.info?.me?.id : undefined;

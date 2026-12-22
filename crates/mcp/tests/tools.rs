@@ -2943,3 +2943,65 @@ async fn deleting_an_agent_task_spares_the_users_subtasks_when_editing_is_off() 
     assert!(message.contains("turned off"), "{message}");
     client.cancel().await.unwrap();
 }
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_project_with_its_own_columns_keeps_its_tasks_in_them() {
+    let mut f = fixture();
+    let mut step = |name: &str, category| {
+        f.store
+            .execute(Command::CreateStatus {
+                status: NewStatus {
+                    id: None,
+                    project_id: Some(f.project.clone()),
+                    name: name.into(),
+                    category,
+                    color: None,
+                    rank: None,
+                    wip_limit: None,
+                },
+            })
+            .unwrap()
+            .statuses
+            .remove(0)
+            .id
+    };
+    let ideas = step("Ideas", StatusCategory::Todo);
+    let checking = step("Checking", StatusCategory::InProgress);
+    step("Shipped", StatusCategory::Done);
+    let (task, other) = (f.task.clone(), f.other.clone());
+    let server = TaskServer::new(f.store, Some(&f.session)).unwrap();
+    let client = connect(server.clone()).await;
+    let status_of = |id: &str| {
+        let snapshot = server_snapshot(&server);
+        let task = snapshot.tasks.iter().find(|t| t.id == id).unwrap();
+        task.status_id.clone()
+    };
+
+    // By the column's name, by a global column's, by a category.
+    for (status, expected) in [
+        ("checking", &checking),
+        ("Todo", &ideas),
+        ("in_progress", &checking),
+    ] {
+        ok(
+            &client,
+            "update_task",
+            json!({ "task_id": other, "status": status }),
+        )
+        .await;
+        assert_eq!(&status_of(&other), expected, "{status}");
+    }
+    let unknown = refused(
+        &client,
+        "update_task",
+        json!({ "task_id": other, "status": "nope" }),
+    )
+    .await;
+    assert!(unknown.contains("Ideas, Checking, Shipped"), "{unknown}");
+
+    // Review has no column of its name here: the reply names the one it went to.
+    let reply = ok(&client, "complete_session", json!({ "summary": "Done." })).await;
+    assert!(reply.contains("moved to Checking"), "{reply}");
+    assert_eq!(status_of(&task), checking);
+    client.cancel().await.unwrap();
+}

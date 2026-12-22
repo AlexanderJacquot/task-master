@@ -486,6 +486,16 @@ pub(crate) fn project_folders(conn: &Connection) -> Result<Vec<ProjectFolder>> {
     )
 }
 
+/// Every live column, the global ones and each project's own, by rank.
+pub(crate) fn live_statuses(conn: &Connection) -> Result<Vec<Status>> {
+    query(
+        conn,
+        &format!("SELECT {STATUS_COLS} FROM statuses WHERE deleted_at IS NULL ORDER BY rank, id"),
+        &[],
+        status_row,
+    )
+}
+
 fn status_row(r: &Row<'_>) -> rusqlite::Result<Status> {
     let category: String = r.get(2)?;
     Ok(Status {
@@ -797,14 +807,7 @@ pub(crate) fn snapshot_with(conn: &Connection, keep_task_rows: bool) -> Result<S
             &[],
             epic_row,
         )?,
-        statuses: query(
-            conn,
-            &format!(
-                "SELECT {STATUS_COLS} FROM statuses WHERE deleted_at IS NULL ORDER BY rank, id"
-            ),
-            &[],
-            status_row,
-        )?,
+        statuses: live_statuses(conn)?,
         tags: query(
             conn,
             &format!("SELECT {TAG_COLS} FROM tags WHERE deleted_at IS NULL ORDER BY name, id"),

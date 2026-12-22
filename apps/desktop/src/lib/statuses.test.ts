@@ -2,9 +2,9 @@ import { describe, expect, it } from "vitest";
 import {
   globalStatuses,
   projectHasCustomSteps,
-  remapStatusForProject,
   statusesForProject,
   statusesForView,
+  statusInWorkflow,
 } from "./statuses";
 import type { Status } from "./types";
 
@@ -66,10 +66,16 @@ describe("project-based board steps helpers", () => {
     ]);
   });
 
-  it("remaps status when moving a task between workflows", () => {
-    expect(remapStatusForProject(all, { status_id: "g-doing" }, "proj-a")).toBe("a-qa");
-    expect(remapStatusForProject(all, { status_id: "a-done" }, null)).toBe("g-done");
-    expect(remapStatusForProject(all, { status_id: "a-todo" }, "proj-a")).toBeNull();
-    expect(remapStatusForProject(all, { status_id: "g-todo" }, "proj-b")).toBeNull();
+  it("finds the matching column of another workflow", () => {
+    expect(statusInWorkflow(all, "proj-a", "g-doing")).toBe("a-qa");
+    expect(statusInWorkflow(all, null, "a-done")).toBe("g-done");
+    expect(statusInWorkflow(all, "proj-a", "a-todo")).toBe("a-todo");
+    expect(statusInWorkflow(all, "proj-b", "g-todo")).toBe("g-todo");
+    // The same name wins over the first of the category.
+    const named = [...all, { ...makeStatus("a-zz", "in_progress", "proj-a"), name: "G-Doing " }];
+    expect(statusInWorkflow(named, "proj-a", "g-doing")).toBe("a-zz");
+    // No column for cancelled tasks: it stays cancelled instead of reopening.
+    const cancelled = [...all, makeStatus("g-cancelled", "cancelled")];
+    expect(statusInWorkflow(cancelled, "proj-a", "g-cancelled")).toBe("g-cancelled");
   });
 });

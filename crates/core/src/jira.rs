@@ -24,9 +24,10 @@ use crate::calendar::StoreAccess;
 use crate::clock::new_id;
 use crate::commands::{Command, NewTag, NewTask, TaskChange};
 use crate::error::{Error, Result};
-use crate::model::{Id, IsoDate, Priority, StatusCategory, Task, Timestamp};
+use crate::model::{Id, IsoDate, Priority, Status, StatusCategory, Task, Timestamp};
 use crate::query;
 use crate::store::Store;
+use crate::workflow::status_in_workflow;
 
 /// Linked issues read per search.
 const IDS_PER_SEARCH: usize = 50;
@@ -479,47 +480,36 @@ fn save_statuses(conn: &Connection, statuses: &[JiraStatus]) -> Result<()> {
 // ---------------------------------------------------------------------------------------
 // Statuses and priorities
 
-struct LocalStatus {
-    id: Id,
-    name: String,
-    category: StatusCategory,
-}
-
-/// Live statuses here (in workflow order) and the user's mapping.
+/// Live statuses here (in workflow order) and the user's mapping. Jira's statuses map to
+/// the global columns; in a project with columns of its own, to the matching one there.
 struct StatusCtx {
-    locals: Vec<LocalStatus>,
+    all: Vec<Status>,
     chosen: HashMap<String, Id>,
 }
 
 impl StatusCtx {
     fn load(conn: &Connection) -> Result<Self> {
-        let mut stmt = conn.prepare(
-            "SELECT id, name, category FROM statuses WHERE project_id IS NULL AND deleted_at IS NULL ORDER BY rank",
-        )?;
-        let locals = stmt
-            .query_map([], |r| {
-                Ok((r.get::<_, String>(0)?, r.get(1)?, r.get::<_, String>(2)?))
-            })?
-            .filter_map(|row| {
-                row.ok().and_then(|(id, name, category)| {
-                    StatusCategory::parse(&category).map(|category| LocalStatus {
-                        id,
-                        name,
-                        category,
-                    })
-                })
-            })
-            .collect();
+        let all = query::live_statuses(conn)?;
         let mut stmt =
             conn.prepare("SELECT id, status_id FROM jira_statuses WHERE status_id IS NOT NULL")?;
         let chosen = stmt
             .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
             .collect::<rusqlite::Result<_>>()?;
-        Ok(Self { locals, chosen })
+        Ok(Self { all, chosen })
     }
 
-    fn local(&self, id: &str) -> Option<&LocalStatus> {
-        self.locals.iter().find(|s| s.id == id)
+    fn globals(&self) -> impl Iterator<Item = &Status> {
+        self.all.iter().filter(|s| s.project_id.is_none())
+    }
+
+    /// The column a task of `project_id` takes for a Jira status.
+    fn column_for(&self, status: &JiraStatus, project_id: Option<&str>) -> Option<Id> {
+        let global = self.local(&self.local_for(status)?)?;
+        Some(status_in_workflow(&self.all, project_id, global).id.clone())
+    }
+
+    fn local(&self, id: &str) -> Option<&Status> {
+        self.all.iter().find(|s| s.id == id)
     }
 
     /// The user's choice, else the status of the same name, else the first of the same
@@ -531,13 +521,12 @@ impl StatusCtx {
             return Some(id.clone());
         }
         if let Some(s) = self
-            .locals
-            .iter()
+            .globals()
             .find(|s| s.name.trim().eq_ignore_ascii_case(status.name.trim()))
         {
             return Some(s.id.clone());
         }
-        let first = |category| self.locals.iter().find(|s| s.category == category);
+        let first = |category| self.globals().find(|s| s.category == category);
         match status.category {
             JiraCategory::New => {
                 first(StatusCategory::Todo).or_else(|| first(StatusCategory::Backlog))
@@ -545,7 +534,7 @@ impl StatusCtx {
             JiraCategory::Indeterminate => first(StatusCategory::InProgress),
             JiraCategory::Done => first(StatusCategory::Done),
         }
-        .or_else(|| self.locals.first())
+        .or_else(|| self.globals().next())
         .map(|s| s.id.clone())
     }
 
@@ -810,14 +799,16 @@ fn merge(
     let status_known = base.remote.as_ref().is_none_or(|b| !b.status_id.is_empty());
     if status_known && differs(|r| r.status_id.clone()) {
         let status = &remote.expect("changed there").status;
-        if let Some(id) = ctx.local_for(status)
+        if let Some(id) = ctx.column_for(status, task.project_id.as_deref())
             && id != task.status_id
         {
             m.changes.push(TaskChange::StatusId(id));
         }
     } else if task.status_id != local.status_id {
         let there = remote.map(|r| &r.status);
-        let already = there.is_some_and(|s| ctx.local_for(s).as_deref() == Some(&task.status_id));
+        let already = there.is_some_and(|s| {
+            ctx.column_for(s, task.project_id.as_deref()).as_ref() == Some(&task.status_id)
+        });
         if !already {
             m.push_status = Some(task.status_id.clone());
         }
@@ -1687,8 +1678,11 @@ pub fn send_task<S: StoreAccess, P: JiraProvider>(
         }
         let ctx = StatusCtx::load(conn)?;
         let mut local = LocalSide::of(&query::task(conn, &task.id)?);
-        let in_place =
-            known && ctx.local_for(&issue.status).as_deref() == Some(task.status_id.as_str());
+        let in_place = known
+            && ctx
+                .column_for(&issue.status, task.project_id.as_deref())
+                .as_ref()
+                == Some(&task.status_id);
         if !in_place {
             // Unknown in the base: the next sync sends the task's status.
             local.status_id = String::new();

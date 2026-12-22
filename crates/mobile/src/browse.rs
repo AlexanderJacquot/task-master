@@ -1,7 +1,7 @@
 //! Reading: the navigation, boards, one task in full, its history, and search. Every
 //! answer is ready to draw; Swift does not filter, count or sort.
 
-use taskmaster_core::{EpicState, Layout, Task, ViewScope};
+use taskmaster_core::{EpicState, Layout, Status, Task, ViewScope};
 
 use crate::team::Data;
 use crate::{
@@ -174,6 +174,8 @@ pub struct TaskDetail {
     /// Markdown.
     pub description: String,
     pub status_id: String,
+    /// The columns it can take, in order: its project's own steps, else the shared ones.
+    pub statuses: Vec<StatusItem>,
     pub project_id: Option<String>,
     pub epic_id: Option<String>,
     pub epic_name: Option<String>,
@@ -215,7 +217,7 @@ pub struct ActivityItem {
     pub fields: Vec<FieldEdit>,
 }
 
-fn status_item(s: &taskmaster_core::Status) -> StatusItem {
+fn status_item(s: &Status) -> StatusItem {
     StatusItem {
         id: s.id.clone(),
         name: s.name.clone(),
@@ -383,7 +385,7 @@ impl Core {
                 },
             })
             .collect();
-        let statuses = by_rank(s.personal_statuses(), |st| &st.rank)
+        let statuses = by_rank(s.columns_of(false, None), |st| &st.rank)
             .into_iter()
             .map(status_item)
             .collect();
@@ -401,7 +403,7 @@ impl Core {
                         me: s.me() == Some(m.id.as_str()),
                     })
                     .collect(),
-                statuses: by_rank(s.team_statuses.iter().collect(), |st| &st.rank)
+                statuses: by_rank(s.columns_of(true, None), |st| &st.rank)
                     .into_iter()
                     .map(status_item)
                     .collect(),
@@ -429,16 +431,38 @@ impl Core {
             _ => false,
         };
         let mut columns = s.snapshot.clone();
-        columns.statuses = if team_board {
-            s.team_statuses.clone()
-        } else {
-            s.personal_statuses().into_iter().cloned().collect()
+        // A project with its own steps has those; tasks of such projects on any other board
+        // bring their column along, after the others, so none is hidden.
+        let project = match &spec.scope {
+            ViewScope::Project { id } => Some(id.as_str()),
+            _ => None,
         };
-        let board = taskmaster_core::views::board(&columns, &spec, &view_options(&day, &s));
+        let own: Vec<Status> = by_rank(s.columns_of(team_board, project), |st| &st.rank)
+            .into_iter()
+            .cloned()
+            .collect();
+        let options = view_options(&day, &s);
+        columns.statuses = own.clone();
+        columns.statuses.extend(
+            by_rank(
+                s.statuses
+                    .iter()
+                    .filter(|st| !own.iter().any(|o| o.id == st.id))
+                    .collect(),
+                |st| &st.rank,
+            )
+            .into_iter()
+            .cloned(),
+        );
+        let board = taskmaster_core::views::board(&columns, &spec, &options);
+        let shown = |c: &taskmaster_core::views::BoardColumn| {
+            c.count > 0 || own.iter().any(|o| o.id == c.status.id)
+        };
         Ok(board
             .columns
             .iter()
             .enumerate()
+            .filter(|(_, column)| shown(column))
             .map(|(i, column)| BoardColumn {
                 status: status_item(&column.status),
                 count: column.count,
@@ -481,10 +505,20 @@ impl Core {
                 .collect(),
             |t| &t.rank,
         );
+        let mut statuses = s.statuses_for(task);
+        // Where it stands is always among them, even in a column of another workflow.
+        if !statuses.iter().any(|st| st.id == task.status_id) {
+            statuses.extend(s.statuses.iter().find(|st| st.id == task.status_id));
+        }
+        let statuses = by_rank(statuses, |st| &st.rank)
+            .into_iter()
+            .map(status_item)
+            .collect();
         Ok(TaskDetail {
             row: row_of(task, &s, &day.today),
             description: task.description.clone(),
             status_id: task.status_id.clone(),
+            statuses,
             project_id: task.project_id.clone(),
             epic_id: task.epic_id.clone(),
             epic_name: task

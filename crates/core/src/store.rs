@@ -517,6 +517,15 @@ impl Store {
         query::task(&self.conn, id)
     }
 
+    /// The column with this id, deleted ones included; `None` when there is none.
+    pub fn status(&self, id: &str) -> Result<Option<Status>> {
+        match query::status(&self.conn, id) {
+            Ok(status) => Ok(Some(status)),
+            Err(Error::NotFound { .. }) => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+
     /// Live marks on team tasks (ADR 033).
     pub fn task_marks(&self) -> Result<Vec<TaskMark>> {
         query::task_marks(&self.conn)

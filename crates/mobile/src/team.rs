@@ -13,7 +13,7 @@ use std::sync::Weak;
 use taskmaster_client::{Client, Files};
 use taskmaster_core::{
     ATTACHMENTS_DIR, Changes, Command, Id, Member, Snapshot, Space, Spaces, SpacesHistory, Status,
-    Store, TeamInfo,
+    Store, Task, TeamInfo, workflow_of,
 };
 
 use crate::{AppError, AppResult, DATABASE, Inner, lock};
@@ -69,22 +69,22 @@ impl Data {
             .map(|m| m.name.clone())
     }
 
-    /// The statuses a task can take: the team's for a team task, else the personal ones.
-    pub fn statuses_for(&self, task_id: &str) -> Vec<&Status> {
-        if self.is_team(task_id) {
-            self.team_statuses.iter().collect()
-        } else {
-            self.personal_statuses()
-        }
+    /// The columns a task can take: its project's own (board steps), else the global ones,
+    /// of the team for a team task.
+    pub fn statuses_for(&self, task: &Task) -> Vec<&Status> {
+        self.columns_of(self.is_team(&task.id), task.project_id.as_deref())
     }
 
-    /// The personal workflow, without statuses only the team has.
-    pub fn personal_statuses(&self) -> Vec<&Status> {
-        self.snapshot
-            .statuses
-            .iter()
-            .filter(|s| !self.team_only_statuses.contains(&s.id))
-            .collect()
+    /// The columns of a project (none: the global ones) in the team or personal space.
+    pub fn columns_of(&self, team: bool, project_id: Option<&str>) -> Vec<&Status> {
+        if team {
+            workflow_of(&self.team_statuses, project_id)
+        } else {
+            workflow_of(&self.snapshot.statuses, project_id)
+                .into_iter()
+                .filter(|s| !self.team_only_statuses.contains(&s.id))
+                .collect()
+        }
     }
 }
 

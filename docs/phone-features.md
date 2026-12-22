@@ -57,6 +57,7 @@ Metrics, backups, the calendar sync runner, textured themes) are in ADR 040.
 | Board: opens on the first column with cards | ✅ | ✅ | |
 | Board: over the work-in-progress limit warning | ✅ | ✅ | |
 | Board: move a card to another status | ✅ | ✅ | |
+| A project's own board steps, on its board and in the status picker | ✅ | ✅ | Set up on the desktop (Settings → Workflow) |
 | Board: drag to reorder within a column | ✅ | ✅ | |
 | Board: check a card done | ✅ | ✅ | |
 

@@ -1,4 +1,6 @@
-// Helpers for global vs. per-project workflow columns (board steps).
+// Helpers for global vs. per-project workflow columns (board steps). The core has the same
+// rule and applies it to every write (crates/core/src/workflow.rs); this side keeps the
+// optimistic edits in step.
 
 import type { Status, StatusCategory, Task } from "./types";
 
@@ -70,17 +72,18 @@ export function statusForCategory(list: Status[], category: StatusCategory): Sta
 }
 
 /**
- * When a task moves to `nextProjectId`, returns a replacement `status_id` if its current
- * status belongs to a different workflow. Returns `null` when no remap is needed.
+ * The column of `projectId`'s workflow that status `id` stands for: itself when it is one of
+ * them, else the one of the same name and category, else the first of the category, else the
+ * first to-do one. A cancelled task stays as it is where nothing is for cancelled ones.
  */
-export function remapStatusForProject(
-  statuses: Status[],
-  task: Pick<Task, "status_id">,
-  nextProjectId: string | null,
-): string | null {
-  const targetWorkflow = statusesForProject(statuses, nextProjectId);
-  if (targetWorkflow.some((s) => s.id === task.status_id)) return null;
-  const current = statuses.find((s) => s.id === task.status_id);
-  const replacement = statusForCategory(targetWorkflow, current?.category ?? "todo");
-  return replacement && replacement.id !== task.status_id ? replacement.id : null;
+export function statusInWorkflow(statuses: Status[], projectId: string | null, id: string): string {
+  const columns = statusesForProject(statuses, projectId);
+  const wanted = statuses.find((s) => s.id === id);
+  if (!wanted || columns.some((s) => s.id === id)) return id;
+  const name = wanted.name.trim().toLowerCase();
+  const same = columns.filter((s) => s.category === wanted.category);
+  const found = same.find((s) => s.name.trim().toLowerCase() === name) ?? same[0];
+  if (found) return found.id;
+  if (wanted.category === "cancelled") return id;
+  return statusForCategory(columns, wanted.category)?.id ?? id;
 }

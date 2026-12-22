@@ -40,7 +40,7 @@ use taskmaster_core::{
     AgentProvider, AgentSession, AgentSessionChange, AgentWorkflow, BlockOutcome, Command, Id,
     MeetingChange, NewAgentNote, NewEpic, NewProject, NewTask, NewTimeBlock, Priority,
     SessionState, Snapshot, Status, StatusCategory, Store, Task, TaskChange, TaskOwner,
-    TimeBlockChange,
+    TimeBlockChange, status_in_workflow, workflow_of,
 };
 
 use calendar::Offset;
@@ -1138,7 +1138,7 @@ impl TaskServer {
         let status_id = p
             .status
             .as_deref()
-            .map(|s| resolve_status(&snapshot, s))
+            .map(|s| resolve_status(&snapshot, project_id.as_deref(), s))
             .transpose()?;
         let priority = p.priority.as_deref().map(parse_priority).transpose()?;
         let (tag_ids, mut commands) = resolve_tags(&snapshot, &p.tags, true)?;
@@ -1227,9 +1227,21 @@ impl TaskServer {
         }
         let mut commands = Vec::new();
         let mut changes = Vec::new();
-        let mut status_id = task.status_id.clone();
+        // The columns of the project it goes to, when it moves.
+        let project = match &p.project_id {
+            Some(id) => Some(id.trim()).filter(|id| !id.is_empty()),
+            None => task.project_id.as_deref(),
+        };
+        let mut status_id = snapshot
+            .statuses
+            .iter()
+            .find(|s| s.id == task.status_id)
+            .map_or(&task.status_id, |s| {
+                &status_in_workflow(&snapshot.statuses, project, s).id
+            })
+            .clone();
         if let Some(status) = &p.status {
-            let id = resolve_status(&snapshot, status)?;
+            let id = resolve_status(&snapshot, project, status)?;
             let category = snapshot
                 .statuses
                 .iter()
@@ -1448,12 +1460,13 @@ impl TaskServer {
         }];
         // The software rule (ADR 017): the user's task goes to the status picked for agent
         // work done, unless it is there already or the user closed it.
-        let target = self.workflow.done_status(&snapshot.statuses);
-        let moved = snapshot
-            .tasks
-            .iter()
-            .find(|t| t.id == session.task_id)
-            .and_then(|task| self.workflow.on_done(&snapshot.statuses, task));
+        let task = snapshot.tasks.iter().find(|t| t.id == session.task_id);
+        let project = task.and_then(|t| t.project_id.as_deref());
+        let target = self
+            .workflow
+            .done_status(&snapshot.statuses)
+            .map(|s| status_in_workflow(&snapshot.statuses, project, s));
+        let moved = task.and_then(|task| self.workflow.on_done(&snapshot.statuses, task));
         let to = match (&moved, target) {
             (Some(_), Some(target)) => format!(" The task moved to {} for the user.", target.name),
             _ => String::new(),
@@ -2121,27 +2134,34 @@ fn short_session_text(value: &str) -> String {
     }
 }
 
-/// A status by name (case-insensitive), else the first column of a category.
-fn resolve_status(snapshot: &Snapshot, value: &str) -> Result<Id, String> {
+/// A column of `project_id`'s workflow by name (case-insensitive), else its first one of a
+/// category. The name of a column elsewhere gives the matching one of this workflow.
+fn resolve_status(
+    snapshot: &Snapshot,
+    project_id: Option<&str>,
+    value: &str,
+) -> Result<Id, String> {
     let value = value.trim();
-    if let Some(status) = snapshot
-        .statuses
-        .iter()
-        .find(|s| s.name.eq_ignore_ascii_case(value))
-    {
+    let columns = workflow_of(&snapshot.statuses, project_id);
+    let named = |s: &&Status| s.name.eq_ignore_ascii_case(value);
+    if let Some(status) = columns.iter().copied().find(named) {
         return Ok(status.id.clone());
+    }
+    if let Some(status) = snapshot.statuses.iter().find(named) {
+        return Ok(status_in_workflow(&snapshot.statuses, project_id, status)
+            .id
+            .clone());
     }
     let category = StatusCategory::parse(&value.to_ascii_lowercase().replace([' ', '-'], "_"))
         .ok_or_else(|| {
-            let names: Vec<&str> = snapshot.statuses.iter().map(|s| s.name.as_str()).collect();
+            let names: Vec<&str> = columns.iter().map(|s| s.name.as_str()).collect();
             format!(
                 "unknown status '{value}': use one of {} or a category (backlog, todo, \
                  in_progress, done, cancelled)",
                 names.join(", ")
             )
         })?;
-    snapshot
-        .statuses
+    columns
         .iter()
         .find(|s| s.category == category)
         .map(|s| s.id.clone())
