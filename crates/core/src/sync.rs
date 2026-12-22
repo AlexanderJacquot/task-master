@@ -183,6 +183,10 @@ pub struct Merged {
     /// Ops changing a row this replica has never seen. Not recorded; they cannot happen
     /// when a server relays each device's ops in order.
     pub skipped: u32,
+    /// Ops whose clock is not of the padded shape: not recorded, and unlike `skipped` they
+    /// do not hold the pull back (they will never apply). Servers refuse new ones on push.
+    #[serde(default)]
+    pub ignored: u32,
     /// Local ops written by [`repair`].
     pub repairs: u32,
     /// Entities changed, as they are now.
@@ -282,6 +286,7 @@ pub(crate) fn apply(
         match apply_one(tx, clock, op, now, &mut tag_losers)? {
             Outcome::Duplicate => merged.duplicates += 1,
             Outcome::Skipped => merged.skipped += 1,
+            Outcome::Ignored => merged.ignored += 1,
             Outcome::Applied { kind, id, seq } => {
                 merged.applied += 1;
                 touched.insert((kind, id));
@@ -308,6 +313,7 @@ pub(crate) fn apply(
 enum Outcome {
     Duplicate,
     Skipped,
+    Ignored,
     Applied { kind: EntityKind, id: Id, seq: i64 },
 }
 
@@ -325,8 +331,11 @@ fn apply_one(
     if known.is_some() {
         return Ok(Outcome::Duplicate);
     }
+    // Not of the padded shape: it would sort after every real clock and win its fields for
+    // good. Ignored, not refused: a server log that took one in before servers checked
+    // clocks on push (they refuse new ones there) must not stall every pull at it.
     if Hlc::parse(&op.hlc).is_none() {
-        return Err(Error::invalid(format!("op {} has a bad clock", op.op_id)));
+        return Ok(Outcome::Ignored);
     }
     let entity = Entity::parse(&op.entity)?;
     let kind = OpKind::parse(&op.kind)?;

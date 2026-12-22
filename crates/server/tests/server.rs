@@ -339,8 +339,16 @@ fn ops_stamped_in_the_future_are_refused() {
             other => panic!("{hlc}: expected a refusal, got {other:?}"),
         }
     }
-    // A few minutes ahead is a clock slightly off: let through.
-    let soon = format!("{:013}-00000-ok", now_ms() + 60_000);
+    // Two days ahead is refused; a few hours ahead is a date briefly wrong: let through.
+    let days = format!("{:013}-00000-far", now_ms() + 2 * 24 * 3_600_000);
+    assert!(matches!(
+        client.push(&PushRequest {
+            schema_version,
+            ops: vec![op(days)]
+        }),
+        Err(ClientError::Http(400, _))
+    ));
+    let soon = format!("{:013}-00000-ok", now_ms() + 3 * 3_600_000);
     client
         .push(&PushRequest {
             schema_version,

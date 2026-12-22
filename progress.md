@@ -48,8 +48,9 @@ walk through every page of the showcase. Every fix ships with a test that failed
   refused (400, never 403, which makes the desktop close the team space). After a server
   restore a member was refused for good (resent member and teammates' ops): those are now
   dropped, not fatal. A removed member's share links kept working, a deleted board stayed
-  readable by link: both stop. Clocks more than 10 minutes ahead of the server's time (or of
-  its newest stored clock, so an old future clock does not lock devices out) are refused.
+  readable by link: both stop. Clocks more than a day ahead of the server's time (or of
+  its newest stored clock, so an old future clock does not lock devices out) are refused;
+  a replica pulling an old malformed clock skips that op instead of stalling at it.
 - Checked clean: FTS search escaping, rank agreement Rust/TS (16k cases), markdown (no raw
   HTML, `javascript:` and `file:` links neutralised, checked in the showcase), `open_url`
   schemes, the `tm:` protocol, CSP, shell quoting of agent launches, every route with a
@@ -4411,6 +4412,9 @@ Verified locally: all checks pass; the app creates and migrates its DB on first 
 
 ## Later
 
+- Audit 2026-12: on a team server, "run Calendar on the server" now answers 403 to every
+  `--user` token, the operator's included (it never synced their space, ADR 033): a
+  per-member runner, or admins through once ADR 048's roles exist.
 - Audit 2026-12 (open, see the task's notes): "Plan only"/"Ask first" agent sessions keep every
   MCP write and delete tool (the MCP server has no idea of the mode; a decision for the user);
   sessions opened from the Claude desktop app use the global server without `--session`, so

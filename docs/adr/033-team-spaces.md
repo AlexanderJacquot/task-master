@@ -250,13 +250,16 @@ Each ships with core tests on in-memory stores; branch per milestone (`t1-spaces
   space. The caller's own ops are refused (400) when they name another author in
   `author_id`, create a comment without one, or change a comment someone else wrote (anyone
   may still resolve or move a board thread). Every push refuses an op the server lacks whose
-  clock is malformed or more than 10 minutes ahead of the later of the server's time and its
+  clock is malformed or more than a day ahead of the later of the server's time and its
   newest stored clock.
 - **The server's own space** (calendar runner, `/calendar/*`, `/roadmap.*`) is served only to
   tokens of no user. A member's token gets 403 there, except `/calendar/status` (the default:
   run it on this device) and `/calendar/lease` (a lease per member, in memory), which the
   desktop's own calendar sync reads. Before, any member could fetch the stored calendar
-  password.
+  password. This holds for the operator's own desktop too when it joins with a `--user`
+  token: its personal space is `spaces/user-<id>/`, which the server's runner never synced
+  (it syncs the server's own space), so "run Calendar on the server" never served it. A
+  per-member runner, or letting admins through once roles exist (ADR 048), is for later.
 - **Undo in a team space** (a store with an author) reverts a field only while the undone
   op is still its latest write (`history::invert_batch`, guarded).
 - **Client.** `Client::team()` prefixes a space's routes with `/team`. `sync()` locks its

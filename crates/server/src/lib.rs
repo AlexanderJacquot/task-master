@@ -618,7 +618,10 @@ async fn push(
 
 /// How far ahead of the server's clock an op's clock may be. Devices set their clocks by
 /// the server's (`/info` `server_time`), so only a broken clock or a forged op goes past.
-const MAX_CLOCK_AHEAD_MS: i64 = 10 * 60_000;
+/// A day: wide enough that a device whose date was briefly wrong is not locked out (its
+/// clock never goes back, so every later op carries the same lead until real time catches
+/// up), narrow enough that no op wins its fields for years.
+const MAX_CLOCK_AHEAD_MS: i64 = 24 * 3_600_000;
 
 /// Refuses ops the server lacks whose clock is not of the padded shape or runs ahead of
 /// the server's. A field goes to the latest clock that wrote it, so an op stamped years
@@ -640,10 +643,11 @@ fn check_clocks(store: &Store, ops: &[taskmaster_core::SyncOp]) -> ApiResult<()>
         let problem = match wall {
             None => format!("op {} has a bad clock '{}'", op.op_id, op.hlc),
             Some(wall) if wall > limit => format!(
-                "op {} has a clock {} minutes ahead of the server's: check the date and time \
-                 of the device that made it",
+                "op {} has a clock {} hours ahead of the server's: the device that made it \
+                 had its date set ahead. Correct the date there; changes it made meanwhile \
+                 sync once the server's time comes within a day of them",
                 op.op_id,
-                (wall - base) / 60_000
+                (wall - base) / 3_600_000
             ),
             Some(_) => continue,
         };

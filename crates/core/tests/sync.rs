@@ -240,6 +240,27 @@ fn applying_ops_twice_changes_nothing() {
 }
 
 #[test]
+fn an_op_with_a_bad_clock_is_ignored_and_the_rest_applies() {
+    // A server log that took in an unpadded clock before servers checked them on push.
+    let (mut a, mut b) = (store(), store());
+    let id = add_task(&mut a, "Kept", None);
+    let mut ops = a.ops_after(0, 100).unwrap().ops;
+    let mut bad = ops[0].clone();
+    bad.op_id = new_id();
+    bad.hlc = "9-0-evil".into();
+    bad.kind = "update".into();
+    bad.patch = serde_json::json!({ "title": "frozen" })
+        .as_object()
+        .unwrap()
+        .clone();
+    ops.insert(0, bad);
+    let merged = b.apply_remote(ops, Some(7)).unwrap();
+    assert_eq!((merged.ignored, merged.skipped), (1, 0));
+    assert_eq!(task(&b, &id).title, "Kept");
+    assert_eq!(b.sync_cursor().unwrap(), 7);
+}
+
+#[test]
 fn outbox_holds_only_unpushed_local_ops() {
     let (mut a, mut b, mut server) = (store(), store(), store());
     add_task(&mut a, "Offline work", None);
@@ -583,12 +604,14 @@ fn bad_ops_are_refused_without_changing_anything() {
     ops.push(bad_column);
     assert!(b.apply_remote(ops, Some(99)).is_err());
 
+    assert_eq!(rows(&b), before, "the whole page is refused");
+
+    // A bad clock is ignored, not applied (see `an_op_with_a_bad_clock_is_ignored_...`).
     let mut bad_clock = good[0].clone();
     bad_clock.op_id = new_id();
     bad_clock.hlc = "yesterday".into();
-    assert!(b.apply_remote(vec![bad_clock], None).is_err());
-
-    assert_eq!(rows(&b), before, "the whole page is refused");
+    assert_eq!(b.apply_remote(vec![bad_clock], None).unwrap().ignored, 1);
+    assert_eq!(rows(&b), before);
     assert_eq!(b.sync_cursor().unwrap(), 0);
 }
 

@@ -1134,7 +1134,8 @@ impl Store {
             let mut batch = Batch::new(&tx, &mut self.clock, &self.device_id, now);
             batch.linked = std::mem::take(&mut self.linked);
             batch.author.clone_from(&self.author);
-            batch.revive = self.revive;
+            // Taken, like `linked`: a panic inside `f` must not leave the next write reviving.
+            batch.revive = std::mem::take(&mut self.revive);
             f(&mut batch)?;
             (batch.batch_id, batch.touched, batch.last_seq)
         };

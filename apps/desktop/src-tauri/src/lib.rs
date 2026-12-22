@@ -143,9 +143,10 @@ fn with_attachment_store<T>(
 }
 
 /// Locks a space or its history even when an earlier command panicked while holding it.
-/// A panic inside a write rolls its SQLite transaction back, so what the store holds is
-/// still consistent: refusing every later command ("lock poisoned") until a restart would
-/// only turn one bad input into a dead app.
+/// A panic inside a write rolls its SQLite transaction back, and the store's per-call flags
+/// (`linked`, `revive`) are taken when its write starts, so what it holds is still
+/// consistent: refusing every later command ("lock poisoned") until a restart would only
+/// turn one bad input into a dead app.
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
