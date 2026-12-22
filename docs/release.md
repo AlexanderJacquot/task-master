@@ -79,7 +79,7 @@ error in `progress.md`).
 The same tag also publishes the sync server image (`server-image.yml`, ADR 016), with the
 same version as the app. Desktop and server must run the same database schema, so
 mention database migrations in the release notes: self-hosters then update their server
-together with their desktops.
+together with their desktops and phones.
 
 1. Bump `version` in `apps/desktop/src-tauri/tauri.conf.json`, the workspace `Cargo.toml`
    and `apps/desktop/package.json` on `main`. The version must grow: the app only offers
@@ -105,6 +105,10 @@ together with their desktops.
    `release.yml`: update it with the version), and every build uploads to it by id. Left to
    tauri-action, builds starting together each made a draft (v0.37.0 split its files across
    two). A rerun reuses the existing draft; it stops if the tag has more than one release.
+   The `android` and `apk` jobs add the signed Android APK and `android.json`, which
+   installed Android apps update from (ADR 053, docs/android.md). They need the `ANDROID_*`
+   secrets: without them the release stays a draft. The first paragraph of `BODY` is also
+   the text of the phone's update card, so keep it to a sentence or two.
    Then the `aur` job (`aur.yml`) repackages the .deb as `task-master-bin`, installs and
    checks it in an Arch container, and pushes it to the AUR (`packaging/aur/PKGBUILD`,
    ADR 018). While the AUR account is pending this job fails at the publish step by

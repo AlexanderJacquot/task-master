@@ -10,7 +10,14 @@ server together with the desktops. The epics ADR became 054, since the Android a
 Checked on the merged tree: fmt, clippy, `cargo test --workspace`, bindings, Biome, tsc,
 `pnpm test`; iPhone kit tests (24) and app build on the simulator. Not tried in a running
 desktop app: the Epics page, the full-screen Escape and swipe gestures, board drag ordering.
-The release does not publish the Android APK or `android.json`: see "Later".
+
+**Android APK in the release** (2026-12-22, branch `feat/android-release-apk`, off `main` at
+0.42.0): `release.yml` runs `android.yml` (now also `workflow_call`), then its `apk` job checks
+the signed APK (`scripts/android/check-release-apk.sh`: the release key's certificate, version,
+not a debug build), writes `android.json` (`apps/desktop/scripts/android-json.mjs`, tested) and
+uploads both to the draft. `updater-json` publishes only when they are there. Tried by
+hand on the APK CI built from the 0.42.0 commit, which is now in that release with its
+`android.json`; the workflow itself first runs with the next tag.
 
 **Board view, settings & UX batch** (2026-12-21, branch `feat/board-view-settings-ux`, off `main`
 at `d567269`). **Schema 30** (migration `0030_project_statuses.sql`, `statuses.project_id`):
@@ -221,8 +228,7 @@ arm64 only, minSdk 29, targetSdk 36, compileSdk 37.2.
   Android `testDebugUnitTest` (MarkdownTest, 3), iOS `scripts/ios/test-kit.sh` on the
   simulator (22 passed, after `flat_error`), HTTPS from the release build (github.com → 404,
   so the webpki roots work).
-- Later (Android): publish the APK and `android.json` from `release.yml` on tags; quick
-  settings tile; textured themes; the iPhone's About row; x86-64 emulator slice; OIDC sign-in and reminders firing not yet tried on a device;
+- Later (Android): quick settings tile; textured themes; the iPhone's About row; x86-64 emulator slice; OIDC sign-in and reminders firing not yet tried on a device;
   register the key for Google's developer verification (a manual step); phase 2 Play Store (AAB,
   closed test with 12 testers for 14 days).
 

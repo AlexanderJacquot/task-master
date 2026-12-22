@@ -111,13 +111,13 @@ Metrics, backups and the calendar sync runner.
 
 **CI:** `.github/workflows/android.yml` builds the APK on Linux for pull requests and
 pushes to `main` that touch the app or the Rust under it (and on demand), keeps the APKs
-as artifacts, and is not part of the tag release yet.
+as artifacts, and is run by `release.yml` for each tag.
 
 **Size:** the release build runs R8 (code and resource shrinking). JNA binds the UniFFI
 bindings by reflection, so `app/proguard-rules.pro` keeps `com.sun.jna.**` and
 `uniffi.**` whole. That took the APK from 58 MB to 11.5 MB (the Material icon set was most
-of it); the Rust library is 7.5 MB of what is left. Publishing the signed APK
-and `android.json` with each `v*` release is the next step, once the key's secrets exist.
+of it); the Rust library is 7.5 MB of what is left. Since 2026-12-22 `release.yml`
+publishes the signed APK and `android.json` with each `v*` release (docs/android.md).
 
 ## Consequences
 

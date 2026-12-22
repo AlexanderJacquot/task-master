@@ -1,6 +1,6 @@
 # The Android app (ADR 053). Runs on pull requests and pushes to main that touch the app or
-# the Rust it is built from, and by hand. The tag release does not publish the APK and
-# android.json yet.
+# the Rust it is built from, by hand, and from release.yml, which publishes the signed
+# release APK it leaves as an artifact.
 #
 # Builds crates/mobile for arm64 Android with the NDK, generates its Kotlin bindings,
 # then the debug APK (and, when the secrets are set, the signed release APK), kept as
@@ -9,6 +9,7 @@
 name: android
 
 on:
+  workflow_call:
   workflow_dispatch:
   pull_request:
     paths:
