@@ -175,6 +175,8 @@ fun App(
     var capture by remember { mutableStateOf<Capture?>(null) }
     var share by remember { mutableStateOf<Shared?>(null) }
     var search by rememberSaveable { mutableStateOf<String?>(null) }
+    // The day a link asked the plan to show; the plan takes it from here.
+    var planDate by remember { mutableStateOf<String?>(null) }
     val entry by nav.currentBackStackEntryAsState()
     val route = entry?.destination?.route
     val dockAll by prefs.dock.collectAsState()
@@ -205,6 +207,21 @@ fun App(
             }
         }
 
+        // A dock item goes to its tab; anything else on top of what is open.
+        fun openPlace(place: String) {
+            search = null
+            val item = DockItem.parse(place)
+            if (item != null && item in dock) {
+                nav.navigate(item.route()) {
+                    popUpTo(nav.graph.findStartDestination().id) { saveState = true }
+                    launchSingleTop = true
+                    restoreState = true
+                }
+            } else {
+                nav.navigate(place)
+            }
+        }
+
         // Links from notifications, the share sheet, widgets, shortcuts and the sign-in.
         val link by links.collectAsState()
         LaunchedEffect(link) {
@@ -214,18 +231,10 @@ fun App(
                 // Add Task shortcut; from the + button it goes where the screen is.
                 is Link.Capture -> capture = Capture(l.text, CapturePlace(null, null, false))
                 is Link.Share -> share = l.shared
-                is Link.Place -> {
-                    search = null
-                    val item = DockItem.parse(l.place)
-                    if (item != null && item in dock) {
-                        nav.navigate(item.route()) {
-                            popUpTo(nav.graph.findStartDestination().id) { saveState = true }
-                            launchSingleTop = true
-                            restoreState = true
-                        }
-                    } else {
-                        nav.navigate(l.place)
-                    }
+                is Link.Place -> openPlace(l.place)
+                is Link.Day -> {
+                    planDate = l.date
+                    openPlace(DockItem.Plan.route())
                 }
                 is Link.SignedIn -> {
                     nav.navigate("sync") { launchSingleTop = true }
@@ -348,7 +357,7 @@ fun App(
             },
         ) { padding ->
             Box(Modifier.padding(padding)) {
-                Routes(nav, start, search)
+                Routes(nav, start, search, planDate, planShown = { planDate = null })
             }
         }
         share?.let { shared -> ShareSheet(shared, onDismiss = { share = null }) }
@@ -403,6 +412,8 @@ private fun Routes(
     nav: NavHostController,
     start: String,
     search: String?,
+    planDate: String?,
+    planShown: () -> Unit,
 ) {
     val open = { scope: Scope, title: String, board: Boolean -> nav.navigate(scopeRoute(scope, title, board)) }
     NavHost(nav, startDestination = start) {
@@ -410,7 +421,7 @@ private fun Routes(
             if (search != null) SearchResults(search) else TodayScreen(openPlan = { nav.navigate(DockItem.Plan.route()) })
         }
         composable(DockItem.Inbox.route()) { if (search != null) SearchResults(search) else InboxScreen() }
-        composable(DockItem.Plan.route()) { if (search != null) SearchResults(search) else PlanScreen() }
+        composable(DockItem.Plan.route()) { if (search != null) SearchResults(search) else PlanScreen(planDate, planShown) }
         composable(DockItem.Browse.route()) { if (search != null) SearchResults(search) else BrowseScreen(open) }
         composable(DockItem.AllTasks.route()) { if (search != null) SearchResults(search) else ScopeScreen(Scope.All, false) }
         composable(DockItem.Notes.route()) { NotesScreen(search.orEmpty(), folderId = null) }

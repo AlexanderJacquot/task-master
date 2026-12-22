@@ -2,6 +2,7 @@ import BackgroundTasks
 import SwiftUI
 import TaskMasterKit
 import UserNotifications
+import WidgetKit
 
 @main
 struct TaskMasterApp: App {
@@ -82,6 +83,8 @@ enum BackgroundSync {
         schedule()
         _ = await session.refreshInBackground()
         await Notifications(session: session).refresh()
+        // No screen may be up to do it, and what the round brought is not on them yet.
+        WidgetCenter.shared.reloadAllTimelines()
     }
 
     static func schedule() {
@@ -98,6 +101,8 @@ enum BackgroundSync {
 final class Router {
     static let shared = Router()
     var pending: AppLink?
+    /// The day a link asked the plan to show; the plan takes it from here.
+    var planDate: String?
 
     func open(_ link: AppLink) { pending = link }
 }

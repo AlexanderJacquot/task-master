@@ -7,12 +7,13 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use taskmaster_core::{
-    Command, Layout, NewEpic, NewProject, NewView, Store, VIEW_SPEC_VERSION, ViewScope, ViewSpec,
+    Command, Layout, MeetingState, NewEpic, NewMeeting, NewProject, NewView, Store,
+    VIEW_SPEC_VERSION, ViewScope, ViewSpec,
 };
 use taskmaster_mobile::{
-    AppError, CaptureOrigin, Core, Day, EpicStage, ListRow, NewNoteInput, NewProjectInput,
-    NewTaskInput, NoteEdit, NoteLinkKind, Outcome, Placement, Priority, ReminderKind, Scope, Stage,
-    TaskEdit, TaskRow, ViewLayout,
+    AgendaKind, AppError, CaptureOrigin, Core, Day, DaySpan, EpicStage, ListRow, NewNoteInput,
+    NewProjectInput, NewTaskInput, NoteEdit, NoteLinkKind, Outcome, Placement, Priority,
+    ReminderKind, Scope, Stage, TaskEdit, TaskRow, ViewLayout,
 };
 
 fn temp_dir(label: &str) -> PathBuf {
@@ -1353,4 +1354,111 @@ fn a_capture_goes_to_the_project_on_screen() {
         (garden, spring, false)
     );
     assert_eq!(note("Nothing".into(), None), (None, None, false));
+}
+
+#[test]
+fn the_agenda_holds_all_that_is_on_the_calendar() {
+    const HOUR: i64 = 3_600_000;
+    let dir = temp_dir("agenda");
+    let seeded = seed(&dir);
+    // Friday 20 November 2026 at UTC+1, and the day after.
+    let friday = 1_795_132_800_000 - HOUR;
+    let span = |date: &str, start_at| DaySpan {
+        date: date.into(),
+        start_at,
+        end_at: start_at + 24 * HOUR,
+    };
+    let days = vec![
+        span("2026-11-20", friday),
+        span("2026-11-21", friday + 24 * HOUR),
+    ];
+    let mut desktop = Store::open(dir.join("tasks.sqlite")).unwrap();
+    for (title, start, end) in [
+        ("Board meeting", 14 * HOUR, Some(15 * HOUR)),
+        ("Night call", 23 * HOUR, Some(25 * HOUR)),
+        // Without an end: one not started from the app, and one being recorded.
+        ("Long talk", 8 * HOUR, None),
+        ("Interview", 7 * HOUR, None),
+    ] {
+        desktop
+            .execute(Command::CreateMeeting {
+                meeting: NewMeeting {
+                    id: None,
+                    title: title.into(),
+                    started_at: friday + start,
+                    ended_at: end.map(|e| friday + e),
+                    project_id: Some(seeded.home.clone()),
+                    epic_id: None,
+                    task_id: None,
+                    state: (title == "Interview").then_some(MeetingState::Recording),
+                    participants: vec![],
+                    notes: String::new(),
+                    show_as: None,
+                    private: None,
+                },
+            })
+            .unwrap();
+    }
+    drop(desktop);
+
+    let app = open(&dir);
+    let edit = |id: &str, edit| app.edit_task(id.into(), vec![edit], day()).unwrap();
+    let due = |date: &str| TaskEdit::DueDate {
+        value: Some(date.into()),
+    };
+    let blocked = add(&app, "Write the report");
+    edit(&blocked, TaskEdit::Today { on: true });
+    app.schedule(blocked.clone(), friday + 10 * HOUR, friday + 11 * HOUR)
+        .unwrap();
+    let ticked = add(&app, "Water the plants");
+    edit(&ticked, TaskEdit::Today { on: true });
+    app.set_done(ticked, true).unwrap();
+    let planned = add(&app, "Buy bread");
+    edit(&planned, TaskEdit::Today { on: true });
+    edit(&planned, due("2026-11-20"));
+    let paid = add(&app, "Pay the rent");
+    edit(&paid, due("2026-11-20"));
+    let sent = add(&app, "Send the card");
+    edit(&sent, due("2026-11-20"));
+    app.set_done(sent, true).unwrap();
+    let tomorrow = add(&app, "Return the books");
+    edit(&tomorrow, due("2026-11-21"));
+
+    let read = app.agenda(days.clone(), friday + 9 * HOUR).unwrap();
+    let shown = |i: usize| -> Vec<_> {
+        read[i]
+            .items
+            .iter()
+            .map(|x| (x.kind, x.title.as_str(), x.closed))
+            .collect()
+    };
+    // By start, then the tasks with no time: planned (the one left to do first), then due.
+    // One with a block is not there twice, nor one both planned and due.
+    assert_eq!(
+        shown(0),
+        [
+            (AgendaKind::Meeting, "Interview", false),
+            (AgendaKind::Meeting, "Long talk", false),
+            (AgendaKind::Block, "Write the report", false),
+            (AgendaKind::Meeting, "Board meeting", false),
+            (AgendaKind::Meeting, "Night call", false),
+            (AgendaKind::Planned, "Buy bread", false),
+            (AgendaKind::Planned, "Water the plants", true),
+            (AgendaKind::Due, "Pay the rent", false),
+        ]
+    );
+    // The widgets drop what has ended: one being recorded has no end yet, so it stays.
+    assert_eq!(read[0].items[0].end_at, None);
+    assert_eq!(read[0].items[1].end_at, Some(friday + 9 * HOUR));
+    assert_eq!(read[0].items[0].color.as_deref(), Some("#aa0000"));
+    assert_eq!(read[0].items[2].task_id, Some(blocked));
+    // Past midnight: on both days, and the second one knows it began before.
+    assert_eq!(
+        shown(1),
+        [
+            (AgendaKind::Meeting, "Night call", false),
+            (AgendaKind::Due, "Return the books", false),
+        ]
+    );
+    assert!(read[1].items[0].continues && !read[0].items[4].continues);
 }

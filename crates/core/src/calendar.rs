@@ -25,8 +25,9 @@ use crate::{MAX_BLOCK_MS, query};
 pub const TARGET_CALENDAR: &str = "task-master";
 /// New links are made for blocks ending, and plans/deadlines dated, at most this long ago.
 const PUSH_PAST_MS: i64 = 30 * 86_400_000;
-/// The window of other calendars kept locally.
-const EVENTS_PAST_MS: i64 = 14 * 86_400_000;
+/// The window of other calendars kept locally: back to the first week a month view shows,
+/// on the last day of the month.
+const EVENTS_PAST_MS: i64 = 40 * 86_400_000;
 const EVENTS_AHEAD_MS: i64 = 180 * 86_400_000;
 
 // ---------------------------------------------------------------------------------------

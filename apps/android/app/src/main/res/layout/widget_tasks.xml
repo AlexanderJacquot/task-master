@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The three widgets' one layout (Widgets.kt): a header, an empty-state line and eight
-     rows, shown as the widget's height allows. A task row has a check; a plan row a time. -->
+<!-- The Today and Tasks widgets' layout (Widgets.kt): a header, an empty-state line and eight
+     rows, shown as the widget's height allows. A row has a check. -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/root"
     android:layout_width="match_parent"
@@ -51,16 +51,6 @@
             android:contentDescription="Complete" />
 
         <TextView
-            android:id="@+id/time0"
-            android:layout_width="64dp"
-            android:layout_height="wrap_content"
-            android:paddingStart="4dp"
-            android:singleLine="true"
-            android:textColor="@color/widget_muted"
-            android:textSize="13sp"
-            android:visibility="gone" />
-
-        <TextView
             android:id="@+id/text0"
             android:layout_width="0dp"
             android:layout_height="match_parent"
@@ -87,16 +77,6 @@
             android:padding="7dp"
             android:src="@drawable/widget_check"
             android:contentDescription="Complete" />
-
-        <TextView
-            android:id="@+id/time1"
-            android:layout_width="64dp"
-            android:layout_height="wrap_content"
-            android:paddingStart="4dp"
-            android:singleLine="true"
-            android:textColor="@color/widget_muted"
-            android:textSize="13sp"
-            android:visibility="gone" />
 
         <TextView
             android:id="@+id/text1"
@@ -127,16 +107,6 @@
             android:contentDescription="Complete" />
 
         <TextView
-            android:id="@+id/time2"
-            android:layout_width="64dp"
-            android:layout_height="wrap_content"
-            android:paddingStart="4dp"
-            android:singleLine="true"
-            android:textColor="@color/widget_muted"
-            android:textSize="13sp"
-            android:visibility="gone" />
-
-        <TextView
             android:id="@+id/text2"
             android:layout_width="0dp"
             android:layout_height="match_parent"
@@ -163,16 +133,6 @@
             android:padding="7dp"
             android:src="@drawable/widget_check"
             android:contentDescription="Complete" />
-
-        <TextView
-            android:id="@+id/time3"
-            android:layout_width="64dp"
-            android:layout_height="wrap_content"
-            android:paddingStart="4dp"
-            android:singleLine="true"
-            android:textColor="@color/widget_muted"
-            android:textSize="13sp"
-            android:visibility="gone" />
 
         <TextView
             android:id="@+id/text3"
@@ -203,16 +163,6 @@
             android:contentDescription="Complete" />
 
         <TextView
-            android:id="@+id/time4"
-            android:layout_width="64dp"
-            android:layout_height="wrap_content"
-            android:paddingStart="4dp"
-            android:singleLine="true"
-            android:textColor="@color/widget_muted"
-            android:textSize="13sp"
-            android:visibility="gone" />
-
-        <TextView
             android:id="@+id/text4"
             android:layout_width="0dp"
             android:layout_height="match_parent"
@@ -239,16 +189,6 @@
             android:padding="7dp"
             android:src="@drawable/widget_check"
             android:contentDescription="Complete" />
-
-        <TextView
-            android:id="@+id/time5"
-            android:layout_width="64dp"
-            android:layout_height="wrap_content"
-            android:paddingStart="4dp"
-            android:singleLine="true"
-            android:textColor="@color/widget_muted"
-            android:textSize="13sp"
-            android:visibility="gone" />
 
         <TextView
             android:id="@+id/text5"
@@ -279,16 +219,6 @@
             android:contentDescription="Complete" />
 
         <TextView
-            android:id="@+id/time6"
-            android:layout_width="64dp"
-            android:layout_height="wrap_content"
-            android:paddingStart="4dp"
-            android:singleLine="true"
-            android:textColor="@color/widget_muted"
-            android:textSize="13sp"
-            android:visibility="gone" />
-
-        <TextView
             android:id="@+id/text6"
             android:layout_width="0dp"
             android:layout_height="match_parent"
@@ -315,16 +245,6 @@
             android:padding="7dp"
             android:src="@drawable/widget_check"
             android:contentDescription="Complete" />
-
-        <TextView
-            android:id="@+id/time7"
-            android:layout_width="64dp"
-            android:layout_height="wrap_content"
-            android:paddingStart="4dp"
-            android:singleLine="true"
-            android:textColor="@color/widget_muted"
-            android:textSize="13sp"
-            android:visibility="gone" />
 
         <TextView
             android:id="@+id/text7"

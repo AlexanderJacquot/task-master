@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 use taskmaster_client::Client;
 use taskmaster_core::calendar::{CalendarRunner, GoogleCredentials, RunnerRequest, When};
 use taskmaster_core::{Store, now_ms, utc_date};
-use taskmaster_mobile::{CalendarAvailability, Core, Day, JoinMode};
+use taskmaster_mobile::{AgendaKind, CalendarAvailability, Core, Day, DaySpan, JoinMode};
 use taskmaster_server::auth::Tokens;
 use taskmaster_server::config::Config;
 use taskmaster_server::{AppState, router};
@@ -138,7 +138,9 @@ fn the_day_plan_shows_the_servers_calendar_events_offline_too() {
     );
     assert!(titles(&app, now).is_empty());
 
-    // A sync round fetches the coming days.
+    let widget = open(&phone_dir);
+
+    // A sync round fetches the weeks around today.
     app.sync_connect(url.clone()).unwrap();
     app.sync_join(JoinMode::Merge).unwrap();
     assert_eq!(app.sync_now().last_error, None);
@@ -165,6 +167,35 @@ fn the_day_plan_shows_the_servers_calendar_events_offline_too() {
         ["Next week"]
     );
     assert!(app.day_events("tomorrow".into(), day(now)).is_err());
+
+    // The iPhone's widgets run in a process of their own, opened before the round: it reads
+    // the new events when it is asked to draw again.
+    assert!(titles(&widget, now).is_empty());
+    widget.resume().unwrap();
+    assert_eq!(titles(&widget, now), ["Offsite", "Standup"]);
+    let read = widget
+        .agenda(
+            vec![DaySpan {
+                date: utc_date(now),
+                start_at: midnight,
+                end_at: midnight + 86_400_000,
+            }],
+            now,
+        )
+        .unwrap();
+    let shown: Vec<_> = read[0]
+        .items
+        .iter()
+        .map(|i| (i.kind, i.title.as_str(), i.start_at.is_some()))
+        .collect();
+    assert_eq!(
+        shown,
+        [
+            (AgendaKind::Event, "Offsite", false),
+            (AgendaKind::Event, "Standup", true)
+        ]
+    );
+    drop(widget);
 
     // Offline after a restart, the copy is still there.
     drop(app);

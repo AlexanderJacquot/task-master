@@ -87,6 +87,9 @@ struct RootView: View {
                 open(.today, fresh: true)
             case .dayPlan:
                 open(.plan, fresh: true)
+            case .day(let date):
+                router.planDate = date
+                open(.plan, fresh: true)
             case .list(let key, let title):
                 // A widget's list; a key this version does not know opens nothing.
                 if let scope = Scope(listKey: key) {

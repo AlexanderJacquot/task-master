@@ -4,6 +4,33 @@ Running log for task-master. Read at the start of every session; update at the e
 
 ## Current milestone
 
+**Calendar widget: day, three days or month** (2026-12-23, branch `feat/capture-in-project`,
+task `01a29fea-b9dc`). No schema change, no new command. **Update the sync server** for the
+start of the month to show events (below).
+- **Core for phones**: `Core::agenda(days, now)` (`crates/mobile/src/agenda.rs`) lists what is on
+  each day, as the desktop's calendar draws it: events, meetings, time blocks, planned tasks,
+  due tasks. Both widgets draw from it, with the same small rules (`Agenda`, `CalendarSpan` in
+  Swift and Kotlin, both tested).
+- **iPhone**: `Widgets/CalendarWidget.swift`; same widget kind, so placed ones stay and show Day.
+  **Android**: `CalendarWidgets.kt`, `CalendarWidgetSetup.kt`. `taskmaster://day?date=` opens the
+  plan on that day on both.
+- **Events further back**: other calendars were read from 14 days back, so a month lost its
+  first weeks from the 15th on. `EVENTS_PAST_MS` is now 40 days (ADR 014 updated); the phones
+  keep 38 days back and 45 ahead.
+- **Fixed on the way**: the iPhone widget's process read `calendar.json` only once, so its
+  events could be old or missing (`resume()` reads it again now).
+- The phones have no page for a meeting or an event, and their Plan screen still shows only
+  blocks and events: a meeting in the widget opens its day, where it is not listed.
+- Checked: fmt, clippy, `cargo test --workspace` (the mobile crate again after its last fix),
+  Biome, tsc, `pnpm test`, Android build and unit tests (20), iPhone kit tests (27) and app
+  build. Tried on the iPhone simulator and the Android emulator (API 36) with test data: the
+  three views in several sizes, a widget placed by the old build, change of view, midnight,
+  six-week months, a tap on a day; on the iPhone a meeting being recorded (Rust test and Day
+  view); on Android dark mode, and larger text on the small month only.
+- Not tried: larger text on the other views and on the iPhone, Android below 12 (its icons
+  are tinted another way), the lock screen, real devices, events and meetings from a real
+  server.
+
 **New tasks go to the project on screen; phone lists hide completed tasks** (2026-12-22, branch
 `feat/capture-in-project`, off `main` at `85aa523`; tasks `01a2187d-a137`, `01a2187c-982e`).
 No schema change, no new command.

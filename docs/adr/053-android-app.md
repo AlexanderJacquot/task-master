@@ -98,7 +98,9 @@ The system features use Android's own APIs, so they add no dependency:
   opening the app and an activity link that opens it. They redraw after every change,
   after background sync, at each block or event start and end (an alarm), and after
   midnight. The Tasks widget's list is picked in `ListWidgetSetup`; list keys
-  (`inbox`, `project:<id>`, …) are the same as the iPhone widget's.
+  (`inbox`, `project:<id>`, …) are the same as the iPhone widget's. Since 2026-12-23 the
+  Calendar widget shows a day, three days or the month (`CalendarWidgetSetup`), so its rows
+  are not fixed: `CalendarWidgets` nests small `RemoteViews`, as many as its size holds.
 - Launcher shortcuts (New task, Today) are set from code with `ShortcutManagerCompat`, so
   the debug build (another package id) has them too. A launcher shortcut cannot take a
   task, so completing one from outside the app is the widgets' check.

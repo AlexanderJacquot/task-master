@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The Calendar widget (CalendarWidgets.kt): one thing in a column of a day. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/row"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="horizontal"
+    android:gravity="center_vertical"
+    android:minHeight="17dp">
+
+    <ImageView
+        android:id="@+id/mark"
+        android:layout_width="10dp"
+        android:layout_height="12dp"
+        android:contentDescription="@null"
+        android:scaleType="fitCenter"
+        android:src="@drawable/widget_bar" />
+
+    <TextView
+        android:id="@+id/text"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:ellipsize="end"
+        android:singleLine="true"
+        android:textColor="@color/widget_ink"
+        android:textSize="11sp"
+        android:layout_weight="1"
+        android:paddingStart="4dp" />
+</LinearLayout>

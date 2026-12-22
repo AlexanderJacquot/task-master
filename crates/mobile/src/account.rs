@@ -150,12 +150,14 @@ impl Core {
     }
 
     /// The app is back: picks up what a widget or the share extension wrote meanwhile
-    /// (screens reload through the listener) and asks for a sync round.
+    /// (screens reload through the listener) and asks for a sync round. A widget calls it
+    /// too: its process outlives many of the app's writes, the calendar's events included.
     pub fn resume(&self) -> AppResult<()> {
         lock(&self.inner.store).refresh_external_changes()?;
         if let Some(team) = lock(&self.inner.team).as_mut() {
             team.refresh_external_changes()?;
         }
+        self.inner.reload_calendar();
         self.inner.engine.kick();
         Ok(())
     }

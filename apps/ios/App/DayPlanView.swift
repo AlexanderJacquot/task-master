@@ -51,6 +51,12 @@ struct DayPlanView: View {
                 }
             }
         }
+        // Initial too: the link that opens this screen sets the day before it is there.
+        .onChange(of: Router.shared.planDate, initial: true) { _, date in
+            guard let date else { return }
+            Router.shared.planDate = nil
+            plan.date = date
+        }
         .task { await plan.refreshCalendar() }
         .refreshable { await plan.refreshCalendar() }
         .sheet(isPresented: $unplannedOpen, onDismiss: {

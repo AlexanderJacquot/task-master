@@ -20,6 +20,7 @@ use taskmaster_core::{
 uniffi::setup_scaffolding!();
 
 mod account;
+mod agenda;
 mod browse;
 mod calendar;
 mod capture;
@@ -29,6 +30,7 @@ mod plan;
 mod team;
 
 pub use account::{AttachmentFile, SignIn};
+pub use agenda::{AgendaDay, AgendaItem, AgendaKind, DaySpan};
 pub use browse::{
     ActivityItem, AttachmentItem, BoardColumn, Counts, EpicItem, EpicStage, FieldEdit, Navigation,
     ProjectItem, SavedView, StatusItem, TagItem, TaskDetail, TaskRef, ViewLayout,

@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The Calendar widget (CalendarWidgets.kt): a line of text (nothing planned, "+3 more"). -->
+<TextView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/text"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:ellipsize="end"
+    android:singleLine="true"
+    android:textColor="@color/widget_muted"
+    android:textSize="12sp"
+    android:paddingStart="4dp"
+    android:paddingTop="2dp"
+    android:paddingBottom="2dp" />

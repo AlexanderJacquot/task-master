@@ -8,4 +8,6 @@
     <color name="widget_muted">#8A8984</color>
     <color name="widget_danger">#C23F3A</color>
     <color name="widget_accent">#1A6FC4</color>
+    <color name="widget_due">#B35C0E</color>
+    <color name="widget_on_accent">#FFFFFF</color>
 </resources>

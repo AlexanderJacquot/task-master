@@ -7,7 +7,8 @@ import WidgetKit
 /// - Today (docs/ios-plan.md P5): the open tasks for today with a checkbox each (a
 ///   `CompleteTaskIntent`, run here without opening the app), and a tap that opens Today;
 /// - Tasks: the same for a list picked in the widget's settings (`TaskListConfiguration`);
-/// - Calendar: today's plan from now on, blocks and events, moving on as they end.
+/// - Calendar (CalendarWidget.swift): the day from now on, three days or the month, with all
+///   that is on the calendar.
 /// Plain layout until the design pass.
 @main
 struct TaskMasterWidgets: WidgetBundle {
@@ -58,7 +59,7 @@ private func openTasks(_ scope: Scope) -> (tasks: [TaskRow], error: String?) {
 
 /// After midnight: a new day changes what a list holds. The app and the checkbox reload
 /// the widgets sooner.
-private var afterMidnight: TimelineReloadPolicy {
+var afterMidnight: TimelineReloadPolicy {
     Calendar.current.nextDate(after: Date(), matching: DateComponents(hour: 0, minute: 1), matchingPolicy: .nextTime)
         .map { .after($0) } ?? .atEnd
 }
@@ -172,121 +173,4 @@ struct TaskListProvider: AppIntentTimelineProvider {
             date: Date(), tasks: tasks, open: tasks.count, error: error, title: list.name,
             empty: "Nothing open here.", link: link)
     }
-}
-
-// MARK: - Calendar: today's plan from now on
-
-struct CalendarWidget: Widget {
-    var body: some WidgetConfiguration {
-        StaticConfiguration(kind: "calendar", provider: CalendarProvider()) { entry in
-            CalendarView(entry: entry)
-                .containerBackground(.fill.tertiary, for: .widget)
-                .widgetURL(AppLink.dayPlan.url)
-        }
-        .configurationDisplayName("Calendar")
-        .description("Today's plan: what is on now and next, blocks and events.")
-        .supportedFamilies([.systemSmall, .systemMedium, .systemLarge, .accessoryRectangular])
-    }
-}
-
-struct CalendarEntry: TimelineEntry {
-    let date: Date
-    /// Today's all-day events.
-    let allDay: [String]
-    /// What has not ended at `date`.
-    let ahead: [AgendaSlot]
-    let error: String?
-}
-
-struct CalendarProvider: TimelineProvider {
-    func placeholder(in context: Context) -> CalendarEntry {
-        CalendarEntry(date: Date(), allDay: [], ahead: [], error: nil)
-    }
-
-    func getSnapshot(in context: Context, completion: @escaping (CalendarEntry) -> Void) {
-        let (allDay, slots, error) = read()
-        completion(CalendarEntry(date: Date(), allDay: allDay, ahead: Agenda.ahead(slots, now: Session.ms(Date())), error: error))
-    }
-
-    /// One entry now and one at each start and end left today, so "Now" moves on without
-    /// the app; read again after midnight (the app reloads it sooner after a change).
-    func getTimeline(in context: Context, completion: @escaping (Timeline<CalendarEntry>) -> Void) {
-        let (allDay, slots, error) = read()
-        let now = Date()
-        let dates = [now] + Agenda.changes(slots, after: Session.ms(now)).map { Date(timeIntervalSince1970: Double($0) / 1000) }
-        let entries = dates.map { date in
-            CalendarEntry(date: date, allDay: allDay, ahead: Agenda.ahead(slots, now: Session.ms(date)), error: error)
-        }
-        completion(Timeline(entries: entries, policy: afterMidnight))
-    }
-
-    /// The phone's copy of today's calendar: a widget never goes to the network for it.
-    private func read() -> (allDay: [String], slots: [AgendaSlot], error: String?) {
-        do {
-            let core = try IntentStore.core()
-            try? core.resume()
-            let day = IntentStore.day
-            let blocks = try core.dayBlocks(date: day.today, day: day)
-            let events = (try? core.dayEvents(date: day.today, day: day)) ?? []
-            return (events.filter { $0.startAt == nil }.map(\.title), Agenda.slots(blocks: blocks, events: events), nil)
-        } catch {
-            return ([], [], (error as? AppError)?.message ?? "\(error)")
-        }
-    }
-}
-
-struct CalendarView: View {
-    let entry: CalendarEntry
-    @Environment(\.widgetFamily) private var family
-
-    private var limit: Int {
-        switch family {
-        case .systemSmall, .accessoryRectangular: 3
-        case .systemLarge: 9
-        default: 4
-        }
-    }
-
-    private var rows: [(time: String, title: String, now: Bool, link: URL)] {
-        let ms = Session.ms(entry.date)
-        let allDay = entry.allDay.map { (time: "All day", title: $0, now: false, link: AppLink.dayPlan.url) }
-        let timed = entry.ahead.map { slot in
-            (
-                time: slot.start <= ms ? "Now" : clockTime(slot.start), title: slot.title, now: slot.start <= ms,
-                link: slot.taskId.map { AppLink.task(id: $0).url } ?? AppLink.dayPlan.url
-            )
-        }
-        return Array((allDay + timed).prefix(limit))
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(entry.date, format: .dateTime.weekday(.abbreviated).day().month(.abbreviated))
-                .font(.headline)
-            if let error = entry.error {
-                Text(error).font(.caption).foregroundStyle(.secondary)
-            } else if rows.isEmpty {
-                Text("Nothing more planned today.").font(.caption).foregroundStyle(.secondary)
-            }
-            ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
-                Link(destination: row.link) {
-                    HStack(alignment: .firstTextBaseline, spacing: 6) {
-                        Text(row.time)
-                            .font(.caption.monospacedDigit())
-                            .foregroundStyle(row.now ? Color.accentColor : .secondary)
-                            .fixedSize()
-                        Text(row.title).lineLimit(1)
-                    }
-                }
-                .font(.subheadline)
-            }
-            Spacer(minLength: 0)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-}
-
-/// `9:00` in the phone's locale.
-private func clockTime(_ ms: Int64) -> String {
-    Date(timeIntervalSince1970: Double(ms) / 1000).formatted(date: .omitted, time: .shortened)
 }

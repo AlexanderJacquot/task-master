@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The Calendar widget (CalendarWidgets.kt): one thing in a cell with room for titles. -->
+<TextView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/text"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:ellipsize="end"
+    android:singleLine="true"
+    android:textColor="@color/widget_ink"
+    android:textSize="9sp"
+    android:includeFontPadding="false"
+    android:layout_marginBottom="1dp"
+    android:paddingStart="2dp"
+    android:paddingEnd="1dp"
+    android:paddingTop="1dp"
+    android:paddingBottom="1dp" />
