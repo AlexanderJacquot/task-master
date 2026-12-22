@@ -382,9 +382,9 @@ are refreshed when changing runners. Server day-boundary calculations use UTC.
   `/data/tasks.sqlite`, then start it. Devices that synced past that point push their
   newer ops again, so the server catches up by itself. A device notices even when others
   already pushed past where it last pulled: the server's op there is not the one it
-  remembers. On a team server, a member's edits to a task only a teammate's device still
-  has wait (shown as pending) until that teammate's device syncs, without holding back
-  anything else.
+  remembers. On a team server, any member's device sends again what it pulled from its
+  teammates too, so the server recovers even if a teammate's device never comes back.
+  Deletes stay deleted.
 - **Lose the server entirely:** start an empty one. Each desktop notices on its next sync
   that the server is behind it and sends all its changes again. The server ignores what
   it already has.

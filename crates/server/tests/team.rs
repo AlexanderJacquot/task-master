@@ -229,15 +229,13 @@ fn members_share_the_team_space_and_keep_their_own() {
 }
 
 #[test]
-fn nobody_pushes_in_someone_elses_name() {
+fn ops_of_no_member_stay_out_and_members_are_the_servers() {
     let t = team_server();
     let ada = Client::new(&t.url, Some(t.ada.1.clone()));
-    // A device that writes as Bob but holds Ada's token.
-    // Its ops are left out of the push (the server cannot tell them from ops of Bob's it
-    // lost in a restore, which Bob's devices resend): never written in Bob's name.
-    let forged = team_device(&t.bob.0);
-    add_task(&forged, "Not mine");
-    sync(&ada.team(), &forged).unwrap();
+    // A device writing as someone who is no member of this server: left out of the push.
+    let stranger = team_device(&new_id());
+    add_task(&stranger, "Not a member's");
+    sync(&ada.team(), &stranger).unwrap();
     let team = t.state.team.as_ref().unwrap();
     assert!(team.store().snapshot().unwrap().tasks.is_empty());
     // Members are the server's.
@@ -1308,26 +1306,39 @@ fn a_team_device_resends_everything_after_a_server_reset() {
     assert_eq!(titles(&bdev), ["Ada's", "Bob's", "after"]);
 }
 
-/// Ops of others the server lacks (it lost them, or they are forged) are left out of a
-/// push, not applied and not fatal; their authors' devices resend the real ones.
+/// Ops of a teammate the server lacks (lost in a restore) are taken in from any member's
+/// device: it may hold the only copy left. One that breaks a rule (a comment in someone
+/// else's words) is left out without refusing the rest.
 #[test]
-fn ops_of_others_the_server_lacks_are_left_out() {
+fn a_teammates_lost_ops_are_taken_in() {
     let t = team_server();
     let ada = Client::new(&t.url, Some(t.ada.1.clone())).team();
     let adev = team_device(&t.ada.0);
     add_task(&adev, "Ada's");
-    let task = add_task(&adev, "lost");
+    let task = add_task(&adev, "Bob's");
     let mut ops = adev.lock().unwrap().outbox(100).unwrap().ops;
-    // The second op claims to be Bob's.
-    let lost = ops.iter_mut().find(|op| op.entity_id == task.id).unwrap();
-    lost.author_id = Some(t.bob.0.clone());
+    for op in ops.iter_mut().filter(|op| op.entity_id == task.id) {
+        op.author_id = Some(t.bob.0.clone());
+    }
+    // As Bob's, a comment in Ada's name: not his to write.
+    let mut words = ops[0].clone();
+    words.op_id = new_id();
+    words.entity = "comment".into();
+    words.entity_id = new_id();
+    words.kind = "create".into();
+    words.author_id = Some(t.bob.0.clone());
+    words.patch = serde_json::json!({
+        "task_id": task.id, "body": "Ada agrees", "author_id": t.ada.0,
+        "created_at": 1, "updated_at": 1,
+    })
+    .as_object()
+    .unwrap()
+    .clone();
+    ops.push(words);
     let pushed = push_ops(&ada, &adev, ops).unwrap();
     assert_eq!(pushed.skipped, 0);
-    let on_server: Vec<String> = t
-        .state
-        .team
-        .as_ref()
-        .unwrap()
+    let team = t.state.team.as_ref().unwrap();
+    let mut on_server: Vec<String> = team
         .store()
         .snapshot()
         .unwrap()
@@ -1335,22 +1346,72 @@ fn ops_of_others_the_server_lacks_are_left_out() {
         .into_iter()
         .map(|t| t.title)
         .collect();
-    assert_eq!(on_server, ["Ada's"]);
+    on_server.sort();
+    assert_eq!(on_server, ["Ada's", "Bob's"]);
+    assert!(team.store().snapshot().unwrap().comments.is_empty());
 }
 
-/// After a restore, Ada's edit to a task only Bob's device still has waits for Bob to
-/// resend it, without holding back Ada's other changes or her pulls.
-#[test]
-fn an_edit_to_a_teammates_lost_row_waits_without_blocking() {
-    let t = team_server();
-    let ada = Client::new(&t.url, Some(t.ada.1.clone())).team();
-    let bob = Client::new(&t.url, Some(t.bob.1.clone())).team();
+/// Bob's task, as Ada's device pulled it before the server was restored from a backup that
+/// lacks it.
+fn bobs_lost_task(t: &Team) -> (Mutex<Store>, Mutex<Store>, Task) {
     let bdev = team_device(&t.bob.0);
     let task = add_task(&bdev, "Bob's");
-    // Ada pulled it from the server as it was before the backup it was restored from.
     let adev = team_device(&t.ada.0);
     let bobs = bdev.lock().unwrap().outbox(100).unwrap().ops;
     adev.lock().unwrap().apply_remote(bobs, None).unwrap();
+    (adev, bdev, task)
+}
+
+fn titles_on_server(t: &Team) -> Vec<String> {
+    let team = t.state.team.as_ref().unwrap();
+    let mut titles: Vec<String> = team
+        .store()
+        .snapshot()
+        .unwrap()
+        .tasks
+        .into_iter()
+        .map(|t| t.title)
+        .collect();
+    titles.sort();
+    titles
+}
+
+/// After a restore, Ada's device sends again Bob's task it pulled, with her edit to it:
+/// both land without Bob's device, which may never come back.
+#[test]
+fn a_restore_is_repaired_by_any_members_device() {
+    let t = team_server();
+    let ada = Client::new(&t.url, Some(t.ada.1.clone())).team();
+    let (adev, _bdev, task) = bobs_lost_task(&t);
+    run(
+        &adev,
+        Command::UpdateTask {
+            id: task.id.clone(),
+            changes: vec![TaskChange::Title("Bob's, edited by Ada".into())],
+        },
+    );
+    // What noticing the restore does: everything it holds goes again.
+    adev.lock().unwrap().restart_sync().unwrap();
+    assert_eq!(sync(&ada, &adev).unwrap().waiting, 0);
+    assert_eq!(titles_on_server(&t), ["Bob's, edited by Ada"]);
+    let team = t.state.team.as_ref().unwrap();
+    let activity = team.store().task_activity(&task.id, 5).unwrap();
+    assert!(
+        activity
+            .iter()
+            .any(|a| a.author_id.as_deref() == Some(t.bob.0.as_str())),
+        "the create is still Bob's"
+    );
+}
+
+/// An edit to a row the server lacks, from a device that does not hold its create, waits
+/// for it without holding back the rest.
+#[test]
+fn an_edit_to_a_row_the_server_lacks_waits_without_blocking() {
+    let t = team_server();
+    let ada = Client::new(&t.url, Some(t.ada.1.clone())).team();
+    let bob = Client::new(&t.url, Some(t.bob.1.clone())).team();
+    let (adev, bdev, task) = bobs_lost_task(&t);
     run(
         &adev,
         Command::UpdateTask {
@@ -1359,29 +1420,73 @@ fn an_edit_to_a_teammates_lost_row_waits_without_blocking() {
         },
     );
     add_task(&adev, "Ada's");
-
-    let report = sync(&ada, &adev).unwrap();
-    assert_eq!(report.waiting, 1);
-    let team = t.state.team.as_ref().unwrap();
-    let on_server = || {
-        let mut titles: Vec<String> = team
-            .store()
-            .snapshot()
-            .unwrap()
-            .tasks
-            .into_iter()
-            .map(|t| t.title)
-            .collect();
-        titles.sort();
-        titles
-    };
-    assert_eq!(on_server(), ["Ada's"]);
-
-    // Bob's device sends its task again: Ada's next round places her edit.
+    // Bob's create is not in Ada's outbox (no restart): her edit has no row yet.
+    assert_eq!(sync(&ada, &adev).unwrap().waiting, 1);
+    assert_eq!(titles_on_server(&t), ["Ada's"]);
     sync(&bob, &bdev).unwrap();
     assert_eq!(sync(&ada, &adev).unwrap().waiting, 0);
-    assert_eq!(on_server(), ["Ada's", "Bob's, edited by Ada"]);
+    assert_eq!(titles_on_server(&t), ["Ada's", "Bob's, edited by Ada"]);
     assert!(adev.lock().unwrap().outbox(10).unwrap().ops.is_empty());
+}
+
+/// Deletes always win: a create sent again never brings back a deleted task, and a delete
+/// of a row the server lacks waits for it and then applies.
+#[test]
+fn deletes_stick_through_a_restore() {
+    // Bob deleted his task; Ada's device sends its create again first, then Bob's syncs.
+    let t = team_server();
+    let ada = Client::new(&t.url, Some(t.ada.1.clone())).team();
+    let bob = Client::new(&t.url, Some(t.bob.1.clone())).team();
+    let (adev, bdev, task) = bobs_lost_task(&t);
+    run(
+        &bdev,
+        Command::DeleteTask {
+            id: task.id.clone(),
+        },
+    );
+    adev.lock().unwrap().restart_sync().unwrap();
+    sync(&ada, &adev).unwrap();
+    assert_eq!(titles_on_server(&t), ["Bob's"]);
+    sync(&bob, &bdev).unwrap();
+    assert!(titles_on_server(&t).is_empty());
+    // Ada's device resending its whole log once more changes nothing; it sees the delete.
+    adev.lock().unwrap().restart_sync().unwrap();
+    sync(&ada, &adev).unwrap();
+    assert!(titles_on_server(&t).is_empty());
+    assert!(titles(&adev).is_empty());
+
+    // Ada deletes Bob's lost task: sent again with its create, the task ends deleted.
+    let t = team_server();
+    let ada = Client::new(&t.url, Some(t.ada.1.clone())).team();
+    let (adev, _bdev, task) = bobs_lost_task(&t);
+    run(
+        &adev,
+        Command::DeleteTask {
+            id: task.id.clone(),
+        },
+    );
+    adev.lock().unwrap().restart_sync().unwrap();
+    sync(&ada, &adev).unwrap();
+    assert!(titles_on_server(&t).is_empty());
+
+    // Without its create in Ada's outbox, the delete waits for it, then applies.
+    let t = team_server();
+    let ada = Client::new(&t.url, Some(t.ada.1.clone())).team();
+    let bob = Client::new(&t.url, Some(t.bob.1.clone())).team();
+    let (adev, bdev, task) = bobs_lost_task(&t);
+    run(
+        &adev,
+        Command::DeleteTask {
+            id: task.id.clone(),
+        },
+    );
+    assert_eq!(sync(&ada, &adev).unwrap().waiting, 1);
+    sync(&bob, &bdev).unwrap();
+    assert_eq!(titles_on_server(&t), ["Bob's"]);
+    sync(&ada, &adev).unwrap();
+    assert!(titles_on_server(&t).is_empty());
+    sync(&bob, &bdev).unwrap();
+    assert!(titles(&bdev).is_empty(), "Bob's device sees it deleted too");
 }
 
 /// A removed member's share links stop opening with their tokens: an edit link would

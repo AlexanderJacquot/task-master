@@ -41,7 +41,9 @@ walk through every page of the showcase. Every fix ships with a test that failed
   refused part of an action over both spaces puts back the parts done and keeps the rest
   undoable; a device notices a restored server even after it caught up past its cursor
   (`at_cursor` in pull pages), and ops the server cannot place yet wait without failing the
-  round (ADR 015 amendment); the Windows console fallback starts the agent itself, not
+  round (ADR 015 amendment). After a restore, a teammate's lost ops are taken in from any
+  member's device (they were dropped: a member's edits waited for that teammate for good);
+  deletes stick, tested (ADR 033); the Windows console fallback starts the agent itself, not
   through `cmd /c start` (a folder named `R&D` ran `D`).
 - Frontend: capture Enter twice made two tasks and wiped text typed meanwhile or refused; the
   detail title and estimate remounted on every `updated_at` and lost what was typed; a failed
@@ -4431,8 +4433,8 @@ Verified locally: all checks pass; the app creates and migrates its DB on first 
   another device. Still open: opened attachments are copied to the shared `/tmp` on Linux
   and never cleaned (minor); Rust `views` title sort is byte order while the desktop's is
   locale and numeric; a due date of 9999-12-31 makes an all-day event end in year 10000;
-  after a restore, a member's edits to rows only a teammate's device still has land only
-  when that device resends (the server never writes an op in another member's name).
+  a member's device can now write an edit under a teammate's name (the price of restores
+  repairing from any device; comments and authors in the row stay checked).
 
 - Jira (ADR 049, Later): Jira epics as epics here; comments; running the sync on the server
   like the calendar; a mark on linked tasks in lists and boards; Server/Data Center.

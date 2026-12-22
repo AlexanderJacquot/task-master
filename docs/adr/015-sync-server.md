@@ -212,5 +212,5 @@ optional.
   device sends those ops again next round (`keep_pending_after`), reports them as
   `waiting`, and goes on to pull. `sync_state.tried_seq` tells them from changes never sent,
   so the engine does not loop on them. On a team server they are a member's edits to rows
-  only a teammate's device still has after a restore. The server still never writes an op
-  in another member's name (ADR 033), so they land when that teammate's device resends.
+  whose create no device has sent again yet after a restore. Any member's device that
+  pulled the create sends it again too (ADR 033), and then they land.

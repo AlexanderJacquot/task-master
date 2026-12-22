@@ -15,7 +15,7 @@ pub mod raster;
 pub mod roadmap;
 pub mod share;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::convert::Infallible;
 use std::net::SocketAddr;
 use std::path::PathBuf;
@@ -594,7 +594,14 @@ async fn push(
                     "this token belongs to no team member",
                 )
             })?;
-            request.ops = team_ops(&store, request.ops, user)?;
+            let members: HashSet<String> = shared
+                .tokens
+                .users()
+                .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, e))?
+                .into_iter()
+                .map(|u| u.id)
+                .collect();
+            request.ops = team_ops(&store, request.ops, user, &members)?;
         }
         // On the team space, after `team_ops`: a teammate's op it drops (one the server lost
         // in a restore, say) does not get the caller's push refused.
@@ -659,74 +666,97 @@ fn check_clocks(store: &Store, ops: &[taskmaster_core::SyncOp]) -> ApiResult<()>
     Ok(())
 }
 
-/// The ops a member may push to the team space (ADR 033).
-///
-/// - An op the server already has is dropped before any check. A device whose server was
-///   restored resends its whole log (`restart_sync`), with the members and the teammates'
-///   ops it once pulled: refusing those refused that device on every round, for good.
-/// - An op of another author, or of none (the server's own, members included), that the
-///   server lacks is dropped as well: not applied, and not fatal. The server cannot tell it
-///   from a forgery, so it never writes it; if it was real, its author's devices resend it.
-///   Refusing the whole push instead locked a member out after a restore for as long as
-///   one teammate's op was missing.
-/// - The caller's own ops are refused when they write a member (the server writes those),
-///   name someone else as the author of a row, or change a comment someone else wrote: a
-///   forged op, which no app writes.
+/// The ops of a team push the server takes in (ADR 033). Those it already has are left out.
+/// The caller's own are checked, and one that breaks a rule refuses the push. Ops of other
+/// members it lacks are taken in too: after a restore, the device that pulled them may be
+/// the only copy left (their author's may be gone for good). They are checked the same
+/// way, against their own author, and one that breaks a rule is left out, so it never
+/// blocks the caller. Ops of no member of this server (or of none) are left out; member
+/// ops are the server's.
 fn team_ops(
     store: &Store,
     ops: Vec<taskmaster_core::SyncOp>,
     user: &str,
+    members: &HashSet<String>,
 ) -> ApiResult<Vec<taskmaster_core::SyncOp>> {
-    // 400, not 403: the desktop takes a 403 for a revoked membership and deletes its copy
-    // of the team space, unpushed edits included. The token is fine; the op is not.
-    let refuse = |message: String| Err(ApiError::new(StatusCode::BAD_REQUEST, message));
     let mut authors = Authors::default();
-    let mut mine = Vec::with_capacity(ops.len());
+    let mut taken = Vec::with_capacity(ops.len());
     for op in ops {
-        if store.has_op(&op.op_id)? || op.author_id.as_deref() != Some(user) {
+        if store.has_op(&op.op_id)? {
+            continue;
+        }
+        let Some(author) = op.author_id.clone() else {
+            continue;
+        };
+        let own = author == user;
+        if !own && !members.contains(&author) {
             continue;
         }
         if op.entity == "member" {
-            return Err(ApiError::new(
-                StatusCode::FORBIDDEN,
-                "members are written by the server",
-            ));
-        }
-        // A comment, board comment or element shows who wrote it by this column.
-        if op
-            .patch
-            .get("author_id")
-            .is_some_and(|author| author.as_str() != Some(user))
-        {
-            return refuse(format!("op {} names another author", op.op_id));
-        }
-        if matches!(op.entity.as_str(), "comment" | "board_comment") {
-            let written_by = if op.kind == "create" {
-                // A create names its author (the app always writes it): one under the id of
-                // a comment gone from sight would make that comment the caller's, never put
-                // words in its author's mouth. So only live comments need a look.
-                if !op.patch.contains_key("author_id") {
-                    return refuse(format!("op {} creates a comment of no author", op.op_id));
-                }
-                authors.live(store, &op.entity, &op.entity_id)?
-            } else if anyone_may(&op) {
-                None
-            } else {
-                authors.of(store, &op.entity, &op.entity_id)?
-            };
-            if written_by.is_some_and(|author| author.as_deref() != Some(user)) {
-                return refuse(format!(
-                    "op {} changes a comment someone else wrote",
-                    op.op_id
+            if own {
+                return Err(ApiError::new(
+                    StatusCode::FORBIDDEN,
+                    "members are written by the server",
                 ));
             }
-            if op.kind == "create" {
-                authors.created(&op.entity_id, user);
-            }
+            continue;
         }
-        mine.push(op);
+        match written_as(store, &mut authors, &op, &author)? {
+            Ok(()) => taken.push(op),
+            // 400, not 403: the desktop takes a 403 for a revoked membership and deletes its
+            // copy of the team space, unpushed edits included. The token is fine; the op
+            // is not.
+            Err(why) if own => return Err(ApiError::new(StatusCode::BAD_REQUEST, why)),
+            Err(_) => {}
+        }
     }
-    Ok(mine)
+    Ok(taken)
+}
+
+/// Whether `op` keeps to what its author may write: a comment, board comment or element
+/// shows who wrote it by its `author_id` column, which must be the op's author, and only a
+/// comment's author changes it (but see [`anyone_may`]). `Err` says why not.
+fn written_as(
+    store: &Store,
+    authors: &mut Authors,
+    op: &taskmaster_core::SyncOp,
+    author: &str,
+) -> ApiResult<Result<(), String>> {
+    if op
+        .patch
+        .get("author_id")
+        .is_some_and(|named| named.as_str() != Some(author))
+    {
+        return Ok(Err(format!("op {} names another author", op.op_id)));
+    }
+    if matches!(op.entity.as_str(), "comment" | "board_comment") {
+        let written_by = if op.kind == "create" {
+            // A create names its author (the app always writes it): one under the id of a
+            // comment gone from sight would make that comment the op author's, never put
+            // words in its author's mouth. So only live comments need a look.
+            if !op.patch.contains_key("author_id") {
+                return Ok(Err(format!(
+                    "op {} creates a comment of no author",
+                    op.op_id
+                )));
+            }
+            authors.live(store, &op.entity, &op.entity_id)?
+        } else if anyone_may(op) {
+            None
+        } else {
+            authors.of(store, &op.entity, &op.entity_id)?
+        };
+        if written_by.is_some_and(|by| by.as_deref() != Some(author)) {
+            return Ok(Err(format!(
+                "op {} changes a comment someone else wrote",
+                op.op_id
+            )));
+        }
+        if op.kind == "create" {
+            authors.created(&op.entity_id, author);
+        }
+    }
+    Ok(Ok(()))
 }
 
 /// What anyone may change on someone else's board comment (as the core lets them):
