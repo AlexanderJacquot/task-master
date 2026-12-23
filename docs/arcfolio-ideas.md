@@ -25,7 +25,7 @@ how it opens. The code is in `apps/desktop/src/ideas/`, off everywhere else.
 | Dates and progress on epic swimlanes | Adopt | Small |
 | Phases tab (epics as columns) | Try it first | Medium: filters, keyboard moves, virtualized columns |
 | Overview panel | Adapt, after `Today = calendar` | Medium: its numbers rest on that rule |
-| Milestones: plain ones and tickets, added from the roadmap | Adopt | Large: ADR 056 |
+| Milestones: a yes/no on a task, added from the roadmap | Adopt | Medium: ADR 056 |
 | A4 PDF export, date locks | Drop | |
 
 ### Roadmap
@@ -66,21 +66,13 @@ progress and the tasks, so a second notion would only compete with them. Two for
 
 ### Milestones
 
-Two kinds, one mark (a diamond):
+A milestone is a task with a yes/no, drawn as a diamond on its due date and reached when the task
+is done. **Add milestone** on the roadmap creates one: a name, a date, and the project or epic on
+screen unless changed. An existing task becomes one in its details, or from its row's menu on an
+epic's timeline. A click on a diamond opens the task.
 
-- **Plain**: a name and a date, with no work of its own. In an epic, in a project, or across all
-  projects. Ticked off as "Reached" by hand.
-- **Ticket**: an ordinary task marked as a milestone. Its title, due date and status are the
-  task's, so moving the task moves the milestone. Without a due date it is not on the roadmap.
-
-Added with **Add milestone** on the roadmap, which starts in the project or epic on screen: a
-plain one, a task there is (one without a due date is asked for it), or a new ticket. On an
-epic's timeline a task's row menu also has "Make it a milestone". A click on a diamond edits a
-plain one and opens a ticket. Taking the mark off a ticket leaves the task alone.
-
-The demo keeps them in memory (`src/ideas/milestones.ts`): a reload brings the samples back. How
-to build them for real is proposed in [ADR 056](adr/056-milestones.md): a flag on the task for a
-ticket, a table of their own for plain ones.
+The demo keeps the marks in memory (`src/ideas/milestones.ts`): a reload brings the samples back.
+[ADR 056](adr/056-milestones.md) proposes the real thing: one column on tasks.
 
 ### Events
 
@@ -88,7 +80,7 @@ Not created in the app: they are the all-day events of the connected calendar (G
 or CalDAV; which calendars show is in Settings), a read-only copy (ADR 014) that covers 14 days
 back to 180 days ahead. So a holiday or a trip is added in that calendar and appears after the
 next sync, and none shows without a connected calendar. Something that belongs to the plan
-rather than to the calendar is a plain milestone.
+rather than to the calendar is a milestone.
 
 ## Questions
 

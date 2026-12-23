@@ -26,7 +26,7 @@ export function LandmarkLane({
   left: number;
   hovered: string | null;
   onHover(key: string | null): void;
-  onOpen(mark: Landmark, rect: DOMRect): void;
+  onOpen(taskId: string): void;
 }) {
   const placed = useMemo(
     () =>
@@ -78,7 +78,7 @@ export function LandmarkLane({
                 type="button"
                 aria-label={`Milestone ${mark.title}, ${when}`}
                 title={`${mark.title}, ${when}`}
-                onClick={(e) => onOpen(mark, e.currentTarget.getBoundingClientRect())}
+                onClick={() => mark.taskId && onOpen(mark.taskId)}
                 onFocus={() => onHover(mark.key)}
                 onBlur={() => onHover(null)}
                 {...hover}

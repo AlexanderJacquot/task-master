@@ -144,7 +144,7 @@ export type RoadmapChartProps = {
     milestones: ReadonlySet<string>;
     /** The milestones on an epic's row. */
     onRow: ReadonlyMap<string, Landmark[]>;
-    onOpenMark(mark: Landmark, rect: DOMRect): void;
+    onOpenTask(id: string): void;
     /** Makes a task a milestone, or an ordinary one again; null where rows are not tasks. */
     onToggleMilestone: ((id: string) => void) | null;
   } | null;
@@ -646,7 +646,7 @@ export function RoadmapChart({
                 left={NAME_WIDTH}
                 hovered={hovered}
                 onHover={setHovered}
-                onOpen={rich.onOpenMark}
+                onOpen={rich.onOpenTask}
               />
             )}
           </div>
@@ -996,9 +996,7 @@ export function RoadmapChart({
                             onPointerDown={(event) => event.stopPropagation()}
                             onPointerEnter={() => setHovered(mark.key)}
                             onPointerLeave={() => setHovered(null)}
-                            onClick={(event) =>
-                              rich.onOpenMark(mark, event.currentTarget.getBoundingClientRect())
-                            }
+                            onClick={() => mark.taskId && rich.onOpenTask(mark.taskId)}
                             className={cx(
                               "absolute top-1/2 z-[5] -translate-x-1/2 -translate-y-1/2 rounded-sm text-rubric",
                               FOCUS,

@@ -11,12 +11,13 @@ changes in the app. No schema change, no new command, no Rust.
   switch per idea. `pnpm -C apps/desktop dev --port 1430`, then
   http://localhost:1430/ideas.html.
 - The prototypes are in `src/ideas/`, behind `useIdea()`; only that page turns them on. Hooks in
-  `ViewPage`, `BoardView`, `BoardCard`, `TaskRow`, `RoadmapPage`, `RoadmapChart`.
-- Richer roadmap, Overview panel beside Today, epics as phases, milestones: plain ones (a name
-  and a date) or tickets (a task), added from the roadmap; in memory only. The tag strip was
-  tried and dropped. Verdicts, costs and open questions: `docs/arcfolio-ideas.md`.
-- **ADR 056 (proposed, not built)**: milestones for real. A flag on the task for a ticket, a
-  `milestones` table for plain ones; a schema change, so servers, desktops and phones together.
+  `ViewPage`, `BoardView`, `BoardCard`, `TaskRow`, `RoadmapPage`, `RoadmapChart`,
+  `TaskDetail`, `PropertyPills`.
+- Richer roadmap, Overview panel beside Today, epics as phases, milestones (a yes/no on a task,
+  with an Add milestone button on the roadmap; in memory only). The tag strip was tried and
+  dropped. Verdicts, costs and open questions: `docs/arcfolio-ideas.md`.
+- **ADR 056 (proposed, not built)**: milestones for real, one column on tasks. A schema change,
+  so servers, desktops and phones together.
 - Checked: Biome, tsc, `pnpm test`; tried in a browser in light and dark, at 1440 and 1024 px,
   with everything on and off. Not run: cargo checks (no Rust changed), the Tauri app, the
   medieval look, the phones.

@@ -1,6 +1,5 @@
 // Sample data for the ideas demo (`ideas.html`): dated epics, milestones, a filled
 // calendar and more tags than fit on a line, on top of the README's demo data.
-import type { Milestone } from "../ideas/milestones";
 import type { CalendarApi } from "../lib/api";
 import { addDays, atMinute } from "../lib/calendar";
 import { isoDate } from "../lib/dates";
@@ -147,6 +146,8 @@ const more: Task[] = [
     tag_ids: ["g-legal"],
     due_date: day(7),
   }),
+  site("e-launch", { title: "Beta opens", status_id: STATUS.backlog, due_date: day(24) }),
+  t({ title: "End of quarter", status_id: STATUS.backlog, due_date: day(48) }),
   book("e-text", {
     title: "Draft chapter 4: lichens",
     status_id: STATUS.todo,
@@ -204,34 +205,16 @@ const patches: Record<string, Partial<Task>> = {
 const tasks = [...baseTasks.map((x) => ({ ...x, ...patches[x.title] })), ...more];
 const idOf = (title: string) => tasks.find((x) => x.title === title)?.id ?? "";
 
-/** Tickets marked as milestones, and two plain ones: in a project, and across all of them. */
-export const demoMilestones: Milestone[] = [
-  ...[
-    "Components frozen",
-    "First test order",
-    "Public launch",
-    "Manuscript done",
-    "To the printer",
-  ].map((title, i) => ({ id: `mt-${i}`, task_id: idOf(title) })),
-  {
-    id: "mp-1",
-    task_id: null,
-    title: "Beta opens",
-    date: day(24),
-    done: false,
-    project_id: "p-site",
-    epic_id: "e-launch",
-  },
-  {
-    id: "mp-2",
-    task_id: null,
-    title: "End of quarter",
-    date: day(48),
-    done: false,
-    project_id: null,
-    epic_id: null,
-  },
-];
+/** The tasks that are milestones. */
+export const demoMilestones = [
+  "Components frozen",
+  "First test order",
+  "Beta opens",
+  "Public launch",
+  "Manuscript done",
+  "To the printer",
+  "End of quarter",
+].map(idOf);
 
 const at = (iso: string, hour: number) => atMinute(iso, Math.round(hour * 60));
 const block = (title: string, iso: string, from: number, to: number) =>

@@ -4,7 +4,6 @@ import { daysFrom } from "../lib/dates";
 import { freeMinutes, freeSlots, type PlanHours } from "../lib/planner";
 import type { Epic, Task, TimeBlock } from "../lib/types";
 import { compareStrings, isAgentTask, isOpen, type ViewContext } from "../lib/views";
-import type { Milestone } from "./milestones";
 
 const MS = 60_000;
 
@@ -158,7 +157,6 @@ export function upcoming(
   epics: Epic[],
   ctx: ViewContext,
   isMilestone: (task: Task) => boolean,
-  milestones: Iterable<Milestone> = [],
 ): Upcoming[] {
   const out: Upcoming[] = [];
   const add = (kind: Upcoming["kind"], id: string, title: string, date: string | null) => {
@@ -169,8 +167,6 @@ export function upcoming(
   for (const task of tasks)
     if (!isAgentTask(task) && isOpen(task, ctx) && task.today_on !== ctx.today)
       add(isMilestone(task) ? "milestone" : "task", task.id, task.title, task.due_date);
-  for (const m of milestones)
-    if (m.task_id === null && !m.done) add("milestone", m.id, m.title, m.date);
   for (const epic of epics)
     if (epic.state === "active") add("epic", epic.id, epic.name, epic.target_date);
   return out.sort(

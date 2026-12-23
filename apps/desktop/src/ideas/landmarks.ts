@@ -2,7 +2,6 @@
 // labels go so that none is cut.
 import { dayNumber, isoOf } from "../features/roadmap/timeline";
 import type { CalendarEvent, Task } from "../lib/types";
-import type { Milestone } from "./milestones";
 
 export interface Landmark {
   key: string;
@@ -11,8 +10,7 @@ export interface Landmark {
   /** First and last day, both included. */
   start: string;
   end: string;
-  milestoneId?: string;
-  /** The task of a milestone that is a ticket. */
+  /** A milestone's task. */
   taskId?: string;
   projectId?: string | null;
   epicId?: string | null;
@@ -21,44 +19,26 @@ export interface Landmark {
 
 const byDate = (a: Landmark, b: Landmark) => (a.start < b.start ? -1 : a.start > b.start ? 1 : 0);
 
-/**
- * The milestones by date. A ticket takes its task's title, due date and status: without a
- * due date (or without its task) it is not on the roadmap.
- */
+/** Milestones on their task's due date; without one they are not on the roadmap. */
 export function milestoneMarks(
-  milestones: Iterable<Milestone>,
-  tasks: Record<string, Task>,
-  closed: ReadonlySet<string>,
+  tasks: Iterable<Task>,
+  isMilestone: (task: Task) => boolean,
+  done: ReadonlySet<string>,
+  cancelled: ReadonlySet<string>,
 ): Landmark[] {
   const out: Landmark[] = [];
-  for (const m of milestones) {
-    if (m.task_id === null) {
-      out.push({
-        key: `milestone:${m.id}`,
-        kind: "milestone",
-        milestoneId: m.id,
-        title: m.title,
-        start: m.date,
-        end: m.date,
-        projectId: m.project_id,
-        epicId: m.epic_id,
-        done: m.done,
-      });
-      continue;
-    }
-    const task = tasks[m.task_id];
-    if (!task?.due_date) continue;
+  for (const task of tasks) {
+    if (!task.due_date || !isMilestone(task) || cancelled.has(task.id)) continue;
     out.push({
-      key: `milestone:${m.id}`,
+      key: `task:${task.id}`,
       kind: "milestone",
-      milestoneId: m.id,
       title: task.title,
       start: task.due_date,
       end: task.due_date,
       taskId: task.id,
       projectId: task.project_id,
       epicId: task.epic_id,
-      done: closed.has(task.id),
+      done: done.has(task.id),
     });
   }
   return out.sort(byDate);

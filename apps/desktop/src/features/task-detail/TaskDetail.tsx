@@ -21,6 +21,8 @@ import {
   Select,
   TaskCheck,
 } from "../../components/ui";
+import { useIdea } from "../../ideas/flags";
+import { MilestoneToggle } from "../../ideas/MilestoneToggle";
 import { isoDate } from "../../lib/dates";
 import { loadCloseOnDone } from "../../lib/detailPrefs";
 import { epicsForProject } from "../../lib/epics";
@@ -219,6 +221,7 @@ export function TaskEditor({
   onDone?: () => void;
 }) {
   const store = useTaskStore();
+  const milestones = useIdea("milestones");
   const allStatuses = useStoreState((s) => s.statuses);
   const statuses = useMemo(
     () => statusesForProject(allStatuses, task.project_id),
@@ -399,6 +402,11 @@ export function TaskEditor({
           className="w-full"
         />
       </Field>
+      {milestones && (
+        <Field label="Milestone">
+          <MilestoneToggle task={task} />
+        </Field>
+      )}
       <Field label="Today">
         <button
           type="button"

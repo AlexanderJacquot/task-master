@@ -6,16 +6,7 @@ import type { ViewContext } from "../lib/views";
 import { STATUS, statuses, task, timeBlock } from "../test/fixtures";
 import { IDEAS, parseIdeas } from "./flags";
 import { eventMarks, labelSide, labelsThatFit, milestoneMarks } from "./landmarks";
-import {
-  addPlain,
-  addTicket,
-  allMilestones,
-  placeOf,
-  removeMilestone,
-  removeTicket,
-  setMilestones,
-  updatePlain,
-} from "./milestones";
+import { milestoneIds, placeOf, setMilestone, setMilestones } from "./milestones";
 import { countdown, covered, dayLoad, fitTasks, loadState, needTime, upcoming } from "./overview";
 import { phaseSections, phasesOf } from "./phases";
 
@@ -158,20 +149,14 @@ describe("overview", () => {
 });
 
 describe("milestones", () => {
-  it("adds, marks once, edits and removes", () => {
+  it("marks a task once and takes the mark off", () => {
     setMilestones([]);
-    addTicket("t");
-    addTicket("t");
-    addPlain({ title: "Beta", date: "2026-11-05", project_id: null, epic_id: null });
-    const [ticket, plain] = allMilestones();
-    expect(allMilestones()).toHaveLength(2);
-    updatePlain(plain?.id ?? "", { date: "2026-11-06" });
-    // A ticket has nothing of its own to edit.
-    updatePlain(ticket?.id ?? "", { title: "x" });
-    expect(allMilestones()).toEqual([ticket, { ...plain, date: "2026-11-06" }]);
-    removeTicket("t");
-    removeMilestone(plain?.id ?? "");
-    expect(allMilestones()).toEqual([]);
+    setMilestone("a", true);
+    setMilestone("a", true);
+    setMilestone("b", true);
+    expect([...milestoneIds()]).toEqual(["a", "b"]);
+    setMilestone("a", false);
+    expect([...milestoneIds()]).toEqual(["b"]);
   });
   it("gives an epic's milestone the epic's project", () => {
     const epics = { e: { project_id: "p" } };
@@ -182,23 +167,24 @@ describe("milestones", () => {
 });
 
 describe("landmarks", () => {
-  it("shows a ticket on its due date and a plain milestone on its own", () => {
-    const ship = task({ id: "ship", title: "Ship", due_date: "2026-11-09", epic_id: "e" });
-    const tasks = byId([ship, task({ id: "undated" })]);
-    const plain = { task_id: null, done: true, project_id: "p", epic_id: null } as const;
+  it("puts milestones on their due date, not undated or cancelled ones", () => {
+    const due_date = "2026-11-09";
+    const tasks = [
+      task({ id: "ship", title: "Ship", due_date }),
+      task({ id: "beta", title: "Beta", due_date: "2026-11-05" }),
+      task({ id: "undated" }),
+      task({ id: "dropped", due_date }),
+      task({ id: "ordinary", due_date }),
+    ];
     const marks = milestoneMarks(
-      [
-        { id: "m1", task_id: "ship" },
-        { id: "m2", task_id: "undated" },
-        { id: "m3", task_id: "deleted" },
-        { id: "m4", title: "Beta", date: "2026-11-05", ...plain },
-      ],
       tasks,
-      new Set(),
+      (t) => t.id !== "ordinary",
+      new Set(["beta"]),
+      new Set(["dropped"]),
     );
-    expect(marks.map((m) => [m.title, m.start, m.taskId, m.done])).toEqual([
-      ["Beta", "2026-11-05", undefined, true],
-      ["Ship", "2026-11-09", "ship", false],
+    expect(marks.map((m) => [m.taskId, m.start, m.done])).toEqual([
+      ["beta", "2026-11-05", true],
+      ["ship", "2026-11-09", false],
     ]);
   });
   it("takes all-day events, never timed ones", () => {

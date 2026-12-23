@@ -30,7 +30,7 @@ const TEXT: Record<Idea, { name: string; what: string; where: Array<[string, str
   },
   milestones: {
     name: "Milestones",
-    what: "Add milestone on the roadmap: a plain one or a ticket. A diamond marks them everywhere.",
+    what: "A task can be one: a diamond on its due date. Add one from the roadmap, or mark a task.",
     where: [
       ["Roadmap", "#/roadmap"],
       ["Project", "#/project/p-site"],

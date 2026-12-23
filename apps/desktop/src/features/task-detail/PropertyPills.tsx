@@ -21,6 +21,8 @@ import {
   type SelectOption,
   SelectRoot,
 } from "../../components/ui";
+import { useIdea } from "../../ideas/flags";
+import { MilestoneToggle } from "../../ideas/MilestoneToggle";
 import { daysFrom, formatDueLong } from "../../lib/dates";
 import { isTeamTask, memberName } from "../../lib/team";
 import type { Epic, Status, Task, TaskChange } from "../../lib/types";
@@ -195,6 +197,7 @@ export function PropertyPills({
   }[];
 }) {
   const store = useTaskStore();
+  const milestones = useIdea("milestones");
   const teamIds = useStoreState((s) => s.teamIds);
   const members = useStoreState((s) => s.members);
   // A team task moves between team projects only, a personal one between personal ones.
@@ -328,6 +331,7 @@ export function PropertyPills({
         {pickedToday ? "On Today" : "Add to Today"}
       </button>
       <EstimatePill task={task} today={today} change={change} />
+      {milestones && <MilestoneToggle task={task} pill />}
       <TagPicker task={task} variant="pill" />
     </div>
   );
