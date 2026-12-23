@@ -1,6 +1,6 @@
 // Milestones, tried out without the core: kept in memory, so only the demo page has any. One is
 // either plain (a name on a date, no work of its own) or a ticket (it points at a task, whose
-// title, due date and status it shows). A `milestones` table would replace this file.
+// title, due date and status it shows). ADR 056 proposes what replaces this file.
 import { useMemo, useSyncExternalStore } from "react";
 import type { Epic, Task } from "../lib/types";
 import { uuidv7 } from "../lib/uuid";

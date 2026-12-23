@@ -25,7 +25,7 @@ how it opens. The code is in `apps/desktop/src/ideas/`, off everywhere else.
 | Dates and progress on epic swimlanes | Adopt | Small |
 | Phases tab (epics as columns) | Try it first | Medium: filters, keyboard moves, virtualized columns |
 | Overview panel | Adapt, after `Today = calendar` | Medium: its numbers rest on that rule |
-| Milestones: plain ones and tickets, added from the roadmap | Adopt | Large: see below |
+| Milestones: plain ones and tickets, added from the roadmap | Adopt | Large: ADR 056 |
 | A4 PDF export, date locks | Drop | |
 
 ### Roadmap
@@ -78,18 +78,17 @@ plain one, a task there is (one without a due date is asked for it), or a new ti
 epic's timeline a task's row menu also has "Make it a milestone". A click on a diamond edits a
 plain one and opens a ticket. Taking the mark off a ticket leaves the task alone.
 
-The demo keeps them in memory (`src/ideas/milestones.ts`): a reload brings the samples back. For
-real, a table of its own rather than a field on the task, since a plain one is no task:
-`milestones` (`id`, `task_id` or `title` + `date` + `done_at`, `project_id`, `epic_id`), with
-its commands. That means a migration, the sync server updated together with the desktops, the
-MCP tools, the roadmap's image and test vectors, and both phones. An ADR first.
+The demo keeps them in memory (`src/ideas/milestones.ts`): a reload brings the samples back. How
+to build them for real is proposed in [ADR 056](adr/056-milestones.md): a flag on the task for a
+ticket, a table of their own for plain ones.
 
 ### Events
 
-Not created in the app: they are the all-day events of the Google calendars shown (Settings),
-a read-only copy (ADR 014) that covers 14 days back to 180 days ahead. So a holiday or a trip is
-added in Google Calendar and appears after the next sync, and none shows without a connected
-calendar. Something that belongs to the plan rather than to the calendar is a plain milestone.
+Not created in the app: they are the all-day events of the connected calendar (Google, Outlook
+or CalDAV; which calendars show is in Settings), a read-only copy (ADR 014) that covers 14 days
+back to 180 days ahead. So a holiday or a trip is added in that calendar and appears after the
+next sync, and none shows without a connected calendar. Something that belongs to the plan
+rather than to the calendar is a plain milestone.
 
 ## Questions
 
