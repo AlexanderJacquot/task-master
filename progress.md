@@ -19,6 +19,23 @@ pages that can link your tasks..." when empty, as Boards already did. Desktop on
   right padding as project rows, so the pills line up.
 - Checked: clippy, `cargo test --workspace`, Biome, tsc, `pnpm test`; the showcase in light, dark
   and parchment. Not tried in the desktop app itself, nor with a team.
+**macOS two-finger swipe goes back and forward, at once** (2026-12-22, branch
+`fix/macos-swipe-navigation`, off `main` at 0.42.0; `01a29622`). 0.42.0 turned on WebKit's own
+gesture, which never started (`overscroll-behavior: none` on `html` blocks it). Made to work, its
+sliding pages were distracting and cannot be turned off, so it is gone
+(`enable_swipe_navigation`, and `wry` on `taskmaster-macos-panel`). Instead `lib/swipe.ts` reads
+swipes from wheel events and `useSwipeNavigation` (`Layout`, macOS only) calls
+`history.back()` / `forward()`, as wry does for a mouse's back and forward buttons.
+- One page per swipe, 100 px into the stroke. Wheel events carry no touch or momentum phase, so
+  a second swipe is told by a pause, a turn, or a speed that faded and grew again.
+- A pane that can scroll that way when the gesture starts keeps all of it (board, roadmap: at
+  the edge it navigates), so do canvases that take the wheel (whiteboard, Lineage). Dialogs and
+  menus ignore it. The rest of the stroke is swallowed: it scrolled the next page's roadmap.
+- The system's "Swipe between pages" setting no longer matters. A mouse's sideways wheel may
+  count as a swipe (WebKit does not say which device it is).
+- Tests: `swipe.test.ts`, `useSwipeNavigation.test.tsx`. Checked with synthetic trackpad events
+  in a debug build and, on the showcase in a WKWebView, on lists, a project board, the roadmap,
+  a whiteboard and Lineage; clippy, `cargo test --workspace`, Biome, tsc, `pnpm test`.
 
 **Release 0.42.0** (2026-12-22, on `main`, tag `v0.42.0`; notes `docs/releases/0.42.0.md`):
 PRs #28 to #34 merged. **Schema 30** (migration `0030_project_statuses.sql`): update the sync
@@ -34,6 +51,9 @@ not a debug build), writes `android.json` (`apps/desktop/scripts/android-json.mj
 uploads both to the draft. `updater-json` publishes only when they are there. Tried by
 hand on the APK CI built from the 0.42.0 commit, which is now in that release with its
 `android.json`; the workflow itself first runs with the next tag.
+desktop app: the Epics page, the full-screen Escape, board drag ordering (the swipe gestures
+did not work: see above).
+The release does not publish the Android APK or `android.json`: see "Later".
 
 **Board view, settings & UX batch** (2026-12-21, branch `feat/board-view-settings-ux`, off `main`
 at `d567269`). **Schema 30** (migration `0030_project_statuses.sql`, `statuses.project_id`):
@@ -105,7 +125,8 @@ the sync server must be updated together with the desktops.
   20/20 parallel runs of `server`),
   `pnpm biome check`, `tsc --noEmit`, `pnpm test` (128 passed / 1 skipped, 1,113 passed; affected
   14 files / 108 tests re-run after macOS edits).
-- Not checked: the full-screen Escape and swipe gestures in a running Tauri macOS window.
+- Not checked: the full-screen Escape in a running Tauri macOS window. The swipe gestures did not
+  work (replaced on `fix/macos-swipe-navigation`).
 
 **Jira: flaky "sends a task to a Jira project" test fixed** (2026-12-21, branch
 `fix/jira-send-status-race`): a real race in `JiraLink.tsx`. `SendToJira` loaded the Jira
