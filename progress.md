@@ -36,9 +36,34 @@ swipes from wheel events and `useSwipeNavigation` (`Layout`, macOS only) calls
 - Tests: `swipe.test.ts`, `useSwipeNavigation.test.tsx`. Checked with synthetic trackpad events
   in a debug build and, on the showcase in a WKWebView, on lists, a project board, the roadmap,
   a whiteboard and Lineage; clippy, `cargo test --workspace`, Biome, tsc, `pnpm test`.
+**The phones: one's own server and a team's** (2026-12-23, branch `feat/phone-team-connection`, on
+top of `feat/own-and-team-server`; ADR 055 M4). No schema change, no server change.
+- **Core for phones**: `crates/mobile/src/accounts.rs` (`account.json`, `team-account.json`, the
+  split on update) and `sync.rs` (the two hosts, `SyncSpace` on every sync function, joining,
+  leaving, `team_membership`, `sync_health`). Only `Core::start` writes the split; widgets follow
+  the app onto a team and off it when they redraw. `engine::leave_team` is shared with the
+  desktop; `Engine::account_changed` is gone.
+- **iPhone** `SyncView.swift`, `TeamView.swift`, `SyncHub` and `TeamModel` in the kit; Settings has
+  Sync and Team rows. **Android** `ConnectionScreens.kt`; the sign-in comes back to the page that
+  started it. `docs/phone-features.md` has the rows.
+- Checked: `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace` (809
+  passed, 12 ignored), `pnpm biome check`, `tsc`, `pnpm test` (1241 passed, 2 skipped), the iPhone
+  kit's tests (28) and app build, `gradle assembleDebug testDebugUnitTest` (22). The bindings come
+  from the scripts.
+- Tried on the iPhone simulator and the Android emulator with two local servers
+  (`scripts/team-sim`): joining by invite link beside one's own server (iPhone) and without one
+  (Android), a team task written while its server was down and the other space going on, "Use your
+  team's server" and Merge, leaving with one's own tasks on the same server (Android), being
+  removed with an unsent edit (iPhone), and an update from one `account.json` for a member and for
+  someone with their own server.
+- Not tried on screen: leaving on the iPhone (only its dialog), signing in to a team with OpenID, a
+  token typed for a team, "Open the team here", a server on another database version, a widget
+  after joining (Rust test), real devices. The desktop's Leave now goes through the shared
+  `engine::leave_team` and was compiled, not tried again.
+
 **Your own server and a team's at the same time** (2026-12-23, branch `feat/own-and-team-server`,
 on top of `feat/team-management`; task `01a2a040`, ADR 055 M1 to M3). No schema change, no server
-change. M4 (a team page on the phones) is not started: it comes in a later release.
+change. M4, the phones, is above.
 - **Engine** (`crates/client/src/engine.rs`): one `Engine` per connection, told its space by
   `Host::space`. It now opens, closes and restarts the team space itself; the shells only supply
   `open_team` and `close_team`. The phones run two engines on their one account, and

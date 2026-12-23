@@ -13,8 +13,8 @@ public enum SharedStore {
     static let folder = "TaskMaster"
     /// The files a data folder holds, moved together.
     static let entries = [
-        "tasks.sqlite", "tasks.sqlite-wal", "tasks.sqlite-shm", "account.json", "attachments",
-        "backups",
+        "tasks.sqlite", "tasks.sqlite-wal", "tasks.sqlite-shm", "account.json",
+        "team-account.json", "team", "attachments", "backups",
     ]
 
     /// The data folder: in the App Group container when this process has the group

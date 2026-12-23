@@ -8,7 +8,9 @@ use std::sync::{Arc, Mutex};
 use taskmaster_client::Client;
 use taskmaster_core::calendar::{CalendarRunner, GoogleCredentials, RunnerRequest, When};
 use taskmaster_core::{Store, now_ms, utc_date};
-use taskmaster_mobile::{AgendaKind, CalendarAvailability, Core, Day, DaySpan, JoinMode};
+use taskmaster_mobile::{
+    AgendaKind, CalendarAvailability, Core, Day, DaySpan, JoinMode, SyncSpace,
+};
 use taskmaster_server::auth::Tokens;
 use taskmaster_server::config::Config;
 use taskmaster_server::{AppState, router};
@@ -141,9 +143,9 @@ fn the_day_plan_shows_the_servers_calendar_events_offline_too() {
     let widget = open(&phone_dir);
 
     // A sync round fetches the weeks around today.
-    app.sync_connect(url.clone()).unwrap();
+    app.sync_connect(SyncSpace::Personal, url.clone()).unwrap();
     app.sync_join(JoinMode::Merge).unwrap();
-    assert_eq!(app.sync_now().last_error, None);
+    assert_eq!(app.sync_now(SyncSpace::Personal).last_error, None);
     let info = app.calendar_info();
     assert_eq!(info.availability, CalendarAvailability::Available);
     assert!(info.fetched_at.is_some() && info.last_error.is_none());
@@ -218,7 +220,7 @@ fn the_day_plan_shows_the_servers_calendar_events_offline_too() {
     assert!(titles(&app, now).is_empty());
 
     // Leaving the server forgets the calendar.
-    app.sync_disconnect().unwrap();
+    app.sync_disconnect(SyncSpace::Personal).unwrap();
     assert_eq!(
         app.calendar_info().availability,
         CalendarAvailability::Unknown

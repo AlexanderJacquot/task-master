@@ -7,7 +7,7 @@ import TaskMasterKit
 /// stack.
 struct RootView: View {
     let session: Session
-    @State private var sync: SyncModel
+    @State private var sync: SyncHub
     @State private var nav: NavigationModel
     @State private var dock: DockModel
     @State private var notifications: Notifications
@@ -23,7 +23,7 @@ struct RootView: View {
 
     init(session: Session) {
         self.session = session
-        _sync = State(initialValue: SyncModel(session: session))
+        _sync = State(initialValue: SyncHub(session: session))
         _nav = State(initialValue: NavigationModel(session: session))
         _notifications = State(initialValue: Notifications(session: session))
         _spotlight = State(initialValue: Spotlight(session: session))
@@ -62,7 +62,7 @@ struct RootView: View {
             SyncView(sync: sync)
         }
         .sheet(isPresented: $showingSettings) {
-            SettingsView(dock: dock, nav: nav)
+            SettingsView(dock: dock, nav: nav, sync: sync)
         }
         // A button taken out of the dock while it was open: go to the first one.
         .onChange(of: shown) { _, items in
@@ -113,9 +113,9 @@ struct RootView: View {
         }
         .task {
             if let url = UITesting.serverURL {
-                await sync.connect(url)
-                await sync.join(.merge)
-                await sync.syncNow()
+                await sync.own.connect(url)
+                await sync.own.join(.merge)
+                await sync.syncAll()
             } else {
                 await sync.refresh()
                 await notifications.start()

@@ -13,7 +13,7 @@ use taskmaster_core::{
 use taskmaster_mobile::{
     AgendaKind, AppError, CaptureOrigin, Core, Day, DaySpan, EpicStage, ListRow, NewNoteInput,
     NewProjectInput, NewTaskInput, NoteEdit, NoteLinkKind, Outcome, Placement, Priority,
-    ReminderKind, Scope, Stage, TaskEdit, TaskRow, ViewLayout,
+    ReminderKind, Scope, Stage, SyncSpace, TaskEdit, TaskRow, ViewLayout,
 };
 
 fn temp_dir(label: &str) -> PathBuf {
@@ -660,7 +660,7 @@ fn sign_in_needs_a_connected_oidc_server() {
     let dir = temp_dir("signin");
     let app = open(&dir);
     let refused = app
-        .sign_in("taskmaster://oidc/callback".into())
+        .sign_in(SyncSpace::Personal, "taskmaster://oidc/callback".into())
         .err()
         .unwrap();
     assert!(matches!(refused, AppError::Invalid { .. }), "{refused:?}");

@@ -1,8 +1,8 @@
 # ADR 055: Your own server and a team's at the same time
 
 Status: accepted (2026-12-23); M1 to M3 (the desktop) built on branch
-`feat/own-and-team-server`, M4 (the phones) not yet. "As built" at the end says where the build
-differs. Changes ADR 033 ("the desktop follows its server", "work and
+`feat/own-and-team-server`, M4 (the phones) on `feat/phone-team-connection`. "As built" at the
+end says where the build differs. Changes ADR 033 ("the desktop follows its server", "work and
 personal run on separate machines") and lifts "one server per device" of ADR 048. Extends
 ADR 015.
 
@@ -104,8 +104,7 @@ own server does not. Someone on a team can now have their own server run it.
   someone made a viewer.
 
 A member's token pasted in Settings → Sync makes a personal connection only; the page then says
-which team the server runs and offers to open it. On phones, until they have a team page (M4),
-signing in fills both, as today.
+which team the server runs and offers to open it. The phones do the same (M4).
 
 ### Settings and IPC
 
@@ -207,4 +206,26 @@ Asked as open questions; the user took each default (2026-12-23).
   did not answer.
 - **Leaving** drops the personal connection when it has the same token, or when the server
   refuses its other one.
-- **Phones** run two engines on their one account; `team-account.json` comes with M4.
+- **Phones** ran two engines on their one account until M4.
+
+## As built (M4, the phones)
+
+- **`team-account.json` is also the mark that the accounts are split.** No file: `account.json`
+  may still be a member's from when it served both. `null` in it: looked at, and no team, so a
+  team left later stays left. There is no `accounts_split` to keep beside it. A file that cannot
+  be read is an error, never "no team".
+- **Only the process that syncs changes the accounts** (`Core::start`). Widgets, the share
+  extension and shortcuts open the same folder in processes of their own: they work the split out
+  in memory, write nothing and delete nothing. A widget already running opens the team the app
+  joined meanwhile, or lets go of the one it left, when it next redraws (`Core::resume`).
+- **Every sync function takes a `SyncSpace`**, and `Listener::sync_changed` names it, except
+  `sync_join` (one's own tasks only) and `sync_all`, which syncs both at once for pull to refresh
+  and the background round: a slow server must not use up the other's time.
+- **What both phones show comes from the core**: `SyncStatus.step` (what a page offers next),
+  `sync_health` (the one sync button for two connections), `team_membership` (role, only admin,
+  whether one's own tasks are on that server too).
+- **`engine::leave_team`** is shared by the desktop and the phones: who else is signed out by
+  leaving is decided in one place.
+- **The kept copy of unsent edits** is named inside the app's folder. A phone has no way to open
+  it yet: it is there for whoever can read the app's files.
+- **People, roles and invites stay on the desktop**; the phones say so. Share links too.

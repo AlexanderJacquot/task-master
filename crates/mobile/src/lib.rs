@@ -9,17 +9,17 @@ use std::path::PathBuf;
 use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 
-use taskmaster_client::engine::{self, Engine, EngineError, Host, SyncAccount};
-use taskmaster_client::{Client, Files, Replica};
+use taskmaster_client::engine::{self, Engine, EngineError};
 use taskmaster_core::views::{ViewOptions, ViewRow};
 use taskmaster_core::{
-    ATTACHMENTS_DIR, Command, NewTag, NewTask, Snapshot, Space, SpacesHistory, StatusCategory,
-    Store, Task, TaskChange, TeamInfo, VIEW_SPEC_VERSION, ViewScope, ViewSpec,
+    ATTACHMENTS_DIR, Command, NewTag, NewTask, Snapshot, SpacesHistory, StatusCategory, Store,
+    Task, TaskChange, TeamInfo, VIEW_SPEC_VERSION, ViewScope, ViewSpec,
 };
 
 uniffi::setup_scaffolding!();
 
 mod account;
+mod accounts;
 mod agenda;
 mod browse;
 mod calendar;
@@ -27,6 +27,7 @@ mod capture;
 mod edit;
 mod notes;
 mod plan;
+mod sync;
 mod team;
 
 pub use account::{AttachmentFile, SignIn};
@@ -43,14 +44,17 @@ pub use notes::{
     NoteLinkKind, NotesOverview,
 };
 pub use plan::{BlockItem, Outcome, Reminder, ReminderKind};
+pub use sync::{
+    AuthMode, InviteOffer, JoinMode, SyncHealth, SyncSpace, SyncStatus, SyncStep, TeamMembership,
+    TeamRole, UpdateNeeded, sync_health,
+};
 
+use accounts::Accounts;
+use sync::{OnTeam, Personal};
 use team::Data;
 
 const DATABASE: &str = "tasks.sqlite";
-const ACCOUNT: &str = "account.json";
 const BACKUPS: &str = "backups";
-/// Minutes between periodic rounds while the app is open.
-const SYNC_MINUTES: u32 = 5;
 
 /// What went wrong, in words the app can show.
 ///
@@ -325,99 +329,13 @@ pub struct OpenList {
     pub closed: u32,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
-pub enum AuthMode {
-    None,
-    Token,
-    Oidc,
-}
-
-/// How this phone starts syncing.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
-pub enum JoinMode {
-    /// Keep the phone's data and add the server's.
-    Merge,
-    /// Back up the phone's data, empty it, then take the server's.
-    Replace,
-}
-
-/// Which side must be updated before syncing works again.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
-pub enum UpdateNeeded {
-    /// The server runs a newer database version: update the app ("update to sync").
-    App,
-    /// The app is ahead: update the server.
-    Server,
-}
-
-/// What the sync screen shows.
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
-pub struct SyncStatus {
-    pub configured: bool,
-    pub url: String,
-    pub device_name: String,
-    /// What the server asks for; unknown until it was reached.
-    pub auth: Option<AuthMode>,
-    pub signed_in: bool,
-    /// Whether the server held no data when this phone connected.
-    pub server_empty: Option<bool>,
-    pub joined: bool,
-    pub syncing: bool,
-    pub last_sync_at: Option<i64>,
-    pub last_error: Option<String>,
-    /// Local changes not on the server yet (counted up to 1000).
-    pub pending: u32,
-    /// The phone's clock is more than a minute off (sync corrects for it).
-    pub clock_warning: bool,
-    /// Set when the last round failed because the database versions differ. The phone
-    /// keeps working offline meanwhile.
-    pub update: Option<UpdateNeeded>,
-    /// The team whose space this phone syncs too (ADR 033); `None` without one.
-    pub team_name: Option<String>,
-    /// Who this phone's token belongs to in that team.
-    pub team_member: Option<String>,
-}
-
-impl SyncStatus {
-    fn new(s: engine::SyncStatus, app_schema: u32) -> Self {
-        let update = s.server_schema.map(|server| {
-            if server > app_schema {
-                UpdateNeeded::App
-            } else {
-                UpdateNeeded::Server
-            }
-        });
-        Self {
-            configured: s.configured,
-            url: s.url,
-            device_name: s.device_name,
-            auth: s.auth.map(|a| match a {
-                taskmaster_core::AuthMode::None => AuthMode::None,
-                taskmaster_core::AuthMode::Token => AuthMode::Token,
-                taskmaster_core::AuthMode::Oidc => AuthMode::Oidc,
-            }),
-            signed_in: s.signed_in,
-            server_empty: s.server_empty,
-            joined: s.joined,
-            syncing: s.syncing,
-            last_sync_at: s.last_sync_at,
-            last_error: s.last_error,
-            pending: s.pending,
-            clock_warning: s.clock_warning,
-            update,
-            team_name: s.team.as_ref().map(|t| t.name.clone()),
-            team_member: s.team.and_then(|t| t.me).map(|m| m.name),
-        }
-    }
-}
-
-/// Implemented in Swift. Called from background threads: hop to the main actor there.
+/// Implemented in Swift and Kotlin. Called from background threads: hop to the main one there.
 #[uniffi::export(with_foreign)]
 pub trait Listener: Send + Sync {
     /// Tasks changed (an edit here, or one that arrived by sync): reload what is shown.
     fn data_changed(&self);
-    /// A round started or ended, or the account changed.
-    fn sync_changed(&self, status: SyncStatus);
+    /// A round of this space started or ended, or its account changed.
+    fn sync_changed(&self, space: SyncSpace, status: SyncStatus);
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -439,162 +357,20 @@ struct Inner {
     history: Mutex<SpacesHistory>,
     /// The server's calendar events, as last fetched (ADR 014).
     calendar: Mutex<calendar::CalendarCache>,
-    /// Syncs the personal space, and signs in.
+    /// Syncs the personal space.
     engine: Engine,
-    /// Syncs the team space (ADR 055). Both use the one account until phones have a team
-    /// page of their own.
+    /// Syncs the team space, over a connection of its own (ADR 055).
     team_engine: Engine,
-    /// The personal engine's and the team's, taken by the first [`Core::start`].
+    /// The personal engine's and the team's, taken by the first [`Core::start`]. Still there:
+    /// this process only reads and writes tasks (a widget, the share extension).
     kicks: Mutex<Option<[Receiver<engine::Kick>; 2]>>,
-    account: Mutex<Option<SyncAccount>>,
+    accounts: Mutex<Accounts>,
     listener: Mutex<Option<Arc<dyn Listener>>>,
 }
 
 impl Inner {
     fn listener(&self) -> Option<Arc<dyn Listener>> {
         lock(&self.listener).clone()
-    }
-
-    fn personal(&self) -> Personal<'_> {
-        Personal(self)
-    }
-
-    fn on_team(&self) -> OnTeam<'_> {
-        OnTeam(self)
-    }
-
-    /// Both connections as the one the phone shows.
-    fn sync_status(&self) -> SyncStatus {
-        let mut s = self.engine.status(&self.personal());
-        let team = self.team_engine.status(&self.on_team());
-        s.syncing |= team.syncing;
-        s.pending = s.pending.saturating_add(team.pending);
-        // When one server is down both fail, saying the same.
-        s.last_error = (s.last_error).or_else(|| team.last_error.map(|e| format!("team: {e}")));
-        s.server_schema = s.server_schema.or(team.server_schema);
-        s.team = team.team;
-        SyncStatus::new(s, self.app_schema)
-    }
-
-    fn announce_status(&self) {
-        if let Some(listener) = self.listener() {
-            listener.sync_changed(self.sync_status());
-        }
-    }
-
-    /// The account changed: the team's connection follows it.
-    fn account_changed(&self) -> AppResult<SyncStatus> {
-        self.team_engine.account_changed(&self.on_team())?;
-        self.team_engine.kick();
-        self.announce_status();
-        Ok(self.sync_status())
-    }
-}
-
-/// The phone as its personal connection's engine sees it.
-struct Personal<'a>(&'a Inner);
-
-/// The phone as the team connection's engine sees it.
-struct OnTeam<'a>(&'a Inner);
-
-impl Host for Personal<'_> {
-    fn store(&self) -> &dyn Replica {
-        &self.0.store
-    }
-
-    fn account(&self) -> Option<SyncAccount> {
-        lock(&self.0.account).clone()
-    }
-
-    fn save_account(&self, account: Option<SyncAccount>) -> Result<(), String> {
-        let path = self.0.dir.join(ACCOUNT);
-        match &account {
-            Some(a) => {
-                let json = serde_json::to_vec_pretty(a).map_err(|e| e.to_string())?;
-                // Written beside, then renamed: a crash never leaves half an account.
-                let tmp = self.0.dir.join(format!("{ACCOUNT}.tmp"));
-                std::fs::write(&tmp, json).map_err(|e| e.to_string())?;
-                std::fs::rename(&tmp, &path).map_err(|e| e.to_string())?;
-            }
-            None => match std::fs::remove_file(&path) {
-                Ok(()) => {}
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                Err(e) => return Err(e.to_string()),
-            },
-        }
-        *lock(&self.0.account) = account;
-        Ok(())
-    }
-
-    fn sync_minutes(&self) -> u32 {
-        SYNC_MINUTES
-    }
-
-    fn status_changed(&self, _status: &engine::SyncStatus) {
-        self.0.announce_status();
-    }
-
-    fn backup_before_replace(&self, store: &mut Store) -> taskmaster_core::Result<()> {
-        store.backup_to(self.0.backup_path("pre-replace"))
-    }
-
-    fn device_name(&self) -> String {
-        self.0.device_name.clone()
-    }
-
-    /// Attachments are fetched when opened, not with every round.
-    fn files(&self) -> Files {
-        Files::OnDemand
-    }
-
-    fn synced(&self, client: &Client) {
-        self.0.refresh_calendar(client, false);
-    }
-}
-
-impl Host for OnTeam<'_> {
-    fn space(&self) -> Space {
-        Space::Team
-    }
-
-    fn store(&self) -> &dyn Replica {
-        &self.0.team
-    }
-
-    fn account(&self) -> Option<SyncAccount> {
-        lock(&self.0.account).clone()
-    }
-
-    fn save_account(&self, _account: Option<SyncAccount>) -> Result<(), String> {
-        Err("the phone signs in to its team with its one account".into())
-    }
-
-    fn sync_minutes(&self) -> u32 {
-        SYNC_MINUTES
-    }
-
-    fn status_changed(&self, _status: &engine::SyncStatus) {
-        self.0.announce_status();
-    }
-
-    fn backup_before_replace(&self, _store: &mut Store) -> taskmaster_core::Result<()> {
-        Ok(())
-    }
-
-    fn device_name(&self) -> String {
-        self.0.device_name.clone()
-    }
-
-    fn files(&self) -> Files {
-        Files::OnDemand
-    }
-
-    fn open_team(&self, info: &TeamInfo) -> Result<(), String> {
-        self.0.open_team(info).map_err(|e| e.to_string())
-    }
-
-    fn close_team(&self) -> Result<Option<String>, String> {
-        self.0.close_team().map_err(|e| e.to_string())
     }
 }
 
@@ -711,13 +487,7 @@ impl Core {
         let mut store = Store::open(dir.join(DATABASE))?.with_files(dir.join(ATTACHMENTS_DIR));
         let changes = store.subscribe();
         let app_schema = store.schema_version()?;
-        let account = match std::fs::read(dir.join(ACCOUNT)) {
-            Ok(bytes) => Some(serde_json::from_slice(&bytes).map_err(|e| {
-                AppError::internal(format!("the saved account is unreadable: {e}"))
-            })?),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
-            Err(e) => return Err(AppError::internal(e.to_string())),
-        };
+        let accounts = Accounts::load(&dir).map_err(AppError::internal)?;
         let calendar = calendar::CalendarCache::load(&dir);
         let (engine, kicks) = Engine::new();
         let (team_engine, team_kicks) = Engine::new();
@@ -734,7 +504,7 @@ impl Core {
             engine,
             team_engine,
             kicks: Mutex::new(Some([kicks, team_kicks])),
-            account: Mutex::new(account),
+            accounts: Mutex::new(accounts),
             listener: Mutex::new(None),
         });
         // Every committed batch, local or pulled: tell the UI, and sync local edits soon.
@@ -766,6 +536,7 @@ impl Core {
         let Some([kicks, team_kicks]) = lock(&self.inner.kicks).take() else {
             return Ok(());
         };
+        self.inner.settle_accounts();
         let spawn = |name: &str, f: Box<dyn FnOnce() + Send>| {
             std::thread::Builder::new()
                 .name(name.into())
@@ -776,22 +547,22 @@ impl Core {
         let inner = self.inner.clone();
         spawn(
             "sync",
-            Box::new(move || inner.engine.run(&inner.personal(), &kicks)),
+            Box::new(move || inner.engine.run(&Personal(&inner), &kicks)),
         )?;
         let inner = self.inner.clone();
         spawn(
             "sync-events",
-            Box::new(move || inner.engine.watch(&inner.personal())),
+            Box::new(move || inner.engine.watch(&Personal(&inner))),
         )?;
         let inner = self.inner.clone();
         spawn(
             "team-sync",
-            Box::new(move || inner.team_engine.run(&inner.on_team(), &team_kicks)),
+            Box::new(move || inner.team_engine.run(&OnTeam(&inner), &team_kicks)),
         )?;
         let inner = self.inner.clone();
         spawn(
             "team-sync-events",
-            Box::new(move || inner.team_engine.watch(&inner.on_team())),
+            Box::new(move || inner.team_engine.watch(&OnTeam(&inner))),
         )
     }
 
@@ -1010,91 +781,10 @@ impl Core {
     pub fn undo(&self) -> AppResult<bool> {
         self.inner.with_spaces(|s| Ok(s.undo()?.is_some()))
     }
-
-    // -----------------------------------------------------------------------------------
-    // Sync
-
-    pub fn sync_status(&self) -> SyncStatus {
-        self.inner.sync_status()
-    }
-
-    /// The status, after asking the server what it needs when that is not known yet
-    /// (after a restart). Uses the network.
-    pub fn sync_refresh(&self) -> SyncStatus {
-        self.inner.engine.refresh(&self.inner.personal());
-        self.inner.sync_status()
-    }
-
-    /// Saves the server's address after asking it how it authenticates. Uses the network.
-    pub fn sync_connect(&self, url: String) -> AppResult<SyncStatus> {
-        self.inner.engine.connect(&self.inner.personal(), &url)?;
-        self.inner.account_changed()
-    }
-
-    /// Saves a token made on the server, after checking it. Uses the network.
-    pub fn sync_set_token(&self, token: String) -> AppResult<SyncStatus> {
-        self.inner
-            .engine
-            .set_token(&self.inner.personal(), &token)?;
-        self.inner.account_changed()
-    }
-
-    /// Starts syncing. Uses the network.
-    pub fn sync_join(&self, mode: JoinMode) -> AppResult<SyncStatus> {
-        let mode = match mode {
-            JoinMode::Merge => engine::JoinMode::Merge,
-            JoinMode::Replace => engine::JoinMode::Replace,
-        };
-        self.inner.engine.join(&self.inner.personal(), mode)?;
-        self.inner.account_changed()
-    }
-
-    /// Asks the background loops for a round soon (the app came to the front).
-    pub fn sync_kick(&self) {
-        self.inner.engine.kick();
-        self.inner.team_engine.kick();
-    }
-
-    /// Syncs now and returns when done (pull to refresh, background refresh). Blocks on
-    /// the network: never call it on the main thread.
-    pub fn sync_now(&self) -> SyncStatus {
-        self.inner.engine.sync_now(&self.inner.personal());
-        self.inner.team_engine.sync_now(&self.inner.on_team());
-        self.inner.sync_status()
-    }
-
-    /// Stops syncing and forgets the server. The phone's data stays; the team's copy goes.
-    pub fn sync_disconnect(&self) -> AppResult<SyncStatus> {
-        self.inner.engine.disconnect(&self.inner.personal())?;
-        self.inner.forget_calendar();
-        self.inner.account_changed()
-    }
 }
 
 /// The version of this library (the workspace's), for the About screen and bug reports.
 #[uniffi::export]
 pub fn core_version() -> String {
     env!("CARGO_PKG_VERSION").to_owned()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_older_side_is_the_one_to_update() {
-        let status = |server| {
-            SyncStatus::new(
-                engine::SyncStatus {
-                    server_schema: server,
-                    ..engine::SyncStatus::default()
-                },
-                17,
-            )
-            .update
-        };
-        assert_eq!(status(None), None);
-        assert_eq!(status(Some(18)), Some(UpdateNeeded::App));
-        assert_eq!(status(Some(16)), Some(UpdateNeeded::Server));
-    }
 }
