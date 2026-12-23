@@ -171,37 +171,46 @@ export const commands = {
 	jiraIssueTypes: (projectKey: string) => typedError<JiraIssueType[], CommandError>(__TAURI_INVOKE("jira_issue_types", { projectKey })),
 	/**  Creates a Jira issue from a personal task and links them; returns the issue's key. */
 	jiraSendTask: (taskId: string, projectKey: string, issueTypeId: string) => typedError<string, CommandError>(__TAURI_INVOKE("jira_send_task", { taskId, projectKey, issueTypeId })),
-	syncStatus: () => __TAURI_INVOKE<SyncStatus_Serialize>("sync_status"),
+	/**
+	 *  The connection of `space` as this device knows it. After a restart the server is asked
+	 *  what it needs meanwhile, and `SyncChanged` tells: the UI waits for this to show its first
+	 *  screen, which one space's server being down must not hold up.
+	 */
+	syncStatus: (space: Space) => __TAURI_INVOKE<SyncStatus_Serialize>("sync_status", { space }),
 	/**
 	 *  Saves the server address after reading its `/info` (what it needs to connect). A
-	 *  server that needs no auth is checked right away.
+	 *  server that needs no auth, or that the other connection is signed in to, is checked
+	 *  right away.
 	 */
-	syncConnect: (url: string) => typedError<SyncStatus_Serialize, CommandError>(__TAURI_INVOKE("sync_connect", { url })),
+	syncConnect: (space: Space, url: string) => typedError<SyncStatus_Serialize, CommandError>(__TAURI_INVOKE("sync_connect", { space, url })),
 	/**  Saves a token made on the server (`task-master-server token add`), after checking it. */
-	syncSetToken: (token: string) => typedError<SyncStatus_Serialize, CommandError>(__TAURI_INVOKE("sync_set_token", { token })),
+	syncSetToken: (space: Space, token: string) => typedError<SyncStatus_Serialize, CommandError>(__TAURI_INVOKE("sync_set_token", { space, token })),
 	/**
 	 *  Signs in with the server's OpenID provider in the browser (up to 5 minutes), then
 	 *  trades the ID token for this device's server token. Starting again while the browser
 	 *  step is open replaces the earlier attempt, which then fails with `REPLACED`.
 	 */
-	syncSignIn: () => typedError<SyncStatus_Serialize, CommandError>(__TAURI_INVOKE("sync_sign_in")),
+	syncSignIn: (space: Space) => typedError<SyncStatus_Serialize, CommandError>(__TAURI_INVOKE("sync_sign_in", { space })),
 	/**
-	 *  Starts syncing. `Replace` first backs up this device's data (in `backups/`), then
-	 *  empties it so the server's data comes in alone.
+	 *  Starts syncing the personal space (a team's has nothing to merge). `Replace` first backs
+	 *  up this device's data (in `backups/`), then empties it so the server's data comes in alone.
 	 */
 	syncJoin: (mode: JoinMode) => typedError<SyncStatus_Serialize, CommandError>(__TAURI_INVOKE("sync_join", { mode })),
-	syncNow: () => __TAURI_INVOKE<SyncStatus_Serialize>("sync_now"),
+	syncNow: (space: Space) => __TAURI_INVOKE<SyncStatus_Serialize>("sync_now", { space }),
 	filesOverview: () => typedError<FilesOverview_Serialize, CommandError>(__TAURI_INVOKE("files_overview")),
 	/**
 	 *  Permanently deletes the content of `hashes` here (the UI deletes their attachments
 	 *  first), then syncs so the server and the other devices drop it too.
 	 */
 	purgeFiles: (hashes: string[]) => typedError<PurgeReport, CommandError>(__TAURI_INVOKE("purge_files", { hashes })),
-	/**  The links of `board_id`, or of every board this device's token reaches; newest first. */
-	shareLinks: (boardId: string | null) => typedError<ShareLink_Serialize[], CommandError>(__TAURI_INVOKE("share_links", { boardId })),
 	/**
-	 *  Makes a link. A board made a moment ago may not be on the server yet: then this device
-	 *  syncs first and asks again.
+	 *  The links of `board_id`, or of every board either connection reaches; newest first. One
+	 *  server that cannot be asked does not hide the other's.
+	 */
+	shareLinks: (boardId: string | null) => typedError<ShareLinks_Serialize, CommandError>(__TAURI_INVOKE("share_links", { boardId })),
+	/**
+	 *  Makes a link, on the server of the board's space. A board made a moment ago may not be
+	 *  there yet: then this device syncs first and asks again.
 	 */
 	createShareLink: (link: NewShareLink_Deserialize) => typedError<IssuedShareLink_Serialize, CommandError>(__TAURI_INVOKE("create_share_link", { link })),
 	/**
@@ -211,10 +220,13 @@ export const commands = {
 	 */
 	setMemberPicture: (bytes: number[] | null) => typedError<Member_Serialize, CommandError>(__TAURI_INVOKE("set_member_picture", { bytes })),
 	/**  Revokes a link: it stops opening at once, and pages showing it stop following. */
-	revokeShareLink: (id: string) => typedError<null, CommandError>(__TAURI_INVOKE("revoke_share_link", { id })),
+	revokeShareLink: (space: Space, id: string) => typedError<null, CommandError>(__TAURI_INVOKE("revoke_share_link", { space, id })),
 	/**  What a link would do, before it is used. */
 	previewInvite: (link: string) => typedError<InviteOffer, CommandError>(__TAURI_INVOKE("preview_invite", { link })),
-	/**  Joins a team with an invite link, as `device_name`. */
+	/**
+	 *  Joins a team with an invite link, as `device_name`. The personal space and the server it
+	 *  syncs with, if any, are left alone (ADR 055).
+	 */
 	joinTeam: (link: string, deviceName: string) => typedError<SyncStatus_Serialize, CommandError>(__TAURI_INVOKE("join_team", { link, deviceName })),
 	teamPeople: () => typedError<TeamPerson_Serialize[], CommandError>(__TAURI_INVOKE("team_people")),
 	changeTeamPerson: (id: string, change: TeamPersonChange_Deserialize) => typedError<TeamPerson_Serialize, CommandError>(__TAURI_INVOKE("change_team_person", { id, change })),
@@ -227,14 +239,16 @@ export const commands = {
 	revokeTeamInvite: (id: string) => typedError<null, CommandError>(__TAURI_INVOKE("revoke_team_invite", { id })),
 	/**
 	 *  Leaves the team (ADR 048): the server takes this member out, which signs out every
-	 *  device of theirs, then this device stops syncing. Their own tasks stay on it.
+	 *  device of theirs, then this device's copy goes. Their own tasks stay on it; when they
+	 *  synced with the same server that ends too, its token being gone (ADR 055).
 	 */
 	leaveTeam: () => typedError<SyncStatus_Serialize, CommandError>(__TAURI_INVOKE("leave_team")),
 	/**
-	 *  Stops syncing and forgets the server and its token. Local data stays; joining again
-	 *  later sends everything again (the server ignores what it has).
+	 *  Stops syncing `space` and forgets its server and token. One's own data stays; joining
+	 *  again later sends everything again (the server ignores what it has). The team's copy
+	 *  goes, once edits its server never got are kept in `backups/`.
 	 */
-	syncDisconnect: () => typedError<SyncStatus_Serialize, CommandError>(__TAURI_INVOKE("sync_disconnect")),
+	syncDisconnect: (space: Space) => typedError<SyncStatus_Serialize, CommandError>(__TAURI_INVOKE("sync_disconnect", { space })),
 	/**  Joins a team board's live layer, leaving the one joined before. */
 	liveJoin: (boardId: string) => typedError<null, CommandError>(__TAURI_INVOKE("live_join", { boardId })),
 	/**  Sends frames (a JSON array) to the others on the board; done when the server has them. */
@@ -4033,6 +4047,21 @@ export type ShareLink_Serialize = {
 	last_used_at: number | null,
 };
 
+/**  The share links found, and which servers could not be asked. */
+export type ShareLinks = ShareLinks_Serialize | ShareLinks_Deserialize;
+
+/**  The share links found, and which servers could not be asked. */
+export type ShareLinks_Deserialize = {
+	links: SpaceShareLink_Deserialize[],
+	errors: string[],
+};
+
+/**  The share links found, and which servers could not be asked. */
+export type ShareLinks_Serialize = {
+	links: SpaceShareLink_Serialize[],
+	errors: string[],
+};
+
 /**  What a share link lets its holder do. */
 export type ShareMode = 
 /**  See the board and follow its changes. */
@@ -4132,6 +4161,21 @@ export type Space =
 "personal" | 
 /**  The team's shared database, when the server runs with `TM_TEAM=on`. */
 "team";
+
+/**  A share link, and the connection that reaches it. */
+export type SpaceShareLink = SpaceShareLink_Serialize | SpaceShareLink_Deserialize;
+
+/**  A share link, and the connection that reaches it. */
+export type SpaceShareLink_Deserialize = {
+	space: Space,
+	link: ShareLink_Deserialize,
+};
+
+/**  A share link, and the connection that reaches it. */
+export type SpaceShareLink_Serialize = {
+	space: Space,
+	link: ShareLink_Serialize,
+};
 
 /**
  *  Spend limits in millionths of a dollar, over all devices' sessions; none when `None`.
@@ -4270,10 +4314,18 @@ export type Swimlane = "none" | "project" | "epic" | "priority" |
 export type SyncChanged = SyncChanged_Serialize | SyncChanged_Deserialize;
 
 /**  Sent when a round starts and ends, and when the account changes. */
-export type SyncChanged_Deserialize = SyncStatus_Deserialize;
+export type SyncChanged_Deserialize = {
+	/**  The connection it is about. */
+	space: Space,
+	status: SyncStatus_Deserialize,
+};
 
 /**  Sent when a round starts and ends, and when the account changes. */
-export type SyncChanged_Serialize = SyncStatus_Serialize;
+export type SyncChanged_Serialize = {
+	/**  The connection it is about. */
+	space: Space,
+	status: SyncStatus_Serialize,
+};
 
 /**  What one sync did. */
 export type SyncReport = SyncReport_Serialize | SyncReport_Deserialize;
@@ -4341,7 +4393,8 @@ export type SyncStatus_Deserialize = {
 	pending: number,
 	/**
 	 *  The team the server runs, when this device's token belongs to one of its members
-	 *  (ADR 033). `None`: the app shows nothing of teams.
+	 *  (ADR 033). On the team connection it is the team whose space is open here; `None`:
+	 *  the app shows nothing of teams.
 	 */
 	team?: TeamInfo_Deserialize | null,
 	/**
@@ -4349,6 +4402,11 @@ export type SyncStatus_Deserialize = {
 	 *  it signs in, and still when it is no longer a member (ADR 048).
 	 */
 	server_team?: string | null,
+	/**
+	 *  Something the user should know that the next round does not undo: where edits the
+	 *  team never got were kept when its space closed (ADR 055).
+	 */
+	notice?: string | null,
 };
 
 /**  What the sync settings show. */
@@ -4377,7 +4435,8 @@ export type SyncStatus_Serialize = {
 	pending: number,
 	/**
 	 *  The team the server runs, when this device's token belongs to one of its members
-	 *  (ADR 033). `None`: the app shows nothing of teams.
+	 *  (ADR 033). On the team connection it is the team whose space is open here; `None`:
+	 *  the app shows nothing of teams.
 	 */
 	team?: TeamInfo_Serialize,
 	/**
@@ -4385,6 +4444,11 @@ export type SyncStatus_Serialize = {
 	 *  it signs in, and still when it is no longer a member (ADR 048).
 	 */
 	server_team?: string,
+	/**
+	 *  Something the user should know that the next round does not undo: where edits the
+	 *  team never got were kept when its space closed (ADR 055).
+	 */
+	notice?: string,
 };
 
 export type Tag = Tag_Serialize | Tag_Deserialize;

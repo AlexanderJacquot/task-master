@@ -10,11 +10,11 @@ use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 
 use taskmaster_client::engine::{self, Engine, EngineError, Host, SyncAccount};
-use taskmaster_client::{Client, Files};
+use taskmaster_client::{Client, Files, Replica};
 use taskmaster_core::views::{ViewOptions, ViewRow};
 use taskmaster_core::{
-    ATTACHMENTS_DIR, Command, NewTag, NewTask, Snapshot, SpacesHistory, StatusCategory, Store,
-    Task, TaskChange, TeamInfo, VIEW_SPEC_VERSION, ViewScope, ViewSpec, now_ms,
+    ATTACHMENTS_DIR, Command, NewTag, NewTask, Snapshot, Space, SpacesHistory, StatusCategory,
+    Store, Task, TaskChange, TeamInfo, VIEW_SPEC_VERSION, ViewScope, ViewSpec,
 };
 
 uniffi::setup_scaffolding!();
@@ -439,9 +439,13 @@ struct Inner {
     history: Mutex<SpacesHistory>,
     /// The server's calendar events, as last fetched (ADR 014).
     calendar: Mutex<calendar::CalendarCache>,
+    /// Syncs the personal space, and signs in.
     engine: Engine,
-    /// Taken by the first [`Core::start`].
-    kicks: Mutex<Option<Receiver<engine::Kick>>>,
+    /// Syncs the team space (ADR 055). Both use the one account until phones have a team
+    /// page of their own.
+    team_engine: Engine,
+    /// The personal engine's and the team's, taken by the first [`Core::start`].
+    kicks: Mutex<Option<[Receiver<engine::Kick>; 2]>>,
     account: Mutex<Option<SyncAccount>>,
     listener: Mutex<Option<Arc<dyn Listener>>>,
 }
@@ -451,27 +455,64 @@ impl Inner {
         lock(&self.listener).clone()
     }
 
-    fn status(&self, s: engine::SyncStatus) -> SyncStatus {
+    fn personal(&self) -> Personal<'_> {
+        Personal(self)
+    }
+
+    fn on_team(&self) -> OnTeam<'_> {
+        OnTeam(self)
+    }
+
+    /// Both connections as the one the phone shows.
+    fn sync_status(&self) -> SyncStatus {
+        let mut s = self.engine.status(&self.personal());
+        let team = self.team_engine.status(&self.on_team());
+        s.syncing |= team.syncing;
+        s.pending = s.pending.saturating_add(team.pending);
+        // When one server is down both fail, saying the same.
+        s.last_error = (s.last_error).or_else(|| team.last_error.map(|e| format!("team: {e}")));
+        s.server_schema = s.server_schema.or(team.server_schema);
+        s.team = team.team;
         SyncStatus::new(s, self.app_schema)
+    }
+
+    fn announce_status(&self) {
+        if let Some(listener) = self.listener() {
+            listener.sync_changed(self.sync_status());
+        }
+    }
+
+    /// The account changed: the team's connection follows it.
+    fn account_changed(&self) -> AppResult<SyncStatus> {
+        self.team_engine.account_changed(&self.on_team())?;
+        self.team_engine.kick();
+        self.announce_status();
+        Ok(self.sync_status())
     }
 }
 
-impl Host for Inner {
-    fn store(&self) -> &Mutex<Store> {
-        &self.store
+/// The phone as its personal connection's engine sees it.
+struct Personal<'a>(&'a Inner);
+
+/// The phone as the team connection's engine sees it.
+struct OnTeam<'a>(&'a Inner);
+
+impl Host for Personal<'_> {
+    fn store(&self) -> &dyn Replica {
+        &self.0.store
     }
 
     fn account(&self) -> Option<SyncAccount> {
-        lock(&self.account).clone()
+        lock(&self.0.account).clone()
     }
 
     fn save_account(&self, account: Option<SyncAccount>) -> Result<(), String> {
-        let path = self.dir.join(ACCOUNT);
+        let path = self.0.dir.join(ACCOUNT);
         match &account {
             Some(a) => {
                 let json = serde_json::to_vec_pretty(a).map_err(|e| e.to_string())?;
                 // Written beside, then renamed: a crash never leaves half an account.
-                let tmp = self.dir.join(format!("{ACCOUNT}.tmp"));
+                let tmp = self.0.dir.join(format!("{ACCOUNT}.tmp"));
                 std::fs::write(&tmp, json).map_err(|e| e.to_string())?;
                 std::fs::rename(&tmp, &path).map_err(|e| e.to_string())?;
             }
@@ -481,7 +522,7 @@ impl Host for Inner {
                 Err(e) => return Err(e.to_string()),
             },
         }
-        *lock(&self.account) = account;
+        *lock(&self.0.account) = account;
         Ok(())
     }
 
@@ -489,20 +530,16 @@ impl Host for Inner {
         SYNC_MINUTES
     }
 
-    fn status_changed(&self, status: &engine::SyncStatus) {
-        if let Some(listener) = self.listener() {
-            listener.sync_changed(self.status(status.clone()));
-        }
+    fn status_changed(&self, _status: &engine::SyncStatus) {
+        self.0.announce_status();
     }
 
     fn backup_before_replace(&self, store: &mut Store) -> taskmaster_core::Result<()> {
-        let dir = self.dir.join(BACKUPS);
-        std::fs::create_dir_all(&dir)?;
-        store.backup_to(dir.join(format!("pre-replace-{}.sqlite", now_ms())))
+        store.backup_to(self.0.backup_path("pre-replace"))
     }
 
     fn device_name(&self) -> String {
-        self.device_name.clone()
+        self.0.device_name.clone()
     }
 
     /// Attachments are fetched when opened, not with every round.
@@ -510,22 +547,54 @@ impl Host for Inner {
         Files::OnDemand
     }
 
-    fn after_round(&self, client: &Client) -> Result<(), String> {
-        let team = self.sync_team(client);
-        self.refresh_calendar(client, false);
-        team
+    fn synced(&self, client: &Client) {
+        self.0.refresh_calendar(client, false);
+    }
+}
+
+impl Host for OnTeam<'_> {
+    fn space(&self) -> Space {
+        Space::Team
     }
 
-    fn team_only_round(&self, client: &Client) -> Result<(), String> {
-        self.team_round(client)
+    fn store(&self) -> &dyn Replica {
+        &self.0.team
     }
 
-    fn pending_elsewhere(&self) -> u32 {
-        self.team_pending()
+    fn account(&self) -> Option<SyncAccount> {
+        lock(&self.0.account).clone()
     }
 
-    fn team_cursor(&self) -> Option<i64> {
-        self.team_sync_cursor()
+    fn save_account(&self, _account: Option<SyncAccount>) -> Result<(), String> {
+        Err("the phone signs in to its team with its one account".into())
+    }
+
+    fn sync_minutes(&self) -> u32 {
+        SYNC_MINUTES
+    }
+
+    fn status_changed(&self, _status: &engine::SyncStatus) {
+        self.0.announce_status();
+    }
+
+    fn backup_before_replace(&self, _store: &mut Store) -> taskmaster_core::Result<()> {
+        Ok(())
+    }
+
+    fn device_name(&self) -> String {
+        self.0.device_name.clone()
+    }
+
+    fn files(&self) -> Files {
+        Files::OnDemand
+    }
+
+    fn open_team(&self, info: &TeamInfo) -> Result<(), String> {
+        self.0.open_team(info).map_err(|e| e.to_string())
+    }
+
+    fn close_team(&self) -> Result<Option<String>, String> {
+        self.0.close_team().map_err(|e| e.to_string())
     }
 }
 
@@ -651,6 +720,7 @@ impl Core {
         };
         let calendar = calendar::CalendarCache::load(&dir);
         let (engine, kicks) = Engine::new();
+        let (team_engine, team_kicks) = Engine::new();
         let inner = Arc::new_cyclic(|this| Inner {
             this: this.clone(),
             dir,
@@ -662,7 +732,8 @@ impl Core {
             history: Mutex::new(SpacesHistory::default()),
             calendar: Mutex::new(calendar),
             engine,
-            kicks: Mutex::new(Some(kicks)),
+            team_engine,
+            kicks: Mutex::new(Some([kicks, team_kicks])),
             account: Mutex::new(account),
             listener: Mutex::new(None),
         });
@@ -692,7 +763,7 @@ impl Core {
     /// Starts the background sync loops (a round after edits, when the server announces
     /// changes, and every few minutes). Call once after `open`; later calls do nothing.
     pub fn start(&self) -> AppResult<()> {
-        let Some(kicks) = lock(&self.inner.kicks).take() else {
+        let Some([kicks, team_kicks]) = lock(&self.inner.kicks).take() else {
             return Ok(());
         };
         let spawn = |name: &str, f: Box<dyn FnOnce() + Send>| {
@@ -703,17 +774,24 @@ impl Core {
                 .map_err(|e| AppError::internal(e.to_string()))
         };
         let inner = self.inner.clone();
-        spawn("sync", Box::new(move || inner.engine.run(&*inner, &kicks)))?;
+        spawn(
+            "sync",
+            Box::new(move || inner.engine.run(&inner.personal(), &kicks)),
+        )?;
         let inner = self.inner.clone();
-        spawn("sync-events", Box::new(move || inner.engine.watch(&*inner)))?;
+        spawn(
+            "sync-events",
+            Box::new(move || inner.engine.watch(&inner.personal())),
+        )?;
+        let inner = self.inner.clone();
+        spawn(
+            "team-sync",
+            Box::new(move || inner.team_engine.run(&inner.on_team(), &team_kicks)),
+        )?;
         let inner = self.inner.clone();
         spawn(
             "team-sync-events",
-            Box::new(move || {
-                inner
-                    .engine
-                    .watch_team(&*inner, || inner.team_sync_cursor());
-            }),
+            Box::new(move || inner.team_engine.watch(&inner.on_team())),
         )
     }
 
@@ -937,27 +1015,28 @@ impl Core {
     // Sync
 
     pub fn sync_status(&self) -> SyncStatus {
-        self.inner.status(self.inner.engine.status(&*self.inner))
+        self.inner.sync_status()
     }
 
     /// The status, after asking the server what it needs when that is not known yet
     /// (after a restart). Uses the network.
     pub fn sync_refresh(&self) -> SyncStatus {
-        self.inner.status(self.inner.engine.refresh(&*self.inner))
+        self.inner.engine.refresh(&self.inner.personal());
+        self.inner.sync_status()
     }
 
     /// Saves the server's address after asking it how it authenticates. Uses the network.
     pub fn sync_connect(&self, url: String) -> AppResult<SyncStatus> {
-        Ok(self
-            .inner
-            .status(self.inner.engine.connect(&*self.inner, &url)?))
+        self.inner.engine.connect(&self.inner.personal(), &url)?;
+        self.inner.account_changed()
     }
 
     /// Saves a token made on the server, after checking it. Uses the network.
     pub fn sync_set_token(&self, token: String) -> AppResult<SyncStatus> {
-        Ok(self
-            .inner
-            .status(self.inner.engine.set_token(&*self.inner, &token)?))
+        self.inner
+            .engine
+            .set_token(&self.inner.personal(), &token)?;
+        self.inner.account_changed()
     }
 
     /// Starts syncing. Uses the network.
@@ -966,29 +1045,29 @@ impl Core {
             JoinMode::Merge => engine::JoinMode::Merge,
             JoinMode::Replace => engine::JoinMode::Replace,
         };
-        Ok(self
-            .inner
-            .status(self.inner.engine.join(&*self.inner, mode)?))
+        self.inner.engine.join(&self.inner.personal(), mode)?;
+        self.inner.account_changed()
     }
 
-    /// Asks the background loop for a round soon (the app came to the front).
+    /// Asks the background loops for a round soon (the app came to the front).
     pub fn sync_kick(&self) {
         self.inner.engine.kick();
+        self.inner.team_engine.kick();
     }
 
     /// Syncs now and returns when done (pull to refresh, background refresh). Blocks on
     /// the network: never call it on the main thread.
     pub fn sync_now(&self) -> SyncStatus {
-        self.inner.status(self.inner.engine.sync_now(&*self.inner))
+        self.inner.engine.sync_now(&self.inner.personal());
+        self.inner.team_engine.sync_now(&self.inner.on_team());
+        self.inner.sync_status()
     }
 
-    /// Stops syncing and forgets the server. The phone's data stays.
+    /// Stops syncing and forgets the server. The phone's data stays; the team's copy goes.
     pub fn sync_disconnect(&self) -> AppResult<SyncStatus> {
-        self.inner.close_team();
+        self.inner.engine.disconnect(&self.inner.personal())?;
         self.inner.forget_calendar();
-        Ok(self
-            .inner
-            .status(self.inner.engine.disconnect(&*self.inner)?))
+        self.inner.account_changed()
     }
 }
 

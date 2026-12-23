@@ -308,7 +308,7 @@ impl Core {
     /// Fetches the events now (the day plan opened, pull to refresh). Uses the network:
     /// never call it on the main thread. Does nothing before the phone joined a server.
     pub fn refresh_calendar(&self) -> CalendarInfo {
-        let account = taskmaster_client::engine::Host::account(&*self.inner).filter(|a| a.joined);
+        let account = lock(&self.inner.account).clone().filter(|a| a.joined);
         if let Some(account) = account {
             let client = Client::new(&account.url, account.token);
             self.inner.refresh_calendar(&client, true);

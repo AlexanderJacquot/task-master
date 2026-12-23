@@ -2,21 +2,26 @@
 //! desktop's worker threads and the phone both drive an [`Engine`] and supply a [`Host`]
 //! for what differs between them (where the account is saved, how status reaches the UI).
 //!
+//! An engine is one connection: an account, and the one space it syncs (ADR 055). A shell
+//! runs two, for the personal space and for the team's. Neither knows of the other, so a
+//! server that is down, too old or refuses a token stops its own space only.
+//!
 //! A round runs about 2 seconds after local edits (several quick edits make one round),
 //! when the server announces new ops, when the shell kicks (focus, "Sync now"), at start
 //! and every N minutes. The app never waits on it: edits land in the local database first.
 
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use taskmaster_core::{
-    AuthMode, InvitePreview, MemberRole, Store, TeamInfo, now_ms, parse_invite_link,
+    AuthMode, InvitePreview, MemberRole, SCHEMA_VERSION, Space, Store, TeamInfo, now_ms,
+    parse_invite_link,
 };
 
-use crate::{Client, Files, SyncReport};
+use crate::{Client, Files, Replica, SyncReport};
 
 /// Most rounds one kick runs back to back (see `run_rounds`).
 const MAX_ROUNDS: u32 = 5;
@@ -28,8 +33,6 @@ const BOARD_SETTLE: Duration = Duration::from_millis(300);
 const FIRST: Duration = Duration::from_secs(5);
 /// Settings warn when this device's clock is further off than this.
 const CLOCK_WARNING_MS: i64 = 60_000;
-/// What errors of the team space's part of a round start with.
-pub const TEAM_ERROR: &str = "team: ";
 
 /// Why a round is asked for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -43,9 +46,8 @@ pub enum Kick {
 }
 
 impl Kick {
-    /// How long a round of the team space alone may wait for it; `None`: a whole round,
-    /// once things settle.
-    fn team_within(self) -> Option<Duration> {
+    /// How long a quiet round may wait for it; `None`: a full round, once things settle.
+    fn quiet_within(self) -> Option<Duration> {
         match self {
             Self::Round => None,
             Self::Board => Some(BOARD_SETTLE),
@@ -54,34 +56,34 @@ impl Kick {
     }
 }
 
-/// Collects kicks after `first` until a round is due. Returns whether it must be a whole
+/// Collects kicks after `first` until a round is due. Returns whether it must be a full
 /// round: one of the kicks asked for it.
 fn gather(first: Kick, kicks: &Receiver<Kick>) -> bool {
-    let mut whole = false;
+    let mut full = false;
     let mut settled: Option<Instant> = None;
-    let mut team: Option<Instant> = None;
+    let mut quiet: Option<Instant> = None;
     let mut kick = first;
     loop {
         let now = Instant::now();
-        match kick.team_within() {
+        match kick.quiet_within() {
             None => {
-                whole = true;
+                full = true;
                 settled = Some(now + SETTLE);
             }
-            Some(wait) => team = Some(team.map_or(now + wait, |due| due.min(now + wait))),
+            Some(wait) => quiet = Some(quiet.map_or(now + wait, |due| due.min(now + wait))),
         }
-        let due = match (settled, team) {
+        let due = match (settled, quiet) {
             (Some(a), Some(b)) => a.min(b),
             (a, b) => a.or(b).unwrap_or(now),
         };
         match kicks.recv_timeout(due.saturating_duration_since(Instant::now())) {
             Ok(next) => kick = next,
-            Err(_) => return whole,
+            Err(_) => return full,
         }
     }
 }
 
-/// The sync server this device syncs with (docs/server.md).
+/// A sync server a space of this device syncs with (docs/server.md).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SyncAccount {
     /// e.g. `https://tasks.example.org`.
@@ -126,13 +128,18 @@ pub struct SyncStatus {
     /// Local changes not on the server yet (counted up to 1000).
     pub pending: u32,
     /// The team the server runs, when this device's token belongs to one of its members
-    /// (ADR 033). `None`: the app shows nothing of teams.
+    /// (ADR 033). On the team connection it is the team whose space is open here; `None`:
+    /// the app shows nothing of teams.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub team: Option<TeamInfo>,
     /// The name of the team the server runs, whoever this device is there: known before
     /// it signs in, and still when it is no longer a member (ADR 048).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub server_team: Option<String>,
+    /// Something the user should know that the next round does not undo: where edits the
+    /// team never got were kept when its space closed (ADR 055).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notice: Option<String>,
     /// The server's database version when the last round failed because it differs from
     /// this device's (one of the two needs an update). Not sent to the desktop's UI.
     #[serde(skip)]
@@ -163,7 +170,7 @@ pub struct InviteOffer {
 /// What a team round ends with.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TeamRound {
-    Done,
+    Done(SyncReport),
     /// The server knows this token no more, or its user left the team: close the space.
     Left,
     /// This member became a viewer with edits the server will not take (ADR 048): the copy
@@ -171,30 +178,65 @@ pub enum TeamRound {
     Demoted(TeamInfo),
 }
 
-/// One round of the team space (`client` as for the personal one), and what the shell must
-/// do about its outcome. The error starts with [`TEAM_ERROR`].
+/// One sync of the open team space (`client` as for the personal one), and what must be
+/// done about its outcome.
 pub fn team_round(
     client: &Client,
-    store: &Mutex<Option<Store>>,
+    store: &dyn Replica,
     files: Files,
-) -> Result<TeamRound, String> {
+) -> Result<TeamRound, crate::Error> {
     let failed = match crate::sync_with(&client.team(), store, files) {
-        Ok(_) => return Ok(TeamRound::Done),
-        Err(crate::Error::Unauthorized(_)) => return Ok(TeamRound::Left),
+        Ok(report) => return Ok(TeamRound::Done(report)),
         Err(e) => e,
     };
-    // The role may have changed since this device last heard of it: ask.
-    if matches!(failed, crate::Error::Http(400, _))
-        && lock(store)
-            .as_ref()
-            .is_some_and(|s| s.unsent_edits().unwrap_or(false))
-        && let Ok(info) = client.info()
-        && let Some(team) = info.team
-        && (team.me.as_ref()).is_some_and(|me| me.role == MemberRole::Viewer)
-    {
-        return Ok(TeamRound::Demoted(team));
+    // What this member may do can have changed since this device last heard of it: ask.
+    match &failed {
+        // A refusal alone is not enough to delete the copy: a proxy in front of the server
+        // answers the same while its own sign-in is broken.
+        crate::Error::Unauthorized(_) => {
+            if (client.info()?.team).and_then(|t| t.me).is_none() {
+                return Ok(TeamRound::Left);
+            }
+        }
+        crate::Error::Http(400, _) if store.lock_store()?.unsent_edits().unwrap_or(false) => {
+            if let Ok(info) = client.info()
+                && let Some(team) = info.team
+                && (team.me.as_ref()).is_some_and(|me| me.role == MemberRole::Viewer)
+            {
+                return Ok(TeamRound::Demoted(team));
+            }
+        }
+        _ => {}
     }
-    Err(format!("{TEAM_ERROR}{failed}"))
+    Err(failed)
+}
+
+/// Why a round failed.
+struct Failed {
+    message: String,
+    /// The server's database version, when that is what differs.
+    schema: Option<u32>,
+}
+
+impl From<crate::Error> for Failed {
+    fn from(e: crate::Error) -> Self {
+        Self {
+            schema: match e {
+                crate::Error::Schema { server, .. } => server,
+                _ => None,
+            },
+            message: e.to_string(),
+        }
+    }
+}
+
+impl From<String> for Failed {
+    fn from(message: String) -> Self {
+        Self {
+            message,
+            schema: None,
+        }
+    }
 }
 
 /// A failed account step. `kind` is `invalid` (the user can fix it: wrong address, bad
@@ -251,13 +293,22 @@ impl From<taskmaster_core::Error> for EngineError {
 
 pub type EngineResult<T> = Result<T, EngineError>;
 
-/// What a shell supplies to the engine.
+/// What a shell supplies to the engine of one connection.
 pub trait Host {
-    fn store(&self) -> &Mutex<Store>;
+    /// The space this connection syncs.
+    fn space(&self) -> Space {
+        Space::Personal
+    }
+    /// That space's store; the team's may be closed.
+    fn store(&self) -> &dyn Replica;
     /// The saved account, if any.
     fn account(&self) -> Option<SyncAccount>;
     /// Saves (or forgets) the account durably.
     fn save_account(&self, account: Option<SyncAccount>) -> Result<(), String>;
+    /// A token this device already has for the server at `url`, from its other connection.
+    fn known_token(&self, _url: &str) -> Option<String> {
+        None
+    }
     /// Minutes between periodic rounds; 0 turns them off.
     fn sync_minutes(&self) -> u32;
     /// Called when a round starts and ends, and when the account changes.
@@ -270,28 +321,18 @@ pub trait Host {
     fn files(&self) -> Files {
         Files::All
     }
-    /// Runs after each successful round of the personal space, with its client: the
-    /// desktop syncs the team space here (ADR 033). An error shows as the round's.
-    fn after_round(&self, _client: &Client) -> Result<(), String> {
-        Ok(())
+    /// Runs after each successful round, with its client.
+    fn synced(&self, _client: &Client) {}
+    /// Team connection: opens this device's copy of the team space as the member `info`
+    /// names, or keeps what the server now says of them when it is open already.
+    fn open_team(&self, _info: &TeamInfo) -> Result<(), String> {
+        Err("this connection has no team space".into())
     }
-    /// Runs a round of the team space alone (ADR 043: board edits and team announcements).
-    /// Errors should start with [`TEAM_ERROR`] so a later successful team round clears them.
-    fn team_only_round(&self, _client: &Client) -> Result<(), String> {
-        Ok(())
-    }
-    /// Local changes not on the server yet in spaces other than [`Host::store`].
-    fn pending_elsewhere(&self) -> u32 {
-        0
-    }
-    /// Of those, the ones never sent ([`Store::unsent`]): not those waiting for rows the
-    /// server lacks, which another round right away would not place either.
-    fn unsent_elsewhere(&self) -> u32 {
-        self.pending_elsewhere()
-    }
-    /// The team space's sync cursor when a team space is open.
-    fn team_cursor(&self) -> Option<i64> {
-        None
+    /// Team connection: closes the space and deletes this device's copy. One with edits the
+    /// server never got is first saved, and where is returned; when that fails, the copy
+    /// stays and so does the error.
+    fn close_team(&self) -> Result<Option<String>, String> {
+        Ok(None)
     }
 }
 
@@ -301,8 +342,6 @@ struct Run {
     /// The newest head the server announced since the current round started. One newer
     /// than what that round pulled makes it run again.
     announced: i64,
-    /// The newest head announced for the team space since the current round started.
-    announced_team: i64,
     last_sync_at: Option<i64>,
     last_error: Option<String>,
     last_report: Option<SyncReport>,
@@ -311,10 +350,11 @@ struct Run {
     server_schema: Option<u32>,
     team: Option<TeamInfo>,
     server_team: Option<String>,
+    notice: Option<String>,
 }
 
-/// Sync state of one device: what the last round did, and the locks that order rounds
-/// and account changes.
+/// Sync state of one connection: what the last round did, and the locks that order its
+/// rounds and account changes.
 pub struct Engine {
     run: Mutex<Run>,
     /// Serializes account changes with network rounds and their cursor updates.
@@ -322,25 +362,38 @@ pub struct Engine {
     kick: Sender<Kick>,
     /// Bumped when the account changes, so the event watcher reconnects.
     generation: AtomicU64,
+    /// Someone is asking the server what it needs ([`Engine::start_refresh`]).
+    asking: AtomicBool,
 }
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-fn client_for(account: &SyncAccount) -> Client {
-    Client::new(&account.url, account.token.clone())
+/// The client of `host`'s connection: a token only ever goes to the server it came from.
+fn client_for(host: &(impl Host + ?Sized), account: &SyncAccount) -> Client {
+    let client = Client::new(&account.url, account.token.clone());
+    match host.space() {
+        Space::Personal => client,
+        Space::Team => client.team(),
+    }
 }
 
+/// Local changes not on the server yet; none while the space is closed.
 fn pending(host: &impl Host) -> u32 {
-    pending_personal(host).saturating_add(host.pending_elsewhere())
-}
-
-fn pending_personal(host: &impl Host) -> u32 {
-    lock(host.store())
+    let Ok(store) = host.store().lock_store() else {
+        return 0;
+    };
+    store
         .outbox(1000)
         .map(|p| u32::try_from(p.ops.len()).unwrap_or(u32::MAX))
         .unwrap_or(0)
+}
+
+/// How far the space has pulled; `None` while it is closed.
+fn cursor(host: &impl Host) -> Option<i64> {
+    let store = host.store().lock_store().ok()?;
+    Some(store.sync_cursor().unwrap_or(0))
 }
 
 /// `https://host` from what was typed: scheme added when missing, trailing slash dropped.
@@ -373,6 +426,7 @@ impl Engine {
                 round: Mutex::new(()),
                 kick,
                 generation: AtomicU64::new(0),
+                asking: AtomicBool::new(false),
             },
             kicks,
         )
@@ -388,11 +442,6 @@ impl Engine {
         let _ = self.kick.send(Kick::Round);
     }
 
-    /// Asks for a fast team-space round for board edits (ADR 043).
-    pub fn kick_board(&self) {
-        let _ = self.kick.send(Kick::Board);
-    }
-
     /// A committed batch: sync it, unless it came from a round in progress (the round
     /// pushes its own repairs, and its pulls are not new local work).
     pub fn local_change(&self) {
@@ -401,26 +450,23 @@ impl Engine {
         }
     }
 
-    /// A committed batch on the team space: board edits go sooner (ADR 043).
-    pub fn team_change(&self, board: bool) {
+    /// A committed batch of a team board's edits: they go sooner (ADR 043).
+    pub fn board_change(&self) {
         if !lock(&self.run).syncing {
-            let _ = self
-                .kick
-                .send(if board { Kick::Board } else { Kick::Round });
+            let _ = self.kick.send(Kick::Board);
         }
     }
 
-    /// The server's newest op in a space. During a round it is only noted: the round looks
+    /// The space's newest op on the server. During a round it is only noted: the round looks
     /// again when it ends. `connected`: the stream just started, after an outage perhaps, so
     /// what was edited meanwhile goes now.
-    fn announce_head(&self, team: bool, head: i64, cursor: i64, connected: bool) {
-        let kick = if team { Kick::TeamHead } else { Kick::Round };
+    fn announce_head(&self, space: Space, head: i64, cursor: i64, connected: bool) {
+        let kick = match space {
+            Space::Personal => Kick::Round,
+            Space::Team => Kick::TeamHead,
+        };
         let mut run = lock(&self.run);
-        if team {
-            run.announced_team = run.announced_team.max(head);
-        } else {
-            run.announced = run.announced.max(head);
-        }
+        run.announced = run.announced.max(head);
         if (connected || head > cursor) && !run.syncing {
             let _ = self.kick.send(kick);
         }
@@ -452,11 +498,12 @@ impl Engine {
             pending,
             team: run.team.clone(),
             server_team: run.server_team.clone(),
+            notice: run.notice.clone(),
             server_schema: run.server_schema,
         }
     }
 
-    /// The team this device's token belongs to on the server, for the status (ADR 033).
+    /// The team whose saved copy the shell opened at start, before any server was reached.
     pub fn set_team(&self, team: Option<TeamInfo>) {
         lock(&self.run).team = team;
     }
@@ -472,11 +519,64 @@ impl Engine {
         Ok(())
     }
 
-    /// Checks the saved credentials against the server and records whether it is empty.
-    fn probe(&self, account: &SyncAccount) -> EngineResult<()> {
-        let page = client_for(account).pull(0, 1)?;
-        lock(&self.run).server_empty = Some(page.head == 0);
+    /// Checks credentials against the server, in the connection's own space: the team's never
+    /// asks for a personal space, which the server would then make.
+    fn probe(&self, host: &impl Host, account: &SyncAccount) -> EngineResult<()> {
+        let client = client_for(host, account);
+        let page = client.pull(0, 1)?;
+        if host.space() == Space::Personal {
+            // Whether the server runs a team this token is on, to offer opening it.
+            let team = client.info().ok().and_then(|info| info.team);
+            let mut run = lock(&self.run);
+            run.server_empty = Some(page.head == 0);
+            if let Some(team) = team {
+                run.server_team = Some(team.name.clone());
+                run.team = team.me.is_some().then_some(team);
+            }
+        }
         Ok(())
+    }
+
+    /// Saves an account whose token the server took. A team's syncs from there: this device
+    /// has nothing of its own to merge into it (ADR 055).
+    fn save_signed_in(&self, host: &impl Host, mut account: SyncAccount) -> EngineResult<()> {
+        let team = host.space() == Space::Team;
+        account.joined |= team;
+        self.save(host, Some(account))?;
+        if team {
+            self.kick();
+        }
+        Ok(())
+    }
+
+    /// Lets go of what ties this device's copy to its server: the sync position of the
+    /// personal space, the whole copy of the team's.
+    fn forget_copy(&self, host: &impl Host) -> EngineResult<Option<String>> {
+        match host.space() {
+            Space::Personal => {
+                host.store().lock_store()?.restart_sync()?;
+                Ok(None)
+            }
+            Space::Team => self
+                .part(
+                    host,
+                    "Changes this device had not sent to the team were kept",
+                )
+                .map_err(EngineError::internal),
+        }
+    }
+
+    /// Closes the team space here. When it held edits the server never got, returns what to
+    /// tell the user (also kept as the status's notice): `why`, and where their copy is.
+    fn part(&self, host: &impl Host, why: &str) -> Result<Option<String>, String> {
+        let kept = host.close_team()?;
+        let mut run = lock(&self.run);
+        run.team = None;
+        let notice = kept.map(|path| format!("{why}: a copy with them is in {path}"));
+        if notice.is_some() {
+            run.notice.clone_from(&notice);
+        }
+        Ok(notice)
     }
 
     /// Runs rounds until one ends with nothing left to push (edits made during a round
@@ -489,9 +589,9 @@ impl Engine {
         self.status(host)
     }
 
-    fn run_rounds(&self, host: &impl Host, mut whole: bool) {
+    fn run_rounds(&self, host: &impl Host, mut full: bool) {
         // Rounds settle in one or two; the bound keeps a host whose changes never leave
-        // (a phone's team ops waiting on a teammate's rows) from syncing in a loop.
+        // (team ops waiting on a teammate's rows) from syncing in a loop.
         for _ in 0..MAX_ROUNDS {
             let _round = lock(&self.round);
             let Some(account) = host.account().filter(|a| a.joined) else {
@@ -500,92 +600,153 @@ impl Engine {
             {
                 let mut run = lock(&self.run);
                 run.syncing = true;
-                run.announced_team = 0;
-                if whole {
-                    run.announced = 0;
-                }
+                run.announced = 0;
             }
-            if whole {
+            // A teammate's edit or one for them is small and comes often: its quiet round
+            // shows no progress, and says something only when it fails or works again.
+            if full {
                 self.announce(host);
             }
-            let client = client_for(&account);
-            let done = if whole {
-                let result = crate::sync_with(&client, host.store(), host.files());
-                let after = match &result {
-                    Ok(_) => host.after_round(&client),
-                    Err(_) => Ok(()),
-                };
+            let result = self.round(host, &account, full);
+            let (done, tell) = {
                 let mut run = lock(&self.run);
                 run.syncing = false;
                 match result {
                     Ok(report) => {
-                        run.last_sync_at = Some(now_ms());
-                        run.last_error = after.err();
+                        let failed_before = run.last_error.take().is_some();
                         run.server_schema = None;
-                        run.last_report = Some(report);
-                        run.last_error.is_none()
-                    }
-                    Err(e) => {
-                        if let crate::Error::Schema {
-                            server: Some(server),
-                            ..
-                        } = e
-                        {
-                            run.server_schema = Some(server);
+                        run.last_sync_at = Some(now_ms());
+                        if full {
+                            run.last_report = report;
                         }
-                        run.last_error = Some(e.to_string());
-                        false
-                    }
-                }
-            } else {
-                // A teammate's edit or one for them: small and often, so it shows no
-                // progress, and says something only when it fails.
-                let team = host.team_only_round(&client);
-                let mut run = lock(&self.run);
-                run.syncing = false;
-                match team {
-                    Ok(()) => {
-                        // What an earlier one failed with; a whole round's error stays.
-                        run.last_error.take_if(|e| e.starts_with(TEAM_ERROR));
-                        true
+                        (true, full || failed_before)
                     }
                     Err(e) => {
-                        run.last_error = Some(e);
-                        false
+                        run.server_schema = e.schema;
+                        run.last_error = Some(e.message);
+                        (false, true)
                     }
                 }
             };
-            if whole || !done {
+            if tell {
                 self.announce(host);
             }
-            if !done {
+            if !done || !self.left(host) {
                 break;
             }
-            let (personal_left, team_left) = self.left(host);
-            if !personal_left && !team_left {
-                break;
-            }
-            whole = personal_left;
+            full = full && host.space() == Space::Personal;
         }
     }
 
-    /// What a round that ended left to do: local changes made during it, or announced ops
-    /// it pulled too early for. (The personal space's, the team's.)
-    fn left(&self, host: &impl Host) -> (bool, bool) {
-        let personal_cursor = lock(host.store()).sync_cursor().unwrap_or(i64::MAX);
-        let team_cursor = host.team_cursor();
-        let (announced, announced_team) = {
-            let run = lock(&self.run);
-            (run.announced, run.announced_team)
+    /// One round of the connection's space, under the round lock. `None`: there was nothing
+    /// to sync (the server has no team for this token).
+    fn round(
+        &self,
+        host: &impl Host,
+        account: &SyncAccount,
+        full: bool,
+    ) -> Result<Option<SyncReport>, Failed> {
+        let client = client_for(host, account);
+        let report = match host.space() {
+            Space::Personal => Some(crate::sync_with(&client, host.store(), host.files())?),
+            Space::Team => self.team_round(host, &client, account.token.is_some(), full)?,
         };
-        let unsent = lock(host.store())
-            .unsent(1)
-            .map(|p| !p.ops.is_empty())
-            .unwrap_or(false);
-        let personal = unsent || announced > personal_cursor;
-        let team = host.unsent_elsewhere() > 0
-            || team_cursor.is_some_and(|cursor| announced_team > cursor);
-        (personal, team)
+        host.synced(&client);
+        Ok(report)
+    }
+
+    /// Reads what the server says of the team and this member (not in quiet rounds, once the
+    /// space is open), opens or closes the space accordingly, and syncs it.
+    fn team_round(
+        &self,
+        host: &impl Host,
+        client: &Client,
+        signed_in: bool,
+        full: bool,
+    ) -> Result<Option<SyncReport>, Failed> {
+        let open = cursor(host).is_some();
+        if !signed_in {
+            // Without a token the server cannot say who this is, which must not pass for "no
+            // longer on the team": the keychain may only be locked.
+            return if open {
+                Err("this device's token for the team's server is missing"
+                    .to_owned()
+                    .into())
+            } else {
+                Ok(None)
+            };
+        }
+        if full || !open {
+            let info = client.info()?;
+            if !self.follow_team(host, info.team.as_ref())? {
+                return Ok(None);
+            }
+        }
+        match team_round(client, host.store(), host.files())? {
+            TeamRound::Done(report) => Ok(Some(report)),
+            TeamRound::Left => self.left_team(host).map(|()| None),
+            TeamRound::Demoted(info) => {
+                let kept = self.part(
+                    host,
+                    "You are now a viewer, so changes this device had not sent yet were left out",
+                )?;
+                self.enter(host, &info)?;
+                team_round(client, host.store(), host.files())?;
+                Err(kept.unwrap_or_else(|| "you are now a viewer".into()).into())
+            }
+        }
+    }
+
+    /// Opens the team space when the server runs one this device's token is a member of, and
+    /// closes it when it does not (ADR 033). Returns whether there is a team to sync.
+    fn follow_team(&self, host: &impl Host, team: Option<&TeamInfo>) -> Result<bool, Failed> {
+        lock(&self.run).server_team = team.map(|t| t.name.clone());
+        let Some((info, me)) = team.and_then(|t| Some((t, t.me.as_ref()?))) else {
+            self.left_team(host)?;
+            return Ok(false);
+        };
+        let author =
+            (host.store().lock_store().ok()).map(|store| store.author() == Some(me.id.as_str()));
+        if author == Some(false) {
+            // Another member's token now: their copy is not this one's.
+            self.part(host, "Changes the member before you had not sent were kept")?;
+        }
+        self.enter(host, info)?;
+        Ok(true)
+    }
+
+    fn enter(&self, host: &impl Host, info: &TeamInfo) -> Result<(), Failed> {
+        // Known before the shell tells its UI to read the space, which asks for the status.
+        let before = lock(&self.run).team.replace(info.clone());
+        host.open_team(info).map_err(|e| {
+            lock(&self.run).team = before;
+            format!("cannot open the team space: {e}")
+        })?;
+        Ok(())
+    }
+
+    /// The server says this device is on its team no more. Fails when that left something to
+    /// tell, so it shows as what the round ended with.
+    fn left_team(&self, host: &impl Host) -> Result<(), Failed> {
+        let kept = self.part(
+            host,
+            "You are no longer on the team, and changes this device had not sent yet were \
+             left out",
+        )?;
+        lock(&self.run).last_sync_at = Some(now_ms());
+        kept.map_or(Ok(()), |notice| Err(notice.into()))
+    }
+
+    /// Whether a round that ended left something to do: local changes made during it, or
+    /// announced ops it pulled too early for.
+    fn left(&self, host: &impl Host) -> bool {
+        let Ok(store) = host.store().lock_store() else {
+            return false;
+        };
+        let unsent = store.unsent(1).is_ok_and(|p| !p.ops.is_empty());
+        let cursor = store.sync_cursor().unwrap_or(i64::MAX);
+        drop(store);
+        unsent || lock(&self.run).announced > cursor
     }
 
     /// The background loop: waits for a kick or the cycle, then syncs. Returns when the
@@ -593,7 +754,7 @@ impl Engine {
     pub fn run(&self, host: &impl Host, kicks: &Receiver<Kick>) {
         let mut wait = FIRST;
         loop {
-            let whole = match kicks.recv_timeout(wait) {
+            let full = match kicks.recv_timeout(wait) {
                 Ok(first) => gather(first, kicks),
                 Err(RecvTimeoutError::Timeout) => true,
                 Err(RecvTimeoutError::Disconnected) => return,
@@ -603,63 +764,34 @@ impl Engine {
                 0 => Duration::from_secs(365 * 24 * 3600),
                 m => Duration::from_secs(60 * u64::from(m)),
             };
-            self.run_rounds(host, whole);
+            self.run_rounds(host, full);
         }
     }
 
-    /// Follows the server's event stream and kicks a round when it has ops this device
-    /// has not pulled. Reconnects with a growing pause after failures. Never returns.
+    /// Follows the space's event stream while there is one to follow (a team space that is
+    /// open), and kicks a round when it has ops this device has not pulled. Reconnects with a
+    /// growing pause after failures. Never returns.
     pub fn watch(&self, host: &impl Host) {
-        let mut pause = Duration::from_secs(5);
-        loop {
-            let Some(account) = host.account().filter(|a| a.joined) else {
-                std::thread::sleep(Duration::from_secs(5));
-                continue;
-            };
-            let generation = self.generation.load(Ordering::SeqCst);
-            let mut connected = true;
-            let result = client_for(&account).watch(|head| {
-                if self.generation.load(Ordering::SeqCst) != generation {
-                    return false;
-                }
-                let cursor = lock(host.store()).sync_cursor().unwrap_or(0);
-                self.announce_head(false, head, cursor, std::mem::take(&mut connected));
-                true
-            });
-            match result {
-                Ok(()) => pause = Duration::from_secs(5),
-                Err(_) => {
-                    std::thread::sleep(pause);
-                    pause = (pause * 2).min(Duration::from_secs(60));
-                }
-            }
-        }
-    }
-
-    /// Follows the team space's event stream (ADR 033) while `cursor` returns the team
-    /// space's sync cursor (`None`: no team space open), like [`Engine::watch`] for the
-    /// personal space. Never returns.
-    pub fn watch_team(&self, host: &impl Host, cursor: impl Fn() -> Option<i64>) {
         let mut pause = Duration::from_secs(5);
         loop {
             let Some(account) = host
                 .account()
-                .filter(|a| a.joined)
-                .filter(|_| cursor().is_some())
+                .filter(|a| a.joined && cursor(host).is_some())
             else {
                 std::thread::sleep(Duration::from_secs(5));
                 continue;
             };
             let generation = self.generation.load(Ordering::SeqCst);
             let mut connected = true;
-            let result = client_for(&account).team().watch(|head| {
+            let result = client_for(host, &account).watch(|head| {
                 if self.generation.load(Ordering::SeqCst) != generation {
                     return false;
                 }
-                let Some(cursor) = cursor() else {
+                let Some(cursor) = cursor(host) else {
                     return false;
                 };
-                self.announce_head(true, head, cursor, std::mem::take(&mut connected));
+                let connected = std::mem::take(&mut connected);
+                self.announce_head(host.space(), head, cursor, connected);
                 true
             });
             match result {
@@ -670,6 +802,15 @@ impl Engine {
                 }
             }
         }
+    }
+
+    /// For a caller that must not wait on the network: whether it should have
+    /// [`Engine::refresh`] run elsewhere. True once until that ends, so a server that is down
+    /// does not collect threads asking it.
+    pub fn start_refresh(&self, host: &impl Host) -> bool {
+        host.account().is_some()
+            && lock(&self.run).auth.is_none()
+            && !self.asking.swap(true, Ordering::SeqCst)
     }
 
     /// The status, after asking the server what it needs when that is not known yet
@@ -679,37 +820,43 @@ impl Engine {
         if let Some(account) = host.account()
             && lock(&self.run).auth.is_none()
         {
-            match client_for(&account).info() {
+            match client_for(host, &account).info() {
                 Ok(info) => {
+                    let open = account.token.is_some() || info.auth == AuthMode::None;
                     {
                         let mut run = lock(&self.run);
                         run.auth = Some(info.auth);
                         run.server_team = info.team.map(|t| t.name);
                     }
-                    if let Err(e) = self.probe(&account) {
+                    if open && let Err(e) = self.probe(host, &account) {
                         lock(&self.run).last_error = Some(e.message);
                     }
                 }
                 Err(e) => lock(&self.run).last_error = Some(e.to_string()),
             }
         }
+        self.asking.store(false, Ordering::SeqCst);
         self.status(host)
     }
 
     /// Saves the server address after reading its `/info` (what it needs to connect). A
-    /// server that needs no auth is checked right away.
+    /// server that needs no auth, or one this device has a token for already, is checked
+    /// right away.
     pub fn connect(&self, host: &impl Host, url: &str) -> EngineResult<SyncStatus> {
         let _round = lock(&self.round);
         let url = normalize_url(url).map_err(EngineError::invalid)?;
         let info = Client::new(&url, None).info()?;
+        if host.space() == Space::Team && info.team.is_none() {
+            return Err(EngineError::invalid(
+                "this server runs no team: a server of your own goes in Settings → Sync",
+            ));
+        }
         let previous = host.account();
-        let account = SyncAccount {
-            // Same server: keep the token and the join choice.
-            token: previous
-                .as_ref()
-                .filter(|p| p.url == url)
-                .and_then(|p| p.token.clone()),
-            joined: previous.as_ref().is_some_and(|p| p.url == url && p.joined),
+        // Same server: keep the token and the join choice.
+        let same = previous.as_ref().filter(|p| p.url == url);
+        let mut account = SyncAccount {
+            token: same.and_then(|p| p.token.clone()),
+            joined: same.is_some_and(|p| p.joined),
             device_name: previous
                 .as_ref()
                 .map(|p| p.device_name.clone())
@@ -717,18 +864,29 @@ impl Engine {
                 .unwrap_or_else(|| host.device_name()),
             url,
         };
+        let moved = same.is_none();
         *lock(&self.run) = Run {
             auth: Some(info.auth),
             server_team: info.team.map(|t| t.name),
             ..Run::default()
         };
-        if info.auth == AuthMode::None || account.token.is_some() {
-            self.probe(&account)?;
+        if account.token.is_some() || info.auth == AuthMode::None {
+            self.probe(host, &account)?;
+        } else if let Some(token) = host.known_token(&account.url) {
+            // The other connection's: a refusal here only means signing in as usual.
+            account.token = Some(token);
+            if self.probe(host, &account).is_err() {
+                account.token = None;
+            }
         }
-        if previous.as_ref().is_none_or(|p| p.url != account.url) {
-            lock(host.store()).restart_sync()?;
+        if moved {
+            self.forget_copy(host)?;
         }
-        self.save(host, Some(account))?;
+        if account.token.is_some() {
+            self.save_signed_in(host, account)?;
+        } else {
+            self.save(host, Some(account))?;
+        }
         self.announce(host);
         Ok(self.status(host))
     }
@@ -744,8 +902,8 @@ impl Engine {
             return Err(EngineError::invalid("paste the token"));
         }
         account.token = Some(token);
-        self.probe(&account)?;
-        self.save(host, Some(account))?;
+        self.probe(host, &account)?;
+        self.save_signed_in(host, account)?;
         self.announce(host);
         Ok(self.status(host))
     }
@@ -755,7 +913,7 @@ impl Engine {
     fn open_invite(&self, host: &impl Host, link: &str) -> EngineResult<(Client, InvitePreview)> {
         if host.account().is_some_and(|a| a.joined) {
             return Err(EngineError::invalid(
-                "this device already syncs with a server: disconnect it first",
+                "this device is set up with a team already: leave it or disconnect it first",
             ));
         }
         let (server, token) = parse_invite_link(link).ok_or_else(|| {
@@ -768,12 +926,10 @@ impl Engine {
         if info.team.is_none() {
             return Err(EngineError::invalid("this server runs no team"));
         }
-        let schema = lock(host.store()).schema_version()?;
-        if info.schema_version != schema {
+        if info.schema_version != SCHEMA_VERSION {
+            let behind = crate::behind(&server, SCHEMA_VERSION, info.schema_version);
             return Err(EngineError::invalid(format!(
-                "this app is at database version {schema} and the server at {}; update the \
-                 older one first, the invite keeps working",
-                info.schema_version
+                "{behind}. The invite keeps working"
             )));
         }
         let client = Client::new(&server, Some(token));
@@ -792,8 +948,8 @@ impl Engine {
     }
 
     /// Joins a team with an invite link (ADR 048): the server makes this device's token,
-    /// kept with the server's address as if both had been typed. How the device starts
-    /// (merge or replace) is then chosen as for any server ([`Engine::join`]).
+    /// kept with the server's address as if both had been typed, and the team space syncs.
+    /// Nothing of the personal space is touched or sent there.
     pub fn join_team(
         &self,
         host: &impl Host,
@@ -807,7 +963,7 @@ impl Engine {
             "" => host.device_name(),
             name => name.to_owned(),
         };
-        lock(host.store()).restart_sync()?;
+        let notice = self.forget_copy(host)?;
         let issued = client.join_team(&device_name).map_err(invite_error)?;
         let account = SyncAccount {
             url: client.base_url().to_owned(),
@@ -818,13 +974,10 @@ impl Engine {
         *lock(&self.run) = Run {
             auth: Some(AuthMode::Token),
             server_team: Some(invite.team),
+            notice,
             ..Run::default()
         };
-        self.save(host, Some(account.clone()))?;
-        // Only says whether the server holds something of theirs: signed in either way.
-        if let Err(e) = self.probe(&account) {
-            lock(&self.run).last_error = Some(e.message);
-        }
+        self.save_signed_in(host, account)?;
         self.announce(host);
         Ok(self.status(host))
     }
@@ -859,25 +1012,28 @@ impl Engine {
         })?;
         let issued = Client::new(url, None).oidc_exchange(id_token, &account.device_name)?;
         account.token = Some(issued.token);
-        self.probe(&account)?;
-        self.save(host, Some(account))?;
+        self.probe(host, &account)?;
+        self.save_signed_in(host, account)?;
         self.announce(host);
         Ok(self.status(host))
     }
 
-    /// Starts syncing. `Replace` first backs up this device's data, then empties it so
+    /// Starts syncing the personal space. `Replace` first backs up this device's data, then empties it so
     /// the server's data comes in alone.
     pub fn join(&self, host: &impl Host, mode: JoinMode) -> EngineResult<SyncStatus> {
         let _round = lock(&self.round);
+        if host.space() == Space::Team {
+            return Err(EngineError::invalid("a team has nothing to merge"));
+        }
         let mut account = host
             .account()
             .ok_or_else(|| EngineError::invalid("connect to a server first"))?;
         if lock(&self.run).auth != Some(AuthMode::None) && account.token.is_none() {
             return Err(EngineError::invalid("sign in or paste a token first"));
         }
-        self.probe(&account)?;
+        self.probe(host, &account)?;
         if mode == JoinMode::Replace {
-            let mut store = lock(host.store());
+            let mut store = host.store().lock_store()?;
             host.backup_before_replace(&mut store)?;
             store.clear_for_replace()?;
         }
@@ -888,15 +1044,37 @@ impl Engine {
         Ok(self.status(host))
     }
 
-    /// Stops syncing and forgets the server and its token. Local data stays; joining
-    /// again later sends everything again (the server ignores what it has).
+    /// Stops syncing and forgets the server and its token. The personal space's data stays:
+    /// joining again later sends everything again (the server ignores what it has). The
+    /// team's copy goes, once what the server never got is kept.
     pub fn disconnect(&self, host: &impl Host) -> EngineResult<SyncStatus> {
+        // Held throughout: a round in between would open the team space again.
         let _round = lock(&self.round);
+        let notice = self.forget_copy(host)?;
         self.save(host, None)?;
-        lock(host.store()).restart_sync()?;
-        *lock(&self.run) = Run::default();
+        *lock(&self.run) = Run {
+            notice,
+            ..Run::default()
+        };
         self.announce(host);
         Ok(self.status(host))
+    }
+
+    /// For a shell that feeds this connection from another one's account (the phone): that
+    /// account changed. What was known of the server goes, and the event stream reconnects;
+    /// without an account, so does the space's copy.
+    pub fn account_changed(&self, host: &impl Host) -> EngineResult<()> {
+        let _round = lock(&self.round);
+        self.generation.fetch_add(1, Ordering::SeqCst);
+        let gone = host.account().is_none();
+        let notice = if gone { self.forget_copy(host)? } else { None };
+        let mut run = lock(&self.run);
+        *run = Run {
+            team: run.team.take().filter(|_| !gone),
+            notice,
+            ..Run::default()
+        };
+        Ok(())
     }
 
     /// Makes sure an attachment's content is on this device before it is opened. False
@@ -907,7 +1085,7 @@ impl Engine {
             .filter(|a| a.joined)
             .ok_or_else(|| EngineError::invalid("join a sync server first"))?;
         Ok(crate::fetch_file(
-            &client_for(&account),
+            &client_for(host, &account),
             host.store(),
             hash,
         )?)
@@ -915,17 +1093,18 @@ impl Engine {
 
     /// One round the caller waits on and whose failure it handles itself; the status is
     /// left alone. Fails before the device has joined.
-    pub fn sync_blocking(&self, host: &impl Host) -> EngineResult<SyncReport> {
+    pub fn sync_blocking(&self, host: &impl Host) -> EngineResult<()> {
         let _round = lock(&self.round);
         let account = host
             .account()
             .filter(|a| a.joined)
             .ok_or_else(|| EngineError::invalid("join a sync server first"))?;
-        Ok(crate::sync_with(
-            &client_for(&account),
-            host.store(),
-            host.files(),
-        )?)
+        match self.round(host, &account, true) {
+            Ok(_) => Ok(()),
+            // The user can do something about it: update one side.
+            Err(e) if e.schema.is_some() => Err(EngineError::invalid(e.message)),
+            Err(e) => Err(EngineError::internal(e.message)),
+        }
     }
 }
 
@@ -967,55 +1146,55 @@ mod tests {
             std::thread::sleep(Duration::from_secs(10));
         });
         let start = Instant::now();
-        let whole = gather(first, &rx);
-        (start.elapsed(), whole)
+        let full = gather(first, &rx);
+        (start.elapsed(), full)
     }
 
     #[test]
     fn a_teammates_edit_is_pulled_at_once() {
-        let (took, whole) = gathered(Kick::TeamHead, &[]);
-        assert!(took < Duration::from_millis(100) && !whole, "{took:?}");
+        let (took, full) = gathered(Kick::TeamHead, &[]);
+        assert!(took < Duration::from_millis(100) && !full, "{took:?}");
     }
 
     #[test]
     fn board_edits_go_soon_however_long_they_go_on() {
         let drawing = [(100, Kick::Board); 20];
-        let (took, whole) = gathered(Kick::Board, &drawing);
+        let (took, full) = gathered(Kick::Board, &drawing);
         assert!(
             took >= BOARD_SETTLE && took < Duration::from_secs(1),
             "{took:?}"
         );
-        assert!(!whole, "the personal space has nothing to do");
-        let (took, whole) = gathered(Kick::Board, &[(50, Kick::TeamHead)]);
-        assert!(took < BOARD_SETTLE && !whole, "{took:?}");
+        assert!(!full, "it stays quiet");
+        let (took, full) = gathered(Kick::Board, &[(50, Kick::TeamHead)]);
+        assert!(took < BOARD_SETTLE && !full, "{took:?}");
     }
 
     #[test]
     fn other_edits_settle_first() {
-        let (took, whole) = gathered(Kick::Round, &[(500, Kick::Round)]);
+        let (took, full) = gathered(Kick::Round, &[(500, Kick::Round)]);
         assert!(
-            took >= SETTLE + Duration::from_millis(500) && whole,
+            took >= SETTLE + Duration::from_millis(500) && full,
             "{took:?}"
         );
-        let (took, whole) = gathered(Kick::Round, &[(100, Kick::Board)]);
-        assert!(took < Duration::from_secs(1) && whole, "{took:?}");
+        let (took, full) = gathered(Kick::Round, &[(100, Kick::Board)]);
+        assert!(took < Duration::from_secs(1) && full, "{took:?}");
     }
 
     #[test]
     fn an_announcement_during_a_round_is_kept_for_its_end() {
         let (sync, kicks) = Engine::new();
         lock(&sync.run).syncing = true;
-        sync.announce_head(true, 12, 10, false);
+        sync.announce_head(Space::Team, 12, 10, false);
         assert!(kicks.try_recv().is_err(), "the round looks again itself");
-        assert_eq!(lock(&sync.run).announced_team, 12);
+        assert_eq!(lock(&sync.run).announced, 12);
         lock(&sync.run).syncing = false;
-        sync.announce_head(true, 13, 13, false);
+        sync.announce_head(Space::Team, 13, 13, false);
         assert!(kicks.try_recv().is_err(), "pulled already");
-        sync.announce_head(true, 14, 13, false);
+        sync.announce_head(Space::Team, 14, 13, false);
         assert_eq!(kicks.try_recv(), Ok(Kick::TeamHead));
-        sync.announce_head(false, 3, 2, false);
+        sync.announce_head(Space::Team, 14, 14, true);
+        assert_eq!(kicks.try_recv(), Ok(Kick::TeamHead));
+        sync.announce_head(Space::Personal, 15, 14, false);
         assert_eq!(kicks.try_recv(), Ok(Kick::Round));
-        sync.announce_head(true, 14, 14, true);
-        assert_eq!(kicks.try_recv(), Ok(Kick::TeamHead));
     }
 }

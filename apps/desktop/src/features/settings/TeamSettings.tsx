@@ -1,7 +1,8 @@
 // Settings → Team (ADR 048): who is on the team and what each may do. Admins invite, rename,
 // change roles, sign devices out and remove people; everyone adds devices of their own. The
 // server enforces all of it: this page only asks. Joining, one's picture and leaving are here
-// too; Settings → Sync is for a server of one's own.
+// too, over a connection of the team's own (ADR 055): one's own tasks sync, or not, in
+// Settings → Sync.
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { AskButton } from "../../components/AskButton";
@@ -26,9 +27,7 @@ import {
   needsCredentials,
   Outcome,
   ServerAddress,
-  StartSyncing,
   SyncState,
-  throughTeam,
   useConnection,
 } from "./syncConnection";
 
@@ -46,7 +45,7 @@ const VALIDITY = [
 type Validity = (typeof VALIDITY)[number]["value"];
 
 export function TeamSettings() {
-  const connection = useConnection(useApi().sync);
+  const connection = useConnection(useApi().sync, "team");
   const team = useStoreState((s) => s.team);
   const members = useStoreState((s) => s.members);
   const role = myRole({ team, members });
@@ -69,7 +68,7 @@ export function TeamSettings() {
 
 /** Not on a team (yet): the way in, by invite link or by the team server's address. */
 function Join({ connection, api }: { connection: Connection; api: TeamAdminApi }) {
-  const { api: sync, status, setStatus, run } = connection;
+  const { status, setStatus } = connection;
   const team = status?.team?.name ?? status?.server_team ?? undefined;
 
   let body = null;
@@ -78,36 +77,20 @@ function Join({ connection, api }: { connection: Connection; api: TeamAdminApi }
   } else if (!status.configured) {
     body = (
       <>
-        <JoinTeam
-          api={api}
-          onJoined={(next) => {
-            setStatus(next);
-            // Nothing of theirs on the server yet, so nothing to choose.
-            if (next.server_empty) void run("join", () => sync.join("merge"));
-          }}
-        />
+        <JoinTeam api={api} onJoined={setStatus} />
         <ServerAddress connection={connection} label="Or its address" />
         <p className="text-xs text-ink-3">
           With the address you also need a token, from whoever runs the server.
         </p>
       </>
     );
-  } else if (!throughTeam(status)) {
+  } else if (status.joined && !status.team && !status.syncing && status.last_sync_at) {
     body = (
       <>
         <p className="text-sm text-ink-2">
-          {team ? (
-            <>
-              This app syncs with <span className="text-ink">{status.url}</span>, but is not on its
-              team, {team}: you left it, were removed, or signed in without being a member.
-            </>
-          ) : (
-            <>
-              This app {status.joined ? "syncs" : "is set to sync"} with a server without a team,{" "}
-              <span className="text-ink">{status.url}</span>. It uses one server at a time: to join
-              a team, disconnect from this one first. Your tasks stay on this device.
-            </>
-          )}
+          This app is connected to <span className="text-ink">{status.url}</span>, but is not on its
+          team{team && `, ${team}`}: you left it or were removed. To join again, disconnect, then
+          paste a new invite link.
         </p>
         <div>
           <Disconnect connection={connection} label="Disconnect from it" />
@@ -115,20 +98,18 @@ function Join({ connection, api }: { connection: Connection; api: TeamAdminApi }
       </>
     );
   } else {
-    const signIn = needsCredentials(status);
     body = (
       <>
         <p className="text-sm text-ink-2">
           Team <span className="text-ink">{team}</span>
           <span className="text-ink-3"> · {status.url}</span>
         </p>
-        {signIn && (
+        {needsCredentials(status) && (
           <Credentials
             connection={connection}
             hint="Whoever runs the server makes one for you. With an invite link you need none: use another server, then paste the link."
           />
         )}
-        {!signIn && !status.joined && <StartSyncing connection={connection} team={team} />}
         {status.joined && <SyncState status={status} />}
         <div>
           <Disconnect
@@ -142,7 +123,7 @@ function Join({ connection, api }: { connection: Connection; api: TeamAdminApi }
   return (
     <Section
       title="Team"
-      hint="Share projects, notes and boards with the people you work with. Someone on the team sends you an invite link: paste it here, and you are in until you leave."
+      hint="Share projects, notes and boards with the people you work with. Someone on the team sends you an invite link: paste it here, and you are in until you leave. Your own tasks are not part of it."
     >
       {body}
       <Outcome connection={connection} />
@@ -155,8 +136,11 @@ function Membership({ connection, api }: { connection: Connection; api: TeamAdmi
   const me = useStoreState((s) => s.team?.info?.me?.id);
   const members = useStoreState((s) => s.members);
   const { status, busy, run } = connection;
+  const own = useConnection(connection.api, "personal")?.status;
   const admins = Object.values(members).filter((m) => m.role === "admin");
   const onlyAdmin = admins.length === 1 && admins[0]?.id === me;
+  /** One's own tasks sync with the team's server too: leaving ends that. */
+  const shared = !!own?.joined && own.url === status?.url;
   return (
     <Section
       title="This device and leaving"
@@ -178,6 +162,11 @@ function Membership({ connection, api }: { connection: Connection; api: TeamAdmi
             label="Leave the team"
             confirm="Leave the team"
             keep="Stay"
+            warning={
+              shared
+                ? "Your own tasks sync with this server too, and will no longer: they stay on this device, until you connect to a server of your own in Settings → Sync."
+                : undefined
+            }
             onConfirm={() => run("leave", () => api.leaveTeam())}
           />
         )}

@@ -45,6 +45,10 @@ const MIGRATIONS: &[M<'static>] = &[
     M::up(include_str!("../migrations/0031_member_role.sql")),
 ];
 
+/// The database version this build brings every store to ([`crate::Store::schema_version`]).
+#[allow(clippy::cast_possible_truncation)] // a handful of migrations
+pub const SCHEMA_VERSION: u32 = MIGRATIONS.len() as u32;
+
 pub(crate) fn migrations() -> Migrations<'static> {
     Migrations::from_slice(MIGRATIONS)
 }

@@ -895,6 +895,38 @@ impl Store {
         crate::dump::backup_to(&self.conn, target.as_ref())
     }
 
+    /// Copies the database to `target` when it holds local ops the server never took, with
+    /// the files they attach (into `attachments/` beside it), and says whether it did. For a
+    /// replica about to be deleted (a team space being closed, ADR 055).
+    pub fn backup_unsent(&self, target: impl AsRef<Path>) -> Result<bool> {
+        let target = target.as_ref();
+        let mut after = self.pushed_seq()?;
+        let mut unsent = false;
+        loop {
+            let page = sync::ops_after(&self.conn, after, 1_000, true)?;
+            unsent |= !page.ops.is_empty();
+            if let Some(files) = &self.files {
+                let attached = page
+                    .ops
+                    .iter()
+                    .filter(|op| op.entity == "attachment")
+                    .filter_map(|op| op.patch.get("hash")?.as_str());
+                for hash in attached.filter(|hash| files.contains(hash)) {
+                    let dir = target.parent().unwrap_or(Path::new(""));
+                    files.copy_to(hash, dir.join(ATTACHMENTS_DIR))?;
+                }
+            }
+            if !page.more {
+                break;
+            }
+            after = page.last_seq;
+        }
+        if unsent {
+            self.backup_to(target)?;
+        }
+        Ok(unsent)
+    }
+
     /// Today's rotating backup in `dir` (`daily-YYYY-MM-DD.sqlite`), keeping the newest
     /// `keep`. Returns the new file, or `None` when today's already exists.
     ///

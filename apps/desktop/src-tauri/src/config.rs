@@ -318,14 +318,48 @@ pub struct AppConfig {
     /// A CalDAV account (ADR 037), instead of Google or Outlook.
     #[serde(default)]
     pub caldav: Option<CaldavConfig>,
+    /// The server the personal space syncs with (ADR 015).
     #[serde(default)]
     pub sync: Option<SyncAccount>,
+    /// The team's server, for the team space (ADR 055). May be the same one.
+    #[serde(default)]
+    pub team_sync: Option<SyncAccount>,
+    /// `sync` has been looked at for a team member's account, from when it served both
+    /// spaces: done once, so a team left later stays left ([`AppConfig::split_accounts`]).
+    #[serde(default)]
+    pub accounts_split: bool,
     /// Jira Cloud (ADR 049).
     #[serde(default)]
     pub jira: Option<JiraConfig>,
 }
 
 impl AppConfig {
+    /// Gives the account of a team member, from before the team had a connection of its own,
+    /// to both (ADR 055), once. `member`: whether its token is known to be a member's; `None`
+    /// before the server said so. Returns whether something changed that must be saved.
+    pub fn split_accounts(&mut self, member: Option<bool>) -> bool {
+        if self.accounts_split {
+            return false;
+        }
+        let Some(account) = &self.sync else {
+            // Goes to the file with the first account.
+            self.accounts_split = true;
+            return false;
+        };
+        // Without its token (the keychain is locked) the copy would be signed out for good.
+        if !account.joined || account.token.is_none() {
+            return false;
+        }
+        let Some(member) = member else {
+            return false;
+        };
+        if member && self.team_sync.is_none() {
+            self.team_sync = Some(account.clone());
+        }
+        self.accounts_split = true;
+        true
+    }
+
     /// A missing file gives the defaults. A file that does not parse whole (a newer
     /// version's setting, a hand-edit typo) keeps every section that still parses, so the
     /// data folder, sync account and the rest survive one bad value; the file itself is
@@ -463,14 +497,15 @@ impl AppConfig {
 
 // ---------------------------------------------------------------------------------------
 // Secrets in the OS keychain (ADR 007): the backup bucket's secret key, the Google OAuth
-// client secret and refresh token, and the sync server token. The rest of the app sees
+// client secret and refresh token, and the sync servers' tokens. The rest of the app sees
 // them in `AppConfig` as before; only the file goes without.
 
-const SECRETS: [&str; 4] = [
+const SECRETS: [&str; 5] = [
     "remote.secret_key",
     "google.client_secret",
     "google.refresh_token",
     "sync.token",
+    "team.token",
 ];
 
 /// Where secrets are kept: the OS keychain, or a stand-in in tests.
@@ -595,6 +630,7 @@ fn slot<'a>(config: &'a mut AppConfig, key: &str) -> Option<Slot<'a>> {
         "google.client_secret" => Slot::Text(&mut config.google.as_mut()?.client_secret),
         "google.refresh_token" => Slot::Optional(&mut config.google.as_mut()?.refresh_token),
         "sync.token" => Slot::Optional(&mut config.sync.as_mut()?.token),
+        "team.token" => Slot::Optional(&mut config.team_sync.as_mut()?.token),
         _ => return None,
     })
 }
@@ -825,8 +861,64 @@ mod tests {
                 device_name: "Laptop".into(),
                 joined: true,
             }),
+            team_sync: Some(SyncAccount {
+                url: "https://team.example.org".into(),
+                token: Some("tm_team".into()),
+                device_name: "Laptop".into(),
+                joined: true,
+            }),
+            accounts_split: true,
             ..AppConfig::default()
         }
+    }
+
+    /// As a version before two connections wrote it.
+    fn one_account() -> AppConfig {
+        AppConfig {
+            team_sync: None,
+            accounts_split: false,
+            ..with_secrets()
+        }
+    }
+
+    #[test]
+    fn a_members_one_account_goes_to_both_connections_once() {
+        let mut config = one_account();
+        // Not known to be a member's yet: asked again after the first round.
+        assert!(!config.split_accounts(None));
+        assert!(config.split_accounts(Some(true)));
+        assert_eq!(config.team_sync, config.sync);
+        // Leaving the team later is not undone at the next start.
+        config.team_sync = None;
+        assert!(!config.split_accounts(Some(true)));
+        assert_eq!(config.team_sync, None);
+
+        let mut own = one_account();
+        assert!(own.split_accounts(Some(false)));
+        assert_eq!(own.team_sync, None);
+
+        // Without an account there is nothing to split, now or once there is one.
+        let mut new = AppConfig::default();
+        assert!(!new.split_accounts(None));
+        new.sync = one_account().sync;
+        assert!(!new.split_accounts(Some(true)));
+        assert_eq!(new.team_sync, None);
+    }
+
+    #[test]
+    fn the_accounts_are_not_split_while_the_keychain_is_locked() {
+        let (dir, path) = temp_config();
+        let vault = Memory::default();
+        one_account().save_with(&path, &vault).unwrap();
+        let mut locked = AppConfig::load_with(&path, &NoKeychain);
+        assert!(!locked.split_accounts(Some(true)));
+        assert_eq!(locked.team_sync, None);
+        let mut open = AppConfig::load_with(&path, &vault);
+        assert!(open.split_accounts(Some(true)));
+        open.save_with(&path, &vault).unwrap();
+        let team = AppConfig::load_with(&path, &vault).team_sync.unwrap();
+        assert_eq!(team.token.as_deref(), Some("tm_abc"));
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     fn temp_config() -> (PathBuf, PathBuf) {
@@ -842,17 +934,17 @@ mod tests {
         let config = with_secrets();
         config.save_with(&path, &vault).unwrap();
         let text = std::fs::read_to_string(&path).unwrap();
-        for secret in ["s3cret", "gsecret", "1//refresh", "tm_abc"] {
+        for secret in ["s3cret", "gsecret", "1//refresh", "tm_abc", "tm_team"] {
             assert!(!text.contains(secret), "{secret} is in the file");
         }
-        assert_eq!(vault.0.lock().unwrap().len(), 4);
+        assert_eq!(vault.0.lock().unwrap().len(), 5);
         assert_eq!(AppConfig::load_with(&path, &vault), config);
 
         // Signing out of Google removes its entries.
         let mut out = config.clone();
         out.google = None;
         out.save_with(&path, &vault).unwrap();
-        assert_eq!(vault.0.lock().unwrap().len(), 2);
+        assert_eq!(vault.0.lock().unwrap().len(), 3);
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -959,6 +1051,8 @@ mod tests {
                 device_name: "Laptop".into(),
                 joined: true,
             }),
+            team_sync: None,
+            accounts_split: true,
             jira: Some(JiraConfig {
                 site: "https://acme.atlassian.net".into(),
                 email: "me@acme.com".into(),

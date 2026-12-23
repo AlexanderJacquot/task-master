@@ -59,7 +59,7 @@ export function McpSettings() {
       },
       () => undefined,
     );
-    api.sync?.status().then(
+    api.sync?.status("personal").then(
       (s) => live && setSyncUrl(s.configured && s.url ? s.url : null),
       () => undefined,
     );

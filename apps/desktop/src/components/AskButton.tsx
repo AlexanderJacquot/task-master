@@ -8,6 +8,7 @@ export function AskButton({
   confirm,
   keep = "Keep",
   about,
+  warning,
   onConfirm,
 }: {
   /** What the button says first; "…" is added. */
@@ -16,6 +17,8 @@ export function AskButton({
   keep?: string;
   /** What it acts on, for screen readers: "Revoke the laptop". */
   about?: string;
+  /** Something they may not expect it to do, said while asking. */
+  warning?: string;
   onConfirm(): Promise<unknown>;
 }) {
   const [asking, setAsking] = useState(false);
@@ -47,6 +50,11 @@ export function AskButton({
       <Button size="sm" variant="ghost" disabled={busy} onClick={() => setAsking(false)}>
         {keep}
       </Button>
+      {warning && (
+        <p role="alert" className="w-full max-w-xl text-sm text-ink-2">
+          {warning}
+        </p>
+      )}
     </>
   );
 }

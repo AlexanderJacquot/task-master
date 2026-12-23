@@ -55,6 +55,7 @@ pub use commands::{
     PERMISSION_MODES, ProjectChange, SegmentChange, StatusChange, TagChange, TaskChange,
     TimeBlockChange, ViewChange,
 };
+pub use db::SCHEMA_VERSION;
 pub use dump::{EXPORT_FORMAT, ExportFile, ImportSummary};
 pub use error::{Error, Result};
 pub use events::{Changed, EntityRef};

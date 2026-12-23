@@ -13,7 +13,7 @@ import {
   type ShareModeName,
 } from "../../lib/shareLinks";
 import type { ShareLink } from "../../lib/types";
-import { useApi } from "../../store/context";
+import { useApi, useStoreState } from "../../store/context";
 import { LinkRow } from "./LinkRow";
 
 function message(err: unknown): string {
@@ -31,7 +31,9 @@ export default function ShareLinkDialog({
   onClose(): void;
 }) {
   const sync = useApi().sync;
-  /** null while asking; false: this device syncs with no server. */
+  /** Its links are on the server of the space it lives in (ADR 055). */
+  const space = useStoreState((s) => (s.teamIds[boardId] ? "team" : "personal"));
+  /** null while asking; false: that space syncs with no server. */
   const [joined, setJoined] = useState<boolean | null>(null);
   const [links, setLinks] = useState<ShareLink[] | null>(null);
   const [mode, setMode] = useState<ShareModeName>("view");
@@ -42,10 +44,13 @@ export default function ShareLinkDialog({
 
   const reload = useCallback(async () => {
     if (!sync) return;
-    await sync.shareLinks(boardId).then(setLinks, (e) => {
-      setLinks([]);
-      setError(message(e));
-    });
+    await sync.shareLinks(boardId).then(
+      (found) => setLinks(found.links.map((l) => l.link)),
+      (e) => {
+        setLinks([]);
+        setError(message(e));
+      },
+    );
   }, [sync, boardId]);
 
   useEffect(() => {
@@ -54,7 +59,7 @@ export default function ShareLinkDialog({
       setJoined(false);
       return;
     }
-    sync.status().then(
+    sync.status(space).then(
       (s) => {
         if (!live) return;
         setJoined(s.joined);
@@ -65,7 +70,7 @@ export default function ShareLinkDialog({
     return () => {
       live = false;
     };
-  }, [sync, reload]);
+  }, [sync, space, reload]);
 
   const make = async () => {
     if (!sync) return;
@@ -90,7 +95,7 @@ export default function ShareLinkDialog({
     if (!sync) return;
     setError(null);
     try {
-      await sync.revokeShareLink(id);
+      await sync.revokeShareLink(space, id);
       await reload();
     } catch (e) {
       setError(message(e));
@@ -113,7 +118,9 @@ export default function ShareLinkDialog({
 
           {joined === false ? (
             <p className="text-[13.5px] text-ink-2">
-              Links are made on your sync server. Connect to one in Settings → Sync first.
+              {space === "team"
+                ? "Links to a team board are made on the team's server. Connect to it in Settings → Team first."
+                : "Links are made on your sync server. Connect to one in Settings → Sync first."}
             </p>
           ) : (
             <>

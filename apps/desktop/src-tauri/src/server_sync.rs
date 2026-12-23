@@ -1,12 +1,15 @@
-//! Sync with a task-master server (M13, ADR 015, docs/server.md). The schedule and the
+//! Sync with task-master servers (M13, ADR 015, docs/server.md). The schedule and the
 //! account flow live in `taskmaster_client::engine`, shared with the phone (ADR 040);
-//! this module is the desktop's side: the account in `config.json`, status events to the
+//! this module is the desktop's side: the accounts in `config.json`, status events to the
 //! UI, the worker threads, the loopback OIDC redirect and the commands the UI uses.
+//!
+//! There are two connections (ADR 055): one's own server for the personal space, a team's
+//! for the team space. Either may be missing, and both may name the same server.
 //!
 //! A round runs about 2 seconds after local edits, when the server announces new ops,
 //! when the window gets focus, at start and every N minutes (Settings; 5 by default, 0
 //! turns the periodic round off). Edits of a team board go after 300 ms and what the
-//! team's server announces is pulled at once, in a round of the team space only (ADR 043).
+//! team's server announces is pulled at once (ADR 043).
 
 use std::io::{ErrorKind, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
@@ -16,12 +19,10 @@ use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
-use taskmaster_client::engine::{
-    Engine, EngineError, Host, InviteOffer, Kick, TEAM_ERROR, TeamRound, team_round,
-};
+use taskmaster_client::engine::{Engine, EngineError, Host, InviteOffer, Kick};
 pub use taskmaster_client::engine::{JoinMode, SyncStatus};
-use taskmaster_client::{Client, Files, oidc};
-use taskmaster_core::{Changed, EntityKind, Store, TeamInfo, now_ms};
+use taskmaster_client::{Client, Replica, oidc};
+use taskmaster_core::{Changed, EntityKind, Space, Store, TeamInfo, now_ms};
 use tauri::{AppHandle, Manager, State};
 use tauri_plugin_opener::OpenerExt;
 use tauri_specta::Event;
@@ -53,9 +54,13 @@ static SIGN_IN: AtomicU64 = AtomicU64::new(0);
 
 /// Sent when a round starts and ends, and when the account changes.
 #[derive(Debug, Clone, Serialize, Deserialize, specta::Type, Event)]
-pub struct SyncChanged(pub SyncStatus);
+pub struct SyncChanged {
+    /// The connection it is about.
+    pub space: Space,
+    pub status: SyncStatus,
+}
 
-/// Sync state kept in `AppState`.
+/// Sync state of a connection, kept in `AppState`.
 pub type SyncRuntime = Engine;
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -71,37 +76,93 @@ impl From<EngineError> for CommandError {
     }
 }
 
-/// The desktop as the engine sees it. Without `app` (callers that only hold the state)
-/// status changes are not announced.
+/// The desktop as the engine of one connection sees it. Without `app` (callers that only
+/// hold the state, for the personal space) status changes are not announced.
 struct Desktop<'a> {
     state: &'a AppState,
     app: Option<&'a AppHandle>,
+    space: Space,
 }
 
 impl<'a> Desktop<'a> {
-    fn of(app: &'a AppHandle) -> Self {
+    fn of(app: &'a AppHandle, space: Space) -> Self {
         Self {
             state: app.state::<AppState>().inner(),
             app: Some(app),
+            space,
         }
+    }
+
+    /// The personal connection, for a caller that waits on it and says nothing.
+    fn personal(state: &'a AppState) -> Self {
+        Self {
+            state,
+            app: None,
+            space: Space::Personal,
+        }
+    }
+
+    fn engine(&self) -> &'a Engine {
+        match self.space {
+            Space::Personal => &self.state.sync,
+            Space::Team => &self.state.team_sync,
+        }
+    }
+
+    /// Held by changes of the personal account, which the calendar's lease is taken with.
+    fn calendar_gate(&self) -> Option<std::sync::MutexGuard<'a, ()>> {
+        (self.space == Space::Personal).then(|| lock(&self.state.calendar.gate))
+    }
+
+    fn joined(&self) -> Option<SyncAccount> {
+        self.account().filter(|a| a.joined)
     }
 }
 
 impl Host for Desktop<'_> {
-    fn store(&self) -> &Mutex<Store> {
-        &self.state.store
+    fn space(&self) -> Space {
+        self.space
+    }
+
+    fn store(&self) -> &dyn Replica {
+        match self.space {
+            Space::Personal => &self.state.store,
+            Space::Team => &self.state.team,
+        }
     }
 
     fn account(&self) -> Option<SyncAccount> {
-        lock(&self.state.config).sync.clone()
+        let config = lock(&self.state.config);
+        match self.space {
+            Space::Personal => config.sync.clone(),
+            Space::Team => config.team_sync.clone(),
+        }
     }
 
     fn save_account(&self, account: Option<SyncAccount>) -> Result<(), String> {
         let mut config = lock(&self.state.config);
-        config.sync = account;
+        match self.space {
+            Space::Personal => {
+                // Another account is the user's choice for their own tasks only, whatever
+                // was still to be found out about the one before.
+                let url = |a: &Option<SyncAccount>| a.as_ref().map(|a| a.url.clone());
+                config.accounts_split |= url(&config.sync) != url(&account);
+                config.sync = account;
+            }
+            Space::Team => config.team_sync = account,
+        }
         config
             .save(&self.state.config_path)
             .map_err(|e| e.to_string())
+    }
+
+    fn known_token(&self, url: &str) -> Option<String> {
+        let config = lock(&self.state.config);
+        let other = match self.space {
+            Space::Personal => &config.team_sync,
+            Space::Team => &config.sync,
+        };
+        other.as_ref().filter(|a| a.url == url)?.token.clone()
     }
 
     fn sync_minutes(&self) -> u32 {
@@ -110,62 +171,74 @@ impl Host for Desktop<'_> {
 
     fn status_changed(&self, status: &SyncStatus) {
         if let Some(app) = self.app {
-            let _ = SyncChanged(status.clone()).emit(app);
+            let _ = SyncChanged {
+                space: self.space,
+                status: status.clone(),
+            }
+            .emit(app);
         }
     }
 
     fn backup_before_replace(&self, store: &mut Store) -> taskmaster_core::Result<()> {
-        let backup = crate::backups::backup_dir(&self.state.data_dir)
-            .join(format!("pre-replace-{}.sqlite", now_ms()));
-        store.backup_to(&backup)
+        store.backup_to(backup_path(self.state, "pre-replace"))
     }
 
     fn device_name(&self) -> String {
         device_name()
     }
 
-    fn after_round(&self, client: &Client) -> Result<(), String> {
-        match self.app {
-            Some(app) => sync_team(app, client),
-            None => Ok(()),
+    fn synced(&self, client: &Client) {
+        if self.space == Space::Personal {
+            split_accounts(self.state, client);
         }
     }
 
-    fn team_only_round(&self, client: &Client) -> Result<(), String> {
-        match self.app {
-            Some(app) => sync_team_space(app, client),
-            None => Ok(()),
-        }
+    fn open_team(&self, info: &TeamInfo) -> Result<(), String> {
+        let app = self.app.ok_or("the app is not running")?;
+        open_team(app, info)
     }
 
-    fn pending_elsewhere(&self) -> u32 {
-        lock(&self.state.team).as_ref().map_or(0, |store| {
-            store
-                .outbox(1000)
-                .map(|p| u32::try_from(p.ops.len()).unwrap_or(u32::MAX))
-                .unwrap_or(0)
-        })
-    }
-
-    fn unsent_elsewhere(&self) -> u32 {
-        lock(&self.state.team).as_ref().map_or(0, |store| {
-            store
-                .unsent(1000)
-                .map(|p| u32::try_from(p.ops.len()).unwrap_or(u32::MAX))
-                .unwrap_or(0)
-        })
-    }
-
-    fn team_cursor(&self) -> Option<i64> {
-        lock(&self.state.team)
-            .as_ref()
-            .map(|t| t.sync_cursor().unwrap_or(0))
+    fn close_team(&self) -> Result<Option<String>, String> {
+        let app = self.app.ok_or("the app is not running")?;
+        close_team(app)
     }
 }
 
-/// For the live layer (ADR 043): the server of the team this device has joined, if any.
+/// A new file in `backups/`.
+fn backup_path(state: &AppState, label: &str) -> std::path::PathBuf {
+    crate::backups::backup_dir(&state.data_dir).join(format!("{label}-{}.sqlite", now_ms()))
+}
+
+/// Asks both connections for a round soon.
+pub fn kick(state: &AppState) {
+    state.sync.kick();
+    state.team_sync.kick();
+}
+
+/// After an update, a device that kept no copy of a team learns from its server whether its
+/// one account is a member's, which then goes to both connections (ADR 055).
+fn split_accounts(state: &AppState, client: &Client) {
+    if lock(&state.config).accounts_split {
+        return;
+    }
+    let Ok(info) = client.info() else {
+        return;
+    };
+    let member = info.team.and_then(|t| t.me).is_some();
+    let mut config = lock(&state.config);
+    if config.split_accounts(Some(member)) {
+        if let Err(e) = config.save(&state.config_path) {
+            eprintln!("cannot save settings: {e}");
+        }
+        state.team_sync.kick();
+    }
+}
+
+/// For the live layer (ADR 043) and the team's own routes: the server of the team whose
+/// space is open here, if any.
 pub fn team_client(state: &AppState) -> Option<Client> {
-    let account = lock(&state.config).sync.clone().filter(|a| a.joined)?;
+    let account = lock(&state.config).team_sync.clone();
+    let account = account.filter(|a| a.joined)?;
     lock(&state.team).as_ref()?;
     Some(Client::new(&account.url, account.token))
 }
@@ -178,39 +251,6 @@ fn edits_board(changed: &Changed) -> bool {
         .any(|e| matches!(e.kind, EntityKind::BoardElement | EntityKind::BoardComment))
 }
 
-/// Opens the team space when the server runs one this device belongs to, and closes it
-/// when it does not (ADR 033). Returns whether there is a team to sync.
-fn follow_team(app: &AppHandle, info: Option<&TeamInfo>) -> Result<bool, String> {
-    let state = app.state::<AppState>();
-    state
-        .sync
-        .set_team(info.filter(|t| t.me.is_some()).cloned());
-    let Some(me) = info.and_then(|t| t.me.as_ref()) else {
-        close_team(app);
-        return Ok(false);
-    };
-    {
-        let team = lock(&state.team);
-        match team.as_ref() {
-            Some(store) if store.author() == Some(me.id.as_str()) => {
-                // Kept as the server says it now: the team's name, this member's role.
-                if let Some(info) = info {
-                    save_team_info(&state, info)?;
-                }
-                return Ok(true);
-            }
-            Some(_) => {
-                // Another member's token now: their copy is not this one's.
-                drop(team);
-                close_team(app);
-            }
-            None => {}
-        }
-    }
-    open_team(app, info.cloned()).map_err(|e| format!("cannot open the team space: {e}"))?;
-    Ok(true)
-}
-
 /// Opens this device's copy of the team space at start, before any server is reached,
 /// so team work is there offline (ADR 033). Nothing happens without a saved copy.
 pub fn open_saved_team(app: &AppHandle) {
@@ -219,12 +259,30 @@ pub fn open_saved_team(app: &AppHandle) {
         .ok()
         .and_then(|bytes| serde_json::from_slice::<TeamInfo>(&bytes).ok())
         .filter(|t| t.me.is_some());
-    if let Some(team) = saved {
-        state.sync.set_team(Some(team.clone()));
-        if let Err(e) = open_team(app, Some(team)) {
-            eprintln!("cannot open the team space: {e}");
+    let orphan = {
+        let mut config = lock(&state.config);
+        if config.split_accounts(saved.is_some().then_some(true))
+            && let Err(e) = config.save(&state.config_path)
+        {
+            eprintln!("cannot save settings: {e}");
         }
+        config.accounts_split && config.team_sync.is_none()
+    };
+    let Some(team) = saved else {
+        return;
+    };
+    if let Err(e) = open_team(app, &team) {
+        eprintln!("cannot open the team space: {e}");
+        return;
     }
+    if orphan {
+        // A copy no connection is left for: closing it was cut short.
+        if let Err(e) = close_team(app) {
+            eprintln!("cannot close the team space: {e}");
+        }
+        return;
+    }
+    state.team_sync.set_team(Some(team));
 }
 
 /// What the server said of the team and this member, for the next start offline. Written
@@ -238,17 +296,19 @@ fn save_team_info(state: &AppState, info: &TeamInfo) -> Result<(), String> {
     std::fs::write(path, json).map_err(|e| e.to_string())
 }
 
-fn open_team(app: &AppHandle, info: Option<TeamInfo>) -> Result<(), String> {
+/// Opens this device's copy of the team space as the member `info` names; when it is open
+/// already, only what the server says of them is kept.
+fn open_team(app: &AppHandle, info: &TeamInfo) -> Result<(), String> {
     let state = app.state::<AppState>();
-    let Some(info) = info else {
-        return Ok(());
-    };
     let Some(me) = info.me.clone() else {
         return Ok(());
     };
+    if lock(&state.team).is_some() {
+        return save_team_info(&state, info);
+    }
     let dir = state.data_dir.join(TEAM_DIR);
     let mut store = Store::open(dir.join(TEAM_DB)).map_err(|e| e.to_string())?;
-    save_team_info(&state, &info)?;
+    save_team_info(&state, info)?;
     store.set_author(Some(me.id));
     store.set_repairs(false);
     let changes = store.subscribe();
@@ -259,7 +319,11 @@ fn open_team(app: &AppHandle, info: Option<TeamInfo>) -> Result<(), String> {
         .spawn(move || {
             for changed in changes {
                 if let Some(state) = handle.try_state::<AppState>() {
-                    state.sync.team_change(edits_board(&changed));
+                    if edits_board(&changed) {
+                        state.team_sync.board_change();
+                    } else {
+                        state.team_sync.local_change();
+                    }
                 }
                 let _ = StoreChanged(changed).emit(&handle);
             }
@@ -272,18 +336,23 @@ fn open_team(app: &AppHandle, info: Option<TeamInfo>) -> Result<(), String> {
 }
 
 /// Closes the team space and deletes this device's copy: the server keeps the team's
-/// data, and joining again pulls it back.
-pub fn close_team(app: &AppHandle) {
+/// data, and joining again pulls it back. Edits it never got are first saved to `backups/`,
+/// whose file is returned; when that fails, the space stays open.
+fn close_team(app: &AppHandle) -> Result<Option<String>, String> {
     let state = app.state::<AppState>();
-    let closed = {
+    let (closed, kept) = {
         let mut history = lock(&state.history);
         let mut team = lock(&state.team);
+        let backup = backup_path(&state, "team-unsent");
+        let kept = match team.as_ref() {
+            Some(store) => store
+                .backup_unsent(&backup)
+                .map_err(|e| format!("cannot keep a copy of changes not sent yet: {e}"))?,
+            None => return Ok(None),
+        };
         history.forget_team();
-        team.take()
+        (team.take(), kept.then(|| backup.display().to_string()))
     };
-    if closed.is_none() {
-        return;
-    }
     drop(closed); // closes the database before its folder goes
     let dir = state.data_dir.join(TEAM_DIR);
     if let Err(e) = std::fs::remove_dir_all(&dir)
@@ -292,6 +361,7 @@ pub fn close_team(app: &AppHandle) {
         eprintln!("cannot delete {}: {e}", dir.display());
     }
     reload_ui(app);
+    Ok(kept)
 }
 
 /// Asks the UI to read everything again (a space opened or closed).
@@ -304,79 +374,18 @@ fn reload_ui(app: &AppHandle) {
     .emit(app);
 }
 
-/// One round for the team space, after the personal one (the engine's
-/// [`Host::after_round`]). A refused token (the member was removed) closes the team space.
-fn sync_team(app: &AppHandle, client: &Client) -> Result<(), String> {
-    let info = client.info().map_err(|e| e.to_string())?;
-    if !follow_team(app, info.team.as_ref())? {
-        return Ok(());
-    }
-    sync_team_space(app, client)
+/// The background loop of a connection: waits for a kick or the cycle, then runs a round if
+/// joined.
+pub fn run(app: AppHandle, space: Space, kicks: Receiver<Kick>) {
+    let host = Desktop::of(&app, space);
+    host.engine().run(&host, &kicks);
 }
 
-/// The team space's part of a round.
-fn sync_team_space(app: &AppHandle, client: &Client) -> Result<(), String> {
-    let state = app.state::<AppState>();
-    if lock(&state.team).is_none() {
-        return Ok(());
-    }
-    match team_round(client, &state.team, Files::All)? {
-        TeamRound::Done => Ok(()),
-        TeamRound::Left => {
-            state.sync.set_team(None);
-            close_team(app);
-            Ok(())
-        }
-        TeamRound::Demoted(info) => {
-            let kept = read_team_again(app, client, info)?;
-            Err(format!(
-                "{TEAM_ERROR}you are now a viewer, so changes this device had not sent yet were \
-                 left out. A copy with them is in {kept}"
-            ))
-        }
-    }
-}
-
-/// Starts this device's copy of the team space over from the server's (ADR 048), after
-/// keeping the one it had in `backups/`; returns that file's path.
-fn read_team_again(app: &AppHandle, client: &Client, info: TeamInfo) -> Result<String, String> {
-    let state = app.state::<AppState>();
-    let backup = crate::backups::backup_dir(&state.data_dir)
-        .join(format!("team-before-viewer-{}.sqlite", now_ms()));
-    if let Some(store) = lock(&state.team).as_mut() {
-        store
-            .backup_to(&backup)
-            .map_err(|e| format!("{TEAM_ERROR}cannot keep a copy of the team space: {e}"))?;
-    }
-    close_team(app);
-    state.sync.set_team(Some(info.clone()));
-    open_team(app, Some(info)).map_err(|e| format!("cannot open the team space: {e}"))?;
-    team_round(client, &state.team, Files::All)?;
-    Ok(backup.display().to_string())
-}
-
-/// The background loop: waits for a kick or the cycle, then runs a round if joined.
-pub fn run(app: AppHandle, kicks: Receiver<Kick>) {
-    let host = Desktop::of(&app);
-    host.state.sync.run(&host, &kicks);
-}
-
-/// Follows the server's event stream and kicks a round when it has ops this device has
+/// Follows a connection's event stream and kicks a round when it has ops this device has
 /// not pulled.
-pub fn watch(app: AppHandle) {
-    let host = Desktop::of(&app);
-    host.state.sync.watch(&host);
-}
-
-/// Follows the team space's event stream (ADR 033) while this device has one, like
-/// [`watch`] for the personal space.
-pub fn watch_team(app: AppHandle) {
-    let host = Desktop::of(&app);
-    host.state.sync.watch_team(&host, || {
-        lock(&host.state.team)
-            .as_ref()
-            .map(|t| t.sync_cursor().unwrap_or(0))
-    });
+pub fn watch(app: AppHandle, space: Space) {
+    let host = Desktop::of(&app, space);
+    host.engine().watch(&host);
 }
 
 /// This computer's name, for the server's token list.
@@ -391,30 +400,42 @@ fn device_name() -> String {
         .unwrap_or_else(|| "desktop".into())
 }
 
+/// The connection of `space` as this device knows it. After a restart the server is asked
+/// what it needs meanwhile, and `SyncChanged` tells: the UI waits for this to show its first
+/// screen, which one space's server being down must not hold up.
 #[tauri::command(async)]
 #[specta::specta]
-pub fn sync_status(app: AppHandle) -> SyncStatus {
-    let host = Desktop::of(&app);
-    host.state.sync.refresh(&host)
+pub fn sync_status(app: AppHandle, space: Space) -> SyncStatus {
+    let host = Desktop::of(&app, space);
+    if host.engine().start_refresh(&host) {
+        let app = app.clone();
+        std::thread::spawn(move || {
+            let host = Desktop::of(&app, space);
+            let status = host.engine().refresh(&host);
+            host.status_changed(&status);
+        });
+    }
+    host.engine().status(&host)
 }
 
 /// Saves the server address after reading its `/info` (what it needs to connect). A
-/// server that needs no auth is checked right away.
+/// server that needs no auth, or that the other connection is signed in to, is checked
+/// right away.
 #[tauri::command(async)]
 #[specta::specta]
-pub fn sync_connect(app: AppHandle, url: String) -> CommandResult<SyncStatus> {
-    let host = Desktop::of(&app);
-    let _calendar = lock(&host.state.calendar.gate);
-    Ok(host.state.sync.connect(&host, &url)?)
+pub fn sync_connect(app: AppHandle, space: Space, url: String) -> CommandResult<SyncStatus> {
+    let host = Desktop::of(&app, space);
+    let _calendar = host.calendar_gate();
+    Ok(host.engine().connect(&host, &url)?)
 }
 
 /// Saves a token made on the server (`task-master-server token add`), after checking it.
 #[tauri::command(async)]
 #[specta::specta]
-pub fn sync_set_token(app: AppHandle, token: String) -> CommandResult<SyncStatus> {
-    let host = Desktop::of(&app);
-    let _calendar = lock(&host.state.calendar.gate);
-    Ok(host.state.sync.set_token(&host, &token)?)
+pub fn sync_set_token(app: AppHandle, space: Space, token: String) -> CommandResult<SyncStatus> {
+    let host = Desktop::of(&app, space);
+    let _calendar = host.calendar_gate();
+    Ok(host.engine().set_token(&host, &token)?)
 }
 
 /// Signs in with the server's OpenID provider in the browser (up to 5 minutes), then
@@ -422,11 +443,11 @@ pub fn sync_set_token(app: AppHandle, token: String) -> CommandResult<SyncStatus
 /// step is open replaces the earlier attempt, which then fails with `REPLACED`.
 #[tauri::command(async)]
 #[specta::specta]
-pub fn sync_sign_in(app: AppHandle) -> CommandResult<SyncStatus> {
-    let host = Desktop::of(&app);
+pub fn sync_sign_in(app: AppHandle, space: Space) -> CommandResult<SyncStatus> {
+    let host = Desktop::of(&app, space);
     let attempt = SIGN_IN.fetch_add(1, Ordering::SeqCst) + 1;
     let replaced = || SIGN_IN.load(Ordering::SeqCst) != attempt;
-    let (url, issuer, client_id) = host.state.sync.sign_in_target(&host)?;
+    let (url, issuer, client_id) = host.engine().sign_in_target(&host)?;
     // The browser step holds no lock: sync rounds and Calendar keep running meanwhile,
     // and a newer attempt can take over the callback port.
     let signed_in = oidc_sign_in(&issuer, &client_id, |url| {
@@ -439,37 +460,41 @@ pub fn sync_sign_in(app: AppHandle) -> CommandResult<SyncStatus> {
     }
     let id_token = signed_in.map_err(internal)?;
 
-    let _calendar = lock(&host.state.calendar.gate);
-    Ok(host.state.sync.finish_sign_in(&host, &url, &id_token)?)
+    let _calendar = host.calendar_gate();
+    Ok(host.engine().finish_sign_in(&host, &url, &id_token)?)
 }
 
-/// Starts syncing. `Replace` first backs up this device's data (in `backups/`), then
-/// empties it so the server's data comes in alone.
+/// Starts syncing the personal space (a team's has nothing to merge). `Replace` first backs
+/// up this device's data (in `backups/`), then empties it so the server's data comes in alone.
 #[tauri::command(async)]
 #[specta::specta]
 pub fn sync_join(app: AppHandle, mode: JoinMode) -> CommandResult<SyncStatus> {
-    let host = Desktop::of(&app);
-    let _calendar = lock(&host.state.calendar.gate);
-    Ok(host.state.sync.join(&host, mode)?)
+    let host = Desktop::of(&app, Space::Personal);
+    let _calendar = host.calendar_gate();
+    Ok(host.engine().join(&host, mode)?)
 }
 
 #[tauri::command]
 #[specta::specta]
-pub fn sync_now(app: AppHandle) -> SyncStatus {
-    let host = Desktop::of(&app);
-    host.state.sync.kick();
-    host.state.sync.status(&host)
+pub fn sync_now(app: AppHandle, space: Space) -> SyncStatus {
+    let host = Desktop::of(&app, space);
+    host.engine().kick();
+    host.engine().status(&host)
 }
 
-/// Stops syncing and forgets the server and its token. Local data stays; joining again
-/// later sends everything again (the server ignores what it has).
+/// Stops syncing `space` and forgets its server and token. One's own data stays; joining
+/// again later sends everything again (the server ignores what it has). The team's copy
+/// goes, once edits its server never got are kept in `backups/`.
 #[tauri::command(async)]
 #[specta::specta]
-pub fn sync_disconnect(app: AppHandle) -> CommandResult<SyncStatus> {
-    let host = Desktop::of(&app);
-    let _calendar = lock(&host.state.calendar.gate);
+pub fn sync_disconnect(app: AppHandle, space: Space) -> CommandResult<SyncStatus> {
+    disconnect(&Desktop::of(&app, space))
+}
+
+fn disconnect(host: &Desktop<'_>) -> CommandResult<SyncStatus> {
+    let _calendar = host.calendar_gate();
     // A detached desktop must not become an unleased Calendar runner.
-    {
+    if host.space == Space::Personal {
         let mut config = lock(&host.state.config);
         if let Some(google) = &mut config.google {
             google.runner = taskmaster_core::calendar::CalendarRunner::Server;
@@ -478,8 +503,7 @@ pub fn sync_disconnect(app: AppHandle) -> CommandResult<SyncStatus> {
             .save(&host.state.config_path)
             .map_err(|e| internal(e.to_string()))?;
     }
-    close_team(&app);
-    Ok(host.state.sync.disconnect(&host)?)
+    Ok(host.engine().disconnect(host)?)
 }
 
 // ---------------------------------------------------------------------------------------
@@ -563,8 +587,7 @@ fn ask_to_stop(port: u16) -> bool {
 }
 
 pub fn sync_before_calendar(state: &AppState) -> CommandResult<()> {
-    let host = Desktop { state, app: None };
-    state.sync.sync_blocking(&host)?;
+    state.sync.sync_blocking(&Desktop::personal(state))?;
     Ok(())
 }
 
@@ -674,6 +697,38 @@ mod tests {
     }
 
     #[test]
+    fn the_links_of_both_servers_make_one_list() {
+        let link = |id: &str, created_at| taskmaster_core::ShareLink {
+            id: id.into(),
+            created_at,
+            ..issued(None).link
+        };
+        let ids = |all: &ShareLinks| {
+            (all.links.iter())
+                .map(|l| (l.link.id.clone(), l.space))
+                .collect::<Vec<_>>()
+        };
+        let all = gather_links(vec![
+            (Space::Personal, Ok(vec![link("old", 1), link("both", 3)])),
+            (Space::Team, Ok(vec![link("both", 3), link("team", 2)])),
+        ]);
+        assert_eq!(
+            ids(&all),
+            [
+                ("both".into(), Space::Personal),
+                ("team".into(), Space::Team),
+                ("old".into(), Space::Personal)
+            ]
+        );
+        let half = gather_links(vec![
+            (Space::Personal, Err("home: unreachable".into())),
+            (Space::Team, Ok(vec![link("team", 2)])),
+        ]);
+        assert_eq!(ids(&half), [("team".into(), Space::Team)]);
+        assert_eq!(half.errors, ["home: unreachable"]);
+    }
+
+    #[test]
     fn an_older_server_is_told_apart_from_a_missing_board_or_link() {
         use taskmaster_client::Error::Http;
         let old = share_error(&Http(404, String::new()));
@@ -714,11 +769,7 @@ pub struct FilesOverview {
 #[specta::specta]
 pub fn files_overview(state: State<'_, AppState>) -> CommandResult<FilesOverview> {
     let local = with_store(&state, |s| s.stored_files())?;
-    let host = Desktop {
-        state: &state,
-        app: None,
-    };
-    let (server, server_error) = match host.account().filter(|a| a.joined) {
+    let (server, server_error) = match Desktop::personal(&state).joined() {
         None => (None, None),
         Some(account) => match Client::new(&account.url, account.token).list_blobs() {
             Ok(Some(list)) => (Some(list), None),
@@ -762,13 +813,46 @@ fn client_error(e: &taskmaster_client::Error) -> CommandError {
     }
 }
 
-/// The joined server's account, or why there is none.
-fn joined(state: &AppState) -> CommandResult<SyncAccount> {
-    lock(&state.config)
-        .sync
-        .clone()
-        .filter(|a| a.joined)
-        .ok_or_else(|| invalid("share links live on your sync server: connect to one first"))
+/// A share link, and the connection that reaches it.
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
+pub struct SpaceShareLink {
+    pub space: Space,
+    pub link: taskmaster_core::ShareLink,
+}
+
+/// The share links found, and which servers could not be asked.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, specta::Type)]
+pub struct ShareLinks {
+    pub links: Vec<SpaceShareLink>,
+    pub errors: Vec<String>,
+}
+
+/// The connection of the space a board lives in: its links are on that server.
+fn board_connection<'a>(app: &'a AppHandle, board_id: &str) -> CommandResult<Desktop<'a>> {
+    let state = app.state::<AppState>();
+    let on_team = match lock(&state.team).as_ref() {
+        Some(team) => team.has_board(board_id)?,
+        None => false,
+    };
+    let space = if on_team {
+        Space::Team
+    } else {
+        Space::Personal
+    };
+    Ok(Desktop::of(app, space))
+}
+
+/// The joined server's client, or why there is none.
+fn links_client(host: &Desktop<'_>) -> CommandResult<Client> {
+    let account = host.joined().ok_or_else(|| {
+        invalid(match host.space {
+            Space::Personal => {
+                "links to your own boards live on your sync server: connect to one in Settings → Sync"
+            }
+            Space::Team => "this app is not connected to the team's server",
+        })
+    })?;
+    Ok(Client::new(&account.url, account.token))
 }
 
 /// A server older than share links answers their routes with "not found".
@@ -802,15 +886,8 @@ pub fn set_member_picture(
     bytes: Option<Vec<u8>>,
 ) -> CommandResult<taskmaster_core::Member> {
     let state = app.state::<AppState>();
-    let account = lock(&state.config)
-        .sync
-        .clone()
-        .filter(|a| a.joined)
-        .ok_or_else(|| invalid("pictures live on your team's server: connect to one first"))?;
-    if lock(&state.team).is_none() {
-        return Err(invalid("only a member of a team has a picture"));
-    }
-    let client = Client::new(&account.url, account.token);
+    let client =
+        team_client(&state).ok_or_else(|| invalid("only a member of a team has a picture"))?;
     let member = match &bytes {
         Some(bytes) => {
             if let Some(team) = lock(&state.team).as_ref() {
@@ -826,57 +903,94 @@ pub fn set_member_picture(
         }
         e => client_error(&e),
     })?;
-    let _round = state.sync.lock_round();
-    sync_team_space(&app, &client).map_err(internal)?;
+    let team = Desktop::of(&app, Space::Team);
+    team.engine().sync_blocking(&team)?;
     Ok(member)
 }
 
-/// The links of `board_id`, or of every board this device's token reaches; newest first.
+/// The links of `board_id`, or of every board either connection reaches; newest first. One
+/// server that cannot be asked does not hide the other's.
 #[tauri::command(async)]
 #[specta::specta]
-pub fn share_links(
-    state: State<'_, AppState>,
-    board_id: Option<String>,
-) -> CommandResult<Vec<taskmaster_core::ShareLink>> {
-    let account = joined(&state)?;
-    Client::new(&account.url, account.token)
-        .share_links(board_id.as_deref())
-        .map_err(|e| share_error(&e))
+pub fn share_links(app: AppHandle, board_id: Option<String>) -> CommandResult<ShareLinks> {
+    if let Some(board_id) = board_id {
+        let host = board_connection(&app, &board_id)?;
+        let links = links_client(&host)?
+            .share_links(Some(&board_id))
+            .map_err(|e| share_error(&e))?;
+        return Ok(gather_links(vec![(host.space, Ok(links))]));
+    }
+    let [own, team] = [Space::Personal, Space::Team].map(|s| Desktop::of(&app, s));
+    let mut asked = vec![(own.space, own.joined())];
+    // The same token on the same server reaches the same links.
+    let reach = |a: &Option<SyncAccount>| a.as_ref().map(|a| (a.url.clone(), a.token.clone()));
+    if reach(&own.joined()) != reach(&team.joined()) {
+        asked.push((team.space, team.joined()));
+    }
+    let found = asked.into_iter().filter_map(|(space, account)| {
+        let account = account?;
+        let links = Client::new(&account.url, account.token).share_links(None);
+        let links = links.map_err(|e| format!("{}: {}", account.url, share_error(&e).message));
+        Some((space, links))
+    });
+    Ok(gather_links(found.collect()))
 }
 
-/// Makes a link. A board made a moment ago may not be on the server yet: then this device
-/// syncs first and asks again.
+/// What each connection answered, as one list. A member's token reaches the links of their
+/// own space on the team's server too, so one may come twice.
+fn gather_links(
+    found: Vec<(Space, Result<Vec<taskmaster_core::ShareLink>, String>)>,
+) -> ShareLinks {
+    let mut all = ShareLinks::default();
+    for (space, links) in found {
+        match links {
+            Ok(links) => {
+                for link in links {
+                    if all.links.iter().all(|known| known.link.id != link.id) {
+                        all.links.push(SpaceShareLink { space, link });
+                    }
+                }
+            }
+            Err(e) => all.errors.push(e),
+        }
+    }
+    all.links
+        .sort_by_key(|l| std::cmp::Reverse(l.link.created_at));
+    all
+}
+
+/// Makes a link, on the server of the board's space. A board made a moment ago may not be
+/// there yet: then this device syncs first and asks again.
 #[tauri::command(async)]
 #[specta::specta]
 pub fn create_share_link(
     app: AppHandle,
     link: taskmaster_core::NewShareLink,
 ) -> CommandResult<taskmaster_core::IssuedShareLink> {
-    let state = app.state::<AppState>();
-    let account = joined(&state)?;
-    let client = Client::new(&account.url, account.token);
+    let host = board_connection(&app, &link.board_id)?;
+    let client = links_client(&host)?;
+    // A team server that lacks the board looks for it among this person's own, making a space
+    // for them that they never asked for: what waits goes first.
+    if host.space == Space::Team && host.engine().status(&host).pending > 0 {
+        host.engine().sync_blocking(&host)?;
+    }
     let mut issued = match client.create_share_link(&link) {
         Err(taskmaster_client::Error::Http(404, message)) if message.contains("sync first") => {
-            {
-                let _round = state.sync.lock_round();
-                taskmaster_client::sync(&client, &state.store).map_err(|e| client_error(&e))?;
-                sync_team_space(&app, &client).map_err(internal)?;
-            }
+            host.engine().sync_blocking(&host)?;
             client.create_share_link(&link)
         }
         other => other,
     }
     .map_err(|e| share_error(&e))?;
-    link_url(&mut issued, &account.url);
+    link_url(&mut issued, client.base_url());
     Ok(issued)
 }
 
 /// Revokes a link: it stops opening at once, and pages showing it stop following.
 #[tauri::command(async)]
 #[specta::specta]
-pub fn revoke_share_link(state: State<'_, AppState>, id: String) -> CommandResult<()> {
-    let account = joined(&state)?;
-    Client::new(&account.url, account.token)
+pub fn revoke_share_link(app: AppHandle, space: Space, id: String) -> CommandResult<()> {
+    links_client(&Desktop::of(&app, space))?
         .revoke_share_link(&id)
         .map_err(|e| share_error(&e))
 }
@@ -906,30 +1020,52 @@ fn team_error(e: &taskmaster_client::Error) -> CommandError {
 #[tauri::command(async)]
 #[specta::specta]
 pub fn preview_invite(app: AppHandle, link: String) -> CommandResult<InviteOffer> {
-    let host = Desktop::of(&app);
-    Ok(host.state.sync.preview_invite(&host, &link)?)
+    let host = Desktop::of(&app, Space::Team);
+    Ok(host.engine().preview_invite(&host, &link)?)
 }
 
-/// Joins a team with an invite link, as `device_name`.
+/// Joins a team with an invite link, as `device_name`. The personal space and the server it
+/// syncs with, if any, are left alone (ADR 055).
 #[tauri::command(async)]
 #[specta::specta]
 pub fn join_team(app: AppHandle, link: String, device_name: String) -> CommandResult<SyncStatus> {
-    let host = Desktop::of(&app);
-    let _calendar = lock(&host.state.calendar.gate);
-    Ok(host.state.sync.join_team(&host, &link, &device_name)?)
+    let host = Desktop::of(&app, Space::Team);
+    Ok(host.engine().join_team(&host, &link, &device_name)?)
 }
 
 /// Leaves the team (ADR 048): the server takes this member out, which signs out every
-/// device of theirs, then this device stops syncing. Their own tasks stay on it.
+/// device of theirs, then this device's copy goes. Their own tasks stay on it; when they
+/// synced with the same server that ends too, its token being gone (ADR 055).
 #[tauri::command(async)]
 #[specta::specta]
 pub fn leave_team(app: AppHandle) -> CommandResult<SyncStatus> {
-    let host = Desktop::of(&app);
-    let client = on_team(host.state)?;
-    // What was written last goes to the team first, when it can.
-    host.state.sync.sync_now(&host);
+    let team = Desktop::of(&app, Space::Team);
+    let own = Desktop::of(&app, Space::Personal);
+    let client = on_team(team.state)?;
+    let account = team.account();
+    let shared = own
+        .joined()
+        .filter(|mine| account.as_ref().is_some_and(|a| a.url == mine.url));
+    // What was written last goes to the server first, when it can.
+    team.engine().sync_now(&team);
+    if shared.is_some() {
+        own.engine().sync_now(&own);
+    }
     client.leave_team().map_err(|e| team_error(&e))?;
-    sync_disconnect(app)
+    let status = disconnect(&team);
+    if let Some(mine) = shared {
+        let same = account.is_some_and(|a| a.token == mine.token);
+        // Another token there is this person's too, unless whoever runs the server made it
+        // for its own space.
+        let refused = || {
+            let answer = Client::new(&mine.url, mine.token.clone()).pull(0, 1);
+            matches!(answer, Err(taskmaster_client::Error::Unauthorized(_)))
+        };
+        if same || refused() {
+            disconnect(&own)?;
+        }
+    }
+    status
 }
 
 #[tauri::command(async)]

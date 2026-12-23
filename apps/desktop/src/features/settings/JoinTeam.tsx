@@ -1,6 +1,6 @@
-// Settings → Team on a device that syncs nowhere yet: join a team with an invite link
-// (ADR 048). The link names the server, so nothing else is typed: paste it, see who
-// invites you to what, name this device, join. How it starts comes next, as for a token.
+// Settings → Team on a device that is on no team: join one with an invite link (ADR 048).
+// The link names the server, so nothing else is typed: paste it, see who invites you to
+// what, name this device, join. One's own tasks, and where they sync, are left alone.
 
 import { useState } from "react";
 import { Button, cx, INPUT } from "../../components/ui";
@@ -100,7 +100,7 @@ export function JoinTeam({
               {offer.invite.for_device ? "." : ": once you join, you stay until you leave."}
             </p>
             <p className="mt-1 text-[12.5px] text-ink-3">
-              Your own tasks sync with this server too, in a space the team does not see.
+              Your own tasks stay as they are: none of them go to the team or its server.
             </p>
           </div>
           <label className="flex items-center gap-2 text-xs">

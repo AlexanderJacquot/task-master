@@ -56,7 +56,7 @@ async function renderAs(role: MemberRole, path: string) {
           team: { name: "Platform", me: { id: "me", name: "Cy", role: "member" } },
         }) as unknown as SyncStatus,
       onChanged: async () => () => {},
-      shareLinks: async () => [],
+      shareLinks: async () => ({ links: [], errors: [] }),
     },
   } as unknown as Api;
   const store = createTaskStore(api);

@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use taskmaster_client::{Client, oidc};
+use taskmaster_client::oidc;
 use taskmaster_core::{Attachment, Command, NewAttachment, Store, clean_file_name, mime_for};
 
 use crate::{AppError, AppResult, Core, Inner, SyncStatus, lock, not_found};
@@ -36,11 +36,10 @@ impl SignIn {
             .flow
             .finish(&code)
             .map_err(|message| AppError::Invalid { message })?;
-        let status = self
-            .inner
+        self.inner
             .engine
-            .finish_sign_in(&*self.inner, &self.server, &id_token)?;
-        Ok(self.inner.status(status))
+            .finish_sign_in(&self.inner.personal(), &self.server, &id_token)?;
+        self.inner.account_changed()
     }
 }
 
@@ -60,7 +59,8 @@ impl Core {
     /// Starts signing in to the connected server's identity provider. `redirect` is the
     /// app's registered callback (`taskmaster://oidc/callback`). Uses the network.
     pub fn sign_in(&self, redirect: String) -> AppResult<Arc<SignIn>> {
-        let (server, issuer, client_id) = self.inner.engine.sign_in_target(&*self.inner)?;
+        let (server, issuer, client_id) =
+            self.inner.engine.sign_in_target(&self.inner.personal())?;
         let flow = oidc::begin(&issuer, &client_id, &redirect)
             .map_err(|message| AppError::Invalid { message })?;
         Ok(Arc::new(SignIn {
@@ -89,21 +89,12 @@ impl Core {
     /// False when the server does not have it (yet). Uses the network.
     pub fn fetch_attachment(&self, id: String) -> AppResult<bool> {
         let (attachment, team) = self.inner.find_attachment(&id)?;
-        if !team {
-            return Ok(self
-                .inner
-                .engine
-                .fetch_file(&*self.inner, &attachment.hash)?);
-        }
-        // A team attachment comes from the team space's routes, with the same token.
-        let account = taskmaster_client::engine::Host::account(&*self.inner)
-            .filter(|a| a.joined)
-            .ok_or_else(|| AppError::Invalid {
-                message: "join a sync server first".into(),
-            })?;
-        let client = Client::new(&account.url, account.token).team();
-        taskmaster_client::fetch_file(&client, &self.inner.team, &attachment.hash)
-            .map_err(|e| AppError::internal(e.to_string()))
+        let (hash, inner) = (&attachment.hash, &self.inner);
+        Ok(if team {
+            inner.team_engine.fetch_file(&inner.on_team(), hash)?
+        } else {
+            inner.engine.fetch_file(&inner.personal(), hash)?
+        })
     }
 
     /// Attaches a file (a photo, a shared document) to a task: its content is copied into
@@ -158,7 +149,7 @@ impl Core {
             team.refresh_external_changes()?;
         }
         self.inner.reload_calendar();
-        self.inner.engine.kick();
+        self.sync_kick();
         Ok(())
     }
 }

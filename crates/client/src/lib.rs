@@ -645,6 +645,23 @@ fn lock(store: &dyn Replica) -> Result<Box<dyn DerefMut<Target = Store> + '_>> {
     store.lock_store()
 }
 
+/// Says which of this app and the server at `url` is behind, when their database versions
+/// differ: with two servers, run by different people, "the older one" tells nobody much.
+fn behind(url: &str, app: u32, server: u32) -> String {
+    let host = url.split_once("://").map_or(url, |(_, host)| host);
+    if server < app {
+        format!(
+            "{host} is behind this app (database version {server}, the app's is {app}): whoever \
+             runs it has to update it"
+        )
+    } else {
+        format!(
+            "this app is behind {host} (database version {app}, the server's is {server}): \
+             update the app"
+        )
+    }
+}
+
 /// One full sync round. Safe to repeat: everything is idempotent on the server.
 pub fn sync(client: &Client, store: &dyn Replica) -> Result<SyncReport> {
     sync_with(client, store, Files::All)
@@ -678,11 +695,7 @@ pub fn sync_with(client: &Client, store: &dyn Replica, files: Files) -> Result<S
     let schema = lock(store)?.schema_version()?;
     if info.schema_version != schema {
         return Err(Error::Schema {
-            message: format!(
-                "this app is at database version {schema} and the server at {}; update the \
-                 older one first",
-                info.schema_version
-            ),
+            message: behind(client.base_url(), schema, info.schema_version),
             server: Some(info.schema_version),
         });
     }

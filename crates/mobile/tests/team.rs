@@ -437,3 +437,98 @@ fn a_member_phone_syncs_the_team_space_beside_its_own() {
     assert_eq!(again.sync_status().team_name, None);
     assert!(!dir.join("team").exists());
 }
+
+/// The team server behind a front that fails what `broken` says.
+fn behind(t: &Team, broken: impl Fn(&str) -> bool + Clone + Send + Sync + 'static) -> String {
+    use axum::response::IntoResponse;
+    serve(router(t.state.clone()).layer(axum::middleware::from_fn(
+        move |request: axum::extract::Request, next: axum::middleware::Next| {
+            let fails = broken(request.uri().path());
+            async move {
+                if fails {
+                    return axum::http::StatusCode::BAD_GATEWAY.into_response();
+                }
+                next.run(request).await
+            }
+        },
+    )))
+}
+
+fn add_to_team(app: &Core, project_id: &str, title: &str) {
+    let task = NewTaskInput {
+        title: title.into(),
+        project_id: Some(project_id.into()),
+        ..NewTaskInput::default()
+    };
+    app.add_task(task, day()).unwrap();
+}
+
+/// A team project, made by Bob.
+fn team_project(t: &Team) -> String {
+    let bob = Client::new(&t.url, Some(t.bob.1.clone()));
+    let copy = bob_team(&t.bob.0);
+    sync(&bob.team(), &copy).unwrap();
+    let project = NewProject {
+        name: "API".into(),
+        ..NewProject::default()
+    };
+    let made = (copy.lock().unwrap())
+        .execute(Command::CreateProject { project })
+        .unwrap();
+    sync(&bob.team(), &copy).unwrap();
+    made.projects[0].id.clone()
+}
+
+#[test]
+fn one_space_failing_does_not_hold_the_other_back() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let t = team_server();
+    let project = team_project(&t);
+    let failing = Arc::new(AtomicBool::new(false));
+    let f = failing.clone();
+    let url = behind(&t, move |path| {
+        f.load(Ordering::SeqCst) && path.starts_with("/sync/")
+    });
+    let app = phone(&temp_dir("half"), &url, &t.ada.1);
+    app.capture("Mine".into(), day()).unwrap();
+    add_to_team(&app, &project, "Ours");
+    failing.store(true, Ordering::SeqCst);
+    let status = app.sync_now();
+    assert!(status.last_error.is_some_and(|e| !e.starts_with("team: ")));
+    let team = t.state.team.as_ref().unwrap();
+    let sent = team.store().snapshot().unwrap().tasks;
+    assert_eq!(sent.len(), 1, "the team's edit left all the same");
+    failing.store(false, Ordering::SeqCst);
+    let status = app.sync_now();
+    assert_eq!((status.last_error, status.pending), (None, 0));
+}
+
+#[test]
+fn edits_the_team_never_got_are_kept_when_its_copy_goes() {
+    let t = team_server();
+    let project = team_project(&t);
+    let dir = temp_dir("leaving");
+    let app = phone(&dir, &t.url, &t.ada.1);
+    let backups = || {
+        std::fs::read_dir(dir.join("backups")).map_or(0, |e| {
+            e.filter(|e| {
+                let name = e.as_ref().unwrap().file_name();
+                name.to_string_lossy().starts_with("team-unsent-")
+            })
+            .count()
+        })
+    };
+    app.sync_disconnect().unwrap();
+    assert!(!dir.join("team").exists());
+    assert_eq!(backups(), 0, "the server has all of it");
+
+    let app = {
+        drop(app);
+        phone(&dir, &t.url, &t.ada.1)
+    };
+    add_to_team(&app, &project, "Never sent");
+    let status = app.sync_disconnect().unwrap();
+    assert!(!status.configured && status.team_name.is_none());
+    assert!(!dir.join("team").exists());
+    assert_eq!(backups(), 1);
+}

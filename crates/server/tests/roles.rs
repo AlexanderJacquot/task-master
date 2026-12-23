@@ -6,10 +6,8 @@ use std::sync::mpsc::channel;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use taskmaster_client::engine::{
-    Engine, Host, JoinMode, SyncAccount, SyncStatus, TeamRound, team_round,
-};
-use taskmaster_client::{Client, Error as ClientError, Files, LiveEvent, sync};
+use taskmaster_client::engine::{Engine, Host, SyncAccount, SyncStatus, TeamRound, team_round};
+use taskmaster_client::{Client, Error as ClientError, Files, LiveEvent, Replica, sync};
 use taskmaster_core::*;
 use taskmaster_server::auth::{Scope, Tokens};
 use taskmaster_server::config::Config;
@@ -227,7 +225,7 @@ fn a_viewer_reads_and_comments_and_the_server_takes_nothing_else() {
 
 fn run_round(t: &Team, device: &Mutex<Option<Store>>) {
     let done = team_round(&t.bob(), device, Files::All).unwrap();
-    assert_eq!(done, TeamRound::Done);
+    assert!(matches!(done, TeamRound::Done(_)), "{done:?}");
 }
 
 #[test]
@@ -435,20 +433,16 @@ fn an_admin_runs_the_team_and_others_do_not() {
 // ---------------------------------------------------------------------------------------
 // Invites
 
-/// A shell reduced to what the engine asks of it.
+/// A shell's team connection, reduced to what the engine asks of it.
 struct Device {
-    store: Mutex<Store>,
+    team: Mutex<Option<Store>>,
     account: Mutex<Option<SyncAccount>>,
 }
 
 impl Device {
     fn new() -> Self {
         Self {
-            store: Mutex::new(
-                Store::open_in_memory()
-                    .unwrap()
-                    .with_files(temp_dir("files")),
-            ),
+            team: Mutex::new(None),
             account: Mutex::new(None),
         }
     }
@@ -456,11 +450,17 @@ impl Device {
         let account = self.account().unwrap();
         Client::new(&account.url, account.token)
     }
+    fn is_open(&self) -> bool {
+        self.team.lock().unwrap().is_some()
+    }
 }
 
 impl Host for Device {
-    fn store(&self) -> &Mutex<Store> {
-        &self.store
+    fn space(&self) -> Space {
+        Space::Team
+    }
+    fn store(&self) -> &dyn Replica {
+        &self.team
     }
     fn account(&self) -> Option<SyncAccount> {
         self.account.lock().unwrap().clone()
@@ -478,6 +478,18 @@ impl Host for Device {
     }
     fn device_name(&self) -> String {
         "desktop".into()
+    }
+    fn open_team(&self, info: &TeamInfo) -> Result<(), String> {
+        let mut team = self.team.lock().unwrap();
+        if team.is_none() {
+            let me = info.me.as_ref().unwrap();
+            *team = copy(&me.id).into_inner().unwrap();
+        }
+        Ok(())
+    }
+    fn close_team(&self) -> Result<Option<String>, String> {
+        *self.team.lock().unwrap() = None;
+        Ok(None)
     }
 }
 
@@ -521,20 +533,21 @@ fn someone_new_joins_with_a_link_and_syncs() {
     assert!(cy.account().is_none(), "looking uses nothing");
 
     let status = engine.join_team(&cy, &link, "Cy's laptop").unwrap();
-    assert!(status.signed_in && !status.joined);
-    assert_eq!(status.server_empty, Some(true));
+    assert!(status.signed_in && status.joined, "nothing to choose");
     assert_eq!(
         cy.client().info().unwrap().team.unwrap().me.unwrap().role,
         MemberRole::Viewer
     );
-    engine.join(&cy, JoinMode::Merge).unwrap();
-    assert_eq!(engine.sync_now(&cy).last_error, None);
+    let status = engine.sync_now(&cy);
+    assert_eq!(status.last_error, None);
+    assert_eq!(status.team.unwrap().me.unwrap().name, "Cy");
+    assert!(cy.is_open());
     assert!(t.ada().team_invites().unwrap().is_empty());
     let people = t.ada().team_people().unwrap();
     let person = people.iter().find(|p| p.name == "Cy").unwrap();
     assert_eq!(person.devices[0].name, "Cy@Cy's laptop");
 
-    // Once; and a device that syncs already keeps its server.
+    // Once; and a device on a team already keeps it.
     let again = engine.preview_invite(&Device::new(), &link).unwrap_err();
     assert!(again.message.contains("already used"), "{again}");
     let joined = engine.preview_invite(&cy, &link).unwrap_err();
@@ -542,7 +555,7 @@ fn someone_new_joins_with_a_link_and_syncs() {
 }
 
 #[test]
-fn anyone_leaves_the_team_and_keeps_their_own_tasks() {
+fn anyone_leaves_the_team_on_all_their_devices() {
     let t = team();
     let issued = invite(&t, "Cy", MemberRole::Viewer);
     let (engine, _kicks) = Engine::new();
@@ -551,10 +564,6 @@ fn anyone_leaves_the_team_and_keeps_their_own_tasks() {
     let link = invite_link(&t.url, &issued.token);
     let status = engine.join_team(&cy, &link, "laptop").unwrap();
     assert_eq!(status.server_team.as_deref(), Some("Platform"));
-    engine.join(&cy, JoinMode::Merge).unwrap();
-    (cy.store.lock().unwrap())
-        .execute(create_task("Mine"))
-        .unwrap();
     assert_eq!(engine.sync_now(&cy).last_error, None);
     // A second device of theirs goes with the first.
     let phone = (cy.client().invite_device().unwrap()).token;
@@ -571,8 +580,7 @@ fn anyone_leaves_the_team_and_keeps_their_own_tasks() {
     assert_eq!(names, ["Ada", "Bob"]);
     let status = engine.disconnect(&cy).unwrap();
     assert!(!status.configured && status.server_team.is_none());
-    let mine = cy.store.lock().unwrap().snapshot().unwrap().tasks;
-    assert_eq!(mine.len(), 1);
+    assert!(!cy.is_open());
 
     // The team keeps an admin; one of two may go.
     http(t.ada().leave_team(), 400, "only admin");
