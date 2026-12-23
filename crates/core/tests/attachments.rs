@@ -331,7 +331,10 @@ fn only_what_was_never_sent_is_backed_up_with_its_files() {
     let kept = Store::open(&target).unwrap();
     assert_eq!(kept.snapshot().unwrap().attachments.len(), 3);
     assert!(kept.files().unwrap().contains(&unsent.hash));
-    assert!(!kept.files().unwrap().contains(&sent.hash), "the server has it");
+    assert!(
+        !kept.files().unwrap().contains(&sent.hash),
+        "the server has it"
+    );
 }
 
 #[test]
