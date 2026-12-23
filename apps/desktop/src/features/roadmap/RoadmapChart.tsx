@@ -144,7 +144,9 @@ export type RoadmapChartProps = {
     milestones: ReadonlySet<string>;
     /** The milestones on an epic's row. */
     onRow: ReadonlyMap<string, Landmark[]>;
-    onOpenTask(id: string): void;
+    onOpenMark(mark: Landmark, rect: DOMRect): void;
+    /** Makes a task a milestone, or an ordinary one again; null where rows are not tasks. */
+    onToggleMilestone: ((id: string) => void) | null;
   } | null;
 };
 
@@ -644,7 +646,7 @@ export function RoadmapChart({
                 left={NAME_WIDTH}
                 hovered={hovered}
                 onHover={setHovered}
-                onOpen={rich.onOpenTask}
+                onOpen={rich.onOpenMark}
               />
             )}
           </div>
@@ -994,7 +996,9 @@ export function RoadmapChart({
                             onPointerDown={(event) => event.stopPropagation()}
                             onPointerEnter={() => setHovered(mark.key)}
                             onPointerLeave={() => setHovered(null)}
-                            onClick={() => mark.taskId && rich.onOpenTask(mark.taskId)}
+                            onClick={(event) =>
+                              rich.onOpenMark(mark, event.currentTarget.getBoundingClientRect())
+                            }
                             className={cx(
                               "absolute top-1/2 z-[5] -translate-x-1/2 -translate-y-1/2 rounded-sm text-rubric",
                               FOCUS,
@@ -1105,6 +1109,15 @@ export function RoadmapChart({
                       <ContextMenu.Item className={MENU_ITEM} onSelect={() => onOpen(item.id)}>
                         <ExternalIcon size={14} /> {openLabel(item)}
                       </ContextMenu.Item>
+                      {bar && rich?.onToggleMilestone && (
+                        <ContextMenu.Item
+                          className={MENU_ITEM}
+                          onSelect={() => rich.onToggleMilestone?.(item.id)}
+                        >
+                          <Diamond size={14} />
+                          {isMilestone ? "Not a milestone any more" : "Make it a milestone"}
+                        </ContextMenu.Item>
+                      )}
                       {bar ? (
                         <ContextMenu.Item
                           className={MENU_ITEM}

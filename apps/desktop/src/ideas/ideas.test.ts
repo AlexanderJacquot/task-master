@@ -1,17 +1,25 @@
 import { describe, expect, it } from "vitest";
 import { atMinute } from "../lib/calendar";
 import { DEFAULT_HOURS } from "../lib/planner";
-import type { CalendarEvent, Epic, Tag, Task } from "../lib/types";
+import type { CalendarEvent, Epic, Task } from "../lib/types";
 import type { ViewContext } from "../lib/views";
 import { STATUS, statuses, task, timeBlock } from "../test/fixtures";
 import { IDEAS, parseIdeas } from "./flags";
-import { labelSide, labelsThatFit, landmarksOf } from "./landmarks";
+import { eventMarks, labelSide, labelsThatFit, milestoneMarks } from "./landmarks";
+import {
+  addPlain,
+  addTicket,
+  allMilestones,
+  placeOf,
+  removeMilestone,
+  removeTicket,
+  setMilestones,
+  updatePlain,
+} from "./milestones";
 import { countdown, covered, dayLoad, fitTasks, loadState, needTime, upcoming } from "./overview";
 import { phaseSections, phasesOf } from "./phases";
-import { clickTag, stripHasTags, stripTags } from "./stripTags";
 
 const stamp = { created_at: 1, updated_at: 1, deleted_at: null };
-const tag = (id: string, name = id): Tag => ({ id, name, color: null, ...stamp });
 const byId = <T extends { id: string }>(list: T[]) =>
   Object.fromEntries(list.map((x) => [x.id, x])) as Record<string, T>;
 // A Wednesday; the 7th and 8th are the weekend.
@@ -34,42 +42,9 @@ const epic = (id: string, over: Partial<Epic> = {}): Epic => ({
 
 describe("ideas switches", () => {
   it("reads a list of names, all or none", () => {
-    expect(parseIdeas("tags,phases")).toEqual(["tags", "phases"]);
+    expect(parseIdeas("phases,roadmap")).toEqual(["roadmap", "phases"]);
     expect(parseIdeas("")).toEqual([...IDEAS]);
     expect(parseIdeas("none")).toEqual([]);
-  });
-});
-
-describe("tag strip", () => {
-  const tags = byId([tag("a"), tag("b"), tag("c"), tag("d")]);
-  const tasks = [["a", "b"], ["b"], ["b", "c"], ["a"], ["d"]].map((tag_ids) => task({ tag_ids }));
-
-  it("shows the most used tags and counts the others", () => {
-    const { shown, hidden } = stripTags(tasks, tags, [], { cap: 2 });
-    expect(shown.map((t) => t.id)).toEqual(["b", "a"]);
-    expect(hidden).toBe(2);
-  });
-  it("adds a picked tag past the cap without moving the others", () => {
-    const { shown, hidden } = stripTags(tasks, tags, ["d"], { cap: 2 });
-    expect(shown.map((t) => t.id)).toEqual(["b", "a", "d"]);
-    expect(hidden).toBe(1);
-  });
-  it("leaves out the page's own tag and tags that are gone", () => {
-    const { shown } = stripTags([task({ tag_ids: ["a", "gone"] })], tags, [], { without: "a" });
-    expect(shown).toEqual([]);
-  });
-  it("gives way to the Tags pill when it has nothing to show", () => {
-    const own = [task({ tag_ids: ["a"] })];
-    expect(stripHasTags(own, tags, [], { without: "a" })).toBe(false);
-    expect(stripHasTags(own, tags, ["none"], { without: "a" })).toBe(true);
-    expect(stripHasTags(own, tags, [])).toBe(true);
-  });
-  it("picks one tag, goes back to all, or adds to the others", () => {
-    expect(clickTag([], "a", false)).toEqual(["a"]);
-    expect(clickTag(["a"], "a", false)).toEqual([]);
-    expect(clickTag(["a", "b"], "a", false)).toEqual(["a"]);
-    expect(clickTag(["a"], "b", true)).toEqual(["a", "b"]);
-    expect(clickTag(["a", "b"], "a", true)).toEqual(["b"]);
   });
 });
 
@@ -182,22 +157,59 @@ describe("overview", () => {
   });
 });
 
+describe("milestones", () => {
+  it("adds, marks once, edits and removes", () => {
+    setMilestones([]);
+    addTicket("t");
+    addTicket("t");
+    addPlain({ title: "Beta", date: "2026-11-05", project_id: null, epic_id: null });
+    const [ticket, plain] = allMilestones();
+    expect(allMilestones()).toHaveLength(2);
+    updatePlain(plain?.id ?? "", { date: "2026-11-06" });
+    // A ticket has nothing of its own to edit.
+    updatePlain(ticket?.id ?? "", { title: "x" });
+    expect(allMilestones()).toEqual([ticket, { ...plain, date: "2026-11-06" }]);
+    removeTicket("t");
+    removeMilestone(plain?.id ?? "");
+    expect(allMilestones()).toEqual([]);
+  });
+  it("gives an epic's milestone the epic's project", () => {
+    const epics = { e: { project_id: "p" } };
+    expect(placeOf("epic:e", epics)).toEqual({ project_id: "p", epic_id: "e" });
+    expect(placeOf("project:q", epics)).toEqual({ project_id: "q", epic_id: null });
+    expect(placeOf("", epics)).toEqual({ project_id: null, epic_id: null });
+  });
+});
+
 describe("landmarks", () => {
-  it("takes milestones and all-day events, never timed ones", () => {
-    const event = (over: Partial<CalendarEvent>) =>
-      ({ calendar_id: "c", id: "x", title: "x", ...over }) as CalendarEvent;
-    const marks = landmarksOf(
-      [task({ id: "m", title: "Ship", due_date: "2026-11-09" }), task({ due_date: "2026-11-09" })],
+  it("shows a ticket on its due date and a plain milestone on its own", () => {
+    const ship = task({ id: "ship", title: "Ship", due_date: "2026-11-09", epic_id: "e" });
+    const tasks = byId([ship, task({ id: "undated" })]);
+    const plain = { task_id: null, done: true, project_id: "p", epic_id: null } as const;
+    const marks = milestoneMarks(
       [
-        event({ id: "trip", start_date: "2026-11-05", end_date: "2026-11-08" }),
-        event({ id: "call", start_at: 1, end_at: 2 }),
+        { id: "m1", task_id: "ship" },
+        { id: "m2", task_id: "undated" },
+        { id: "m3", task_id: "deleted" },
+        { id: "m4", title: "Beta", date: "2026-11-05", ...plain },
       ],
-      (t) => t.id === "m",
+      tasks,
       new Set(),
     );
+    expect(marks.map((m) => [m.title, m.start, m.taskId, m.done])).toEqual([
+      ["Beta", "2026-11-05", undefined, true],
+      ["Ship", "2026-11-09", "ship", false],
+    ]);
+  });
+  it("takes all-day events, never timed ones", () => {
+    const event = (over: Partial<CalendarEvent>) =>
+      ({ calendar_id: "c", id: "x", title: "x", ...over }) as CalendarEvent;
+    const marks = eventMarks([
+      event({ id: "trip", start_date: "2026-11-05", end_date: "2026-11-08" }),
+      event({ id: "call", start_at: 1, end_at: 2 }),
+    ]);
     expect(marks.map((m) => [m.key, m.start, m.end])).toEqual([
       ["event:c:trip", "2026-11-05", "2026-11-07"],
-      ["task:m", "2026-11-09", "2026-11-09"],
     ]);
   });
   it("drops labels that would cover another mark, milestones first", () => {

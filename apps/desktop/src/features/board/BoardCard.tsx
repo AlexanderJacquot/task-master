@@ -9,7 +9,7 @@ import {
 } from "../../components/TaskIcons";
 import { Chip, cx, Dot, PRIORITY_PILL } from "../../components/ui";
 import { MilestoneMark } from "../../ideas/MilestoneMark";
-import { MILESTONE_TAG, useIsMilestone } from "../../ideas/milestones";
+import { useIsMilestone } from "../../ideas/milestones";
 import { daysFrom, formatDue, isoDate } from "../../lib/dates";
 import { useOrnament } from "../../lib/ornaments";
 import type { Epic, Project, Status, Tag, Task } from "../../lib/types";
@@ -59,10 +59,7 @@ export const CardFace = memo(function CardFace(p: Props) {
   const project = task.project_id ? p.projects[task.project_id] : undefined;
   const epic = task.epic_id ? p.epics[task.epic_id] : undefined;
   const milestone = useIsMilestone()(task);
-  const tags = task.tag_ids
-    .flatMap((id) => (p.tags[id] ? [p.tags[id]] : []))
-    // The diamond says it already.
-    .filter((tag) => !milestone || tag.name.toLowerCase() !== MILESTONE_TAG);
+  const tags = task.tag_ids.flatMap((id) => (p.tags[id] ? [p.tags[id]] : []));
   const stamp = useDoneStamp();
   const flagged = (task.priority === "urgent" || task.priority === "high") && !done;
   const ribbon = useOrnament("priorityRibbon") !== null && flagged;

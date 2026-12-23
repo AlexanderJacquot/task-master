@@ -2,6 +2,7 @@
 // labels go so that none is cut.
 import { dayNumber, isoOf } from "../features/roadmap/timeline";
 import type { CalendarEvent, Task } from "../lib/types";
+import type { Milestone } from "./milestones";
 
 export interface Landmark {
   key: string;
@@ -10,36 +11,65 @@ export interface Landmark {
   /** First and last day, both included. */
   start: string;
   end: string;
-  /** A milestone's task. */
+  milestoneId?: string;
+  /** The task of a milestone that is a ticket. */
   taskId?: string;
+  projectId?: string | null;
   epicId?: string | null;
   done?: boolean;
 }
 
+const byDate = (a: Landmark, b: Landmark) => (a.start < b.start ? -1 : a.start > b.start ? 1 : 0);
+
 /**
- * Milestones with a date and all-day events (holidays, trips, a release day). Timed events
- * stay out: a roadmap with every meeting on it says nothing.
+ * The milestones by date. A ticket takes its task's title, due date and status: without a
+ * due date (or without its task) it is not on the roadmap.
  */
-export function landmarksOf(
-  tasks: Iterable<Task>,
-  events: Iterable<CalendarEvent>,
-  isMilestone: (task: Task) => boolean,
+export function milestoneMarks(
+  milestones: Iterable<Milestone>,
+  tasks: Record<string, Task>,
   closed: ReadonlySet<string>,
 ): Landmark[] {
   const out: Landmark[] = [];
-  for (const task of tasks) {
-    if (!task.due_date || !isMilestone(task)) continue;
+  for (const m of milestones) {
+    if (m.task_id === null) {
+      out.push({
+        key: `milestone:${m.id}`,
+        kind: "milestone",
+        milestoneId: m.id,
+        title: m.title,
+        start: m.date,
+        end: m.date,
+        projectId: m.project_id,
+        epicId: m.epic_id,
+        done: m.done,
+      });
+      continue;
+    }
+    const task = tasks[m.task_id];
+    if (!task?.due_date) continue;
     out.push({
-      key: `task:${task.id}`,
+      key: `milestone:${m.id}`,
       kind: "milestone",
+      milestoneId: m.id,
       title: task.title,
       start: task.due_date,
       end: task.due_date,
       taskId: task.id,
+      projectId: task.project_id,
       epicId: task.epic_id,
       done: closed.has(task.id),
     });
   }
+  return out.sort(byDate);
+}
+
+/**
+ * All-day events (holidays, trips, a release day). Timed events stay out: a roadmap with
+ * every meeting on it says nothing.
+ */
+export function eventMarks(events: Iterable<CalendarEvent>): Landmark[] {
+  const out: Landmark[] = [];
   for (const event of events) {
     if (!event.start_date || !event.end_date) continue;
     // An all-day event's end date is the day after its last.
@@ -52,7 +82,7 @@ export function landmarksOf(
       end: isoOf(last),
     });
   }
-  return out.sort((a, b) => (a.start < b.start ? -1 : a.start > b.start ? 1 : 0));
+  return out.sort(byDate);
 }
 
 /**

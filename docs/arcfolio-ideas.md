@@ -12,29 +12,21 @@ pnpm -C apps/desktop dev --port 1430
 ```
 
 Then http://localhost:1430/ideas.html: the real UI on sample data, with a switch per idea.
-Edits work and are lost on reload. `?ideas=tags,roadmap` (or `none`) and `?theme=dark` choose
+Edits work and are lost on reload. `?ideas=phases,roadmap` (or `none`) and `?theme=dark` choose
 how it opens. The code is in `apps/desktop/src/ideas/`, off everywhere else.
 
 ## Verdicts
 
 | Idea | Verdict | Left to do for real |
 |---|---|---|
-| Tag strip | Adopt | Small: remove the switch, component tests |
+| Tag strip | Dropped (tried, not useful) | |
 | Roadmap: today band, labels beside short bars, due flags | Adopt | Small in the app; the exported image (core) needs the same |
 | Roadmap: line of milestones and all-day events | Adopt, with milestones | The same, and events are not in the core's image input |
 | Dates and progress on epic swimlanes | Adopt | Small |
 | Phases tab (epics as columns) | Try it first | Medium: filters, keyboard moves, virtualized columns |
 | Overview panel | Adapt, after `Today = calendar` | Medium: its numbers rest on that rule |
-| Milestones | Adopt as a real field | Large: see below |
+| Milestones: plain ones and tickets, added from the roadmap | Adopt | Large: see below |
 | A4 PDF export, date locks | Drop | |
-
-### Tag strip
-
-`All`, then the six most used tags of the view, then "n more" (the usual checklist). A click
-shows only that tag, a second click everything; Ctrl/Cmd+click combines. It edits the view's own
-tag filter, so saved views keep it, and it replaces the Tags pill of the filter bar rather than
-adding a second control. Plain text, no borders or counts: it stays quiet beside the filters.
-Picking a tag never reorders the strip. A narrow window wraps it onto two lines.
 
 ### Roadmap
 
@@ -74,12 +66,31 @@ progress and the tasks, so a second notion would only compete with them. Two for
 
 ### Milestones
 
-The prototype reads a `#milestone` tag with a due date, which needs nothing new but is a hidden
-rule: renaming the tag breaks it. For real, a field on the task (`kind`: task or milestone),
-which means a migration, the sync server updated together with the desktops, the MCP tools, the
-capture syntax, the roadmap's image and test vectors, and both phones. An ADR first.
+Two kinds, one mark (a diamond):
+
+- **Plain**: a name and a date, with no work of its own. In an epic, in a project, or across all
+  projects. Ticked off as "Reached" by hand.
+- **Ticket**: an ordinary task marked as a milestone. Its title, due date and status are the
+  task's, so moving the task moves the milestone. Without a due date it is not on the roadmap.
+
+Added with **Add milestone** on the roadmap, which starts in the project or epic on screen: a
+plain one, a task there is (one without a due date is asked for it), or a new ticket. On an
+epic's timeline a task's row menu also has "Make it a milestone". A click on a diamond edits a
+plain one and opens a ticket. Taking the mark off a ticket leaves the task alone.
+
+The demo keeps them in memory (`src/ideas/milestones.ts`): a reload brings the samples back. For
+real, a table of its own rather than a field on the task, since a plain one is no task:
+`milestones` (`id`, `task_id` or `title` + `date` + `done_at`, `project_id`, `epic_id`), with
+its commands. That means a migration, the sync server updated together with the desktops, the
+MCP tools, the roadmap's image and test vectors, and both phones. An ADR first.
+
+### Events
+
+Not created in the app: they are the all-day events of the Google calendars shown (Settings),
+a read-only copy (ADR 014) that covers 14 days back to 180 days ahead. So a holiday or a trip is
+added in Google Calendar and appears after the next sync, and none shows without a connected
+calendar. Something that belongs to the plan rather than to the calendar is a plain milestone.
 
 ## Questions
 
-1. Milestones: a real field, or live with the tag for a while?
-2. Phases: only on the swimlanes, or the tab too?
+1. Phases: only on the swimlanes, or the tab too?

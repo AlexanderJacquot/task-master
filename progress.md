@@ -11,9 +11,10 @@ changes in the app. No schema change, no new command, no Rust.
   switch per idea. `pnpm -C apps/desktop dev --port 1430`, then
   http://localhost:1430/ideas.html.
 - The prototypes are in `src/ideas/`, behind `useIdea()`; only that page turns them on. Hooks in
-  `ViewPage`, `FilterBar`, `BoardView`, `BoardCard`, `TaskRow`, `RoadmapPage`, `RoadmapChart`.
-- Tag strip, richer roadmap, Overview panel beside Today, epics as phases, milestones (stand-in:
-  a task tagged `#milestone`). Verdicts, costs and open questions: `docs/arcfolio-ideas.md`.
+  `ViewPage`, `BoardView`, `BoardCard`, `TaskRow`, `RoadmapPage`, `RoadmapChart`.
+- Richer roadmap, Overview panel beside Today, epics as phases, milestones: plain ones (a name
+  and a date) or tickets (a task), added from the roadmap; in memory only. The tag strip was
+  tried and dropped. Verdicts, costs and open questions: `docs/arcfolio-ideas.md`.
 - Checked: Biome, tsc, `pnpm test`; tried in a browser in light and dark, at 1440 and 1024 px,
   with everything on and off. Not run: cargo checks (no Rust changed), the Tauri app, the
   medieval look, the phones.

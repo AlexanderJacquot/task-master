@@ -3,8 +3,9 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { BookmarkIcon as Bookmark, RoadmapIcon } from "../../components/TaskIcons";
 import { Button, cx, FOCUS, InlineInput, Select } from "../../components/ui";
 import { useIdea } from "../../ideas/flags";
-import { type Landmark, landmarksOf } from "../../ideas/landmarks";
-import { useIsMilestone } from "../../ideas/milestones";
+import { eventMarks, type Landmark, milestoneMarks } from "../../ideas/landmarks";
+import { AddMilestoneButton, MilestonePopover, type OpenMark } from "../../ideas/MilestoneForm";
+import { addTicket, removeTicket, useIsMilestone, useMilestones } from "../../ideas/milestones";
 import { parseIso } from "../../lib/calendar";
 import { isoDate } from "../../lib/dates";
 import { loadOpenOnDoubleClick } from "../../lib/roadmapPrefs";
@@ -179,19 +180,27 @@ export function RoadmapPage({
   const api = useApi();
   const shownProjects = epic?.project_id ? [epic.project_id] : effectiveFilter.projects;
   const shownProjectsKey = shownProjects.join(",");
-  const milestoneMarks = useMemo(() => {
+  const milestones = useMilestones();
+  const canAddMilestone = useIdea("milestones") && richRoadmap;
+  const [openMark, setOpenMark] = useState<OpenMark | null>(null);
+  const marks = useMemo(() => {
     if (!richRoadmap) return [];
     const picked = shownProjectsKey ? shownProjectsKey.split(",") : [];
-    const mine = all.filter((t) => !picked.length || picked.includes(t.project_id ?? FILTER_NONE));
-    return landmarksOf(mine, [], isMilestone, closed);
-  }, [richRoadmap, all, shownProjectsKey, isMilestone, closed]);
+    return milestoneMarks(milestones, tasks, closed).filter(
+      // A plain one without a project stands for all of them.
+      (m) =>
+        !picked.length ||
+        picked.includes(m.projectId ?? FILTER_NONE) ||
+        (!m.projectId && !m.taskId),
+    );
+  }, [richRoadmap, milestones, tasks, shownProjectsKey, closed]);
   const range = useMemo(() => {
     const dates: string[] = [];
     for (const item of items) if (item.bar) dates.push(item.bar.start, item.bar.end);
     if (deadlineDate) dates.push(deadlineDate);
-    for (const mark of milestoneMarks) dates.push(mark.start);
+    for (const mark of marks) dates.push(mark.start);
     return rangeOf(dates, today, effectiveFilter.zoom);
-  }, [items, deadlineDate, today, effectiveFilter.zoom, milestoneMarks]);
+  }, [items, deadlineDate, today, effectiveFilter.zoom, marks]);
   const eventRange = useMemo(() => {
     const after = isoOf(dayNumber(range.from) + range.days);
     return {
@@ -204,19 +213,23 @@ export function RoadmapPage({
   const { events } = useCalendarEvents(richRoadmap ? api.calendar : undefined, eventRange);
   const rich = useMemo(() => {
     if (!richRoadmap) return null;
-    // On an epic's timeline its own milestones have a row each: the line has the others.
-    const inLane = milestoneMarks.filter((mark) => !epicId || mark.epicId !== epicId);
+    // On an epic's timeline its own tickets have a row each: the line has the others.
+    const inLane = marks.filter((mark) => !epicId || !mark.taskId || mark.epicId !== epicId);
     const onRow = new Map<string, Landmark[]>();
     if (level === "epics")
-      for (const mark of milestoneMarks)
+      for (const mark of marks)
         if (mark.epicId) onRow.set(mark.epicId, [...(onRow.get(mark.epicId) ?? []), mark]);
     return {
-      landmarks: [...inLane, ...landmarksOf([], events, isMilestone, closed)],
-      milestones: new Set(milestoneMarks.flatMap((mark) => mark.taskId ?? [])),
+      landmarks: [...inLane, ...eventMarks(events)],
+      milestones: new Set(marks.flatMap((mark) => mark.taskId ?? [])),
       onRow,
-      onOpenTask: openTask,
+      onOpenMark: (mark: Landmark, rect: DOMRect) => setOpenMark({ mark, rect }),
+      onToggleMilestone:
+        level === "tasks" && canAddMilestone
+          ? (id: string) => (isMilestone({ id }) ? removeTicket(id) : addTicket(id))
+          : null,
     };
-  }, [richRoadmap, milestoneMarks, events, isMilestone, closed, epicId, level, openTask]);
+  }, [richRoadmap, marks, events, isMilestone, epicId, level, canAddMilestone]);
   const scheduled = items.filter((item) => item.bar).length;
   const late = links.filter((link) => link.late).length;
   const pastDeadline = deadlineDate
@@ -380,6 +393,9 @@ export function RoadmapPage({
         >
           Epic page
         </Button>
+      )}
+      {canAddMilestone && (
+        <AddMilestoneButton projectId={epic?.project_id ?? projectId ?? null} epicId={epicId} />
       )}
       <Button size="sm" onClick={() => setTodaySeq((n) => n + 1)}>
         Today
@@ -597,7 +613,8 @@ export function RoadmapPage({
           {notice}
         </p>
       )}
-      {rows.length ? (
+      <MilestonePopover open={openMark} onClose={() => setOpenMark(null)} onOpenTask={openTask} />
+      {rows.length || marks.length ? (
         <RoadmapChart
           rows={rows}
           links={links}

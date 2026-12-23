@@ -1,5 +1,6 @@
 // Sample data for the ideas demo (`ideas.html`): dated epics, milestones, a filled
 // calendar and more tags than fit on a line, on top of the README's demo data.
+import type { Milestone } from "../ideas/milestones";
 import type { CalendarApi } from "../lib/api";
 import { addDays, atMinute } from "../lib/calendar";
 import { isoDate } from "../lib/dates";
@@ -25,7 +26,6 @@ function workday(n: number): string {
 
 const tag = (id: string, name: string, color: string): Tag => ({ id, name, color, ...stamp });
 const extraTags = [
-  tag("g-mile", "milestone", "#b45309"),
   tag("g-legal", "legal", "#64748b"),
   tag("g-perf", "performance", "#ef4444"),
   tag("g-a11y", "accessibility", "#22c55e"),
@@ -68,7 +68,6 @@ const site = (epic_id: string, over: Partial<Task>) =>
 const book = (epic_id: string, over: Partial<Task>) =>
   t({ project_id: "p-book", epic_id, ...over });
 
-const mile = { tag_ids: ["g-mile"] };
 const more: Task[] = [
   site("e-design", {
     title: "Contrast audit",
@@ -96,7 +95,6 @@ const more: Task[] = [
     title: "Components frozen",
     status_id: STATUS.todo,
     due_date: day(2),
-    ...mile,
   }),
   site("e-shop", {
     title: "Address form",
@@ -116,7 +114,6 @@ const more: Task[] = [
     title: "First test order",
     status_id: STATUS.backlog,
     due_date: day(12),
-    ...mile,
   }),
   site("e-launch", {
     title: "Invite the beta group",
@@ -136,7 +133,6 @@ const more: Task[] = [
     title: "Public launch",
     status_id: STATUS.backlog,
     due_date: day(34),
-    ...mile,
   }),
   site("e-legal", {
     title: "Cookie notice",
@@ -171,7 +167,6 @@ const more: Task[] = [
     title: "Manuscript done",
     status_id: STATUS.backlog,
     due_date: day(16),
-    ...mile,
   }),
   book("e-proof", {
     title: "Check the color proofs",
@@ -190,7 +185,6 @@ const more: Task[] = [
     title: "To the printer",
     status_id: STATUS.backlog,
     due_date: day(41),
-    ...mile,
   }),
 ];
 
@@ -209,6 +203,35 @@ const patches: Record<string, Partial<Task>> = {
 };
 const tasks = [...baseTasks.map((x) => ({ ...x, ...patches[x.title] })), ...more];
 const idOf = (title: string) => tasks.find((x) => x.title === title)?.id ?? "";
+
+/** Tickets marked as milestones, and two plain ones: in a project, and across all of them. */
+export const demoMilestones: Milestone[] = [
+  ...[
+    "Components frozen",
+    "First test order",
+    "Public launch",
+    "Manuscript done",
+    "To the printer",
+  ].map((title, i) => ({ id: `mt-${i}`, task_id: idOf(title) })),
+  {
+    id: "mp-1",
+    task_id: null,
+    title: "Beta opens",
+    date: day(24),
+    done: false,
+    project_id: "p-site",
+    epic_id: "e-launch",
+  },
+  {
+    id: "mp-2",
+    task_id: null,
+    title: "End of quarter",
+    date: day(48),
+    done: false,
+    project_id: null,
+    epic_id: null,
+  },
+];
 
 const at = (iso: string, hour: number) => atMinute(iso, Math.round(hour * 60));
 const block = (title: string, iso: string, from: number, to: number) =>

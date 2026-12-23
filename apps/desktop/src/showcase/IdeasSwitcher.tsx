@@ -1,21 +1,15 @@
 // The switches of `ideas.html`: each idea on or off over the same page, and links to where it
-// shows. `?ideas=tags,roadmap` (or `none`) and `?theme=dark` choose how it opens; both are
+// shows. `?ideas=phases,roadmap` (or `none`) and `?theme=dark` choose how it opens; both are
 // then kept for the tab and leave the address, since the hash router would take them for the
 // route's own search.
 import { useState } from "react";
 import { cx, FOCUS } from "../components/ui";
 import { IDEAS, type Idea, parseIdeas, setIdeas, useIdeas } from "../ideas/flags";
+import { setMilestones } from "../ideas/milestones";
 import { applyTheme } from "../lib/theme";
+import { demoMilestones } from "./ideasDemo";
 
 const TEXT: Record<Idea, { name: string; what: string; where: Array<[string, string]> }> = {
-  tags: {
-    name: "Tag strip",
-    what: "One click filters by a tag. Ctrl/⌘+click adds another.",
-    where: [
-      ["Project", "#/project/p-site"],
-      ["All tasks", "#/all"],
-    ],
-  },
   roadmap: {
     name: "Richer roadmap",
     what: "Today band, events, labels beside short bars, flags on close dates.",
@@ -36,7 +30,7 @@ const TEXT: Record<Idea, { name: string; what: string; where: Array<[string, str
   },
   milestones: {
     name: "Milestones",
-    what: "A diamond on tasks tagged #milestone, everywhere they show.",
+    what: "Add milestone on the roadmap: a plain one or a ticket. A diamond marks them everywhere.",
     where: [
       ["Roadmap", "#/roadmap"],
       ["Project", "#/project/p-site"],
@@ -55,6 +49,7 @@ export function startIdeas(params: URLSearchParams) {
     const value = params.get(name);
     if (value !== null) sessionStorage.setItem(key, value);
   }
+  setMilestones(demoMilestones);
   setIdeas(parseIdeas(sessionStorage.getItem(ON_KEY) ?? ""));
   showTheme(sessionStorage.getItem(THEME_KEY) === "dark");
   if (location.search) history.replaceState(null, "", location.pathname + location.hash);

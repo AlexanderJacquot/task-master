@@ -19,7 +19,7 @@ import { readHours } from "../lib/planner";
 import { todayTasks, type ViewContext } from "../lib/views";
 import { scheduleTask } from "../store/actions";
 import { useApi, useStoreState, useTaskStore } from "../store/context";
-import { useIsMilestone } from "./milestones";
+import { useIsMilestone, useMilestones } from "./milestones";
 import {
   countdown,
   type DayLoad,
@@ -92,6 +92,7 @@ export function OverviewPanel({ onClose }: { onClose(): void }) {
   const projects = useStoreState((s) => s.projects);
   const statuses = useStoreState((s) => s.statuses);
   const isMilestone = useIsMilestone();
+  const milestones = useMilestones();
   const now = useNow();
   const today = isoDate(new Date(now));
   const [hours] = useState(loadHours);
@@ -137,8 +138,8 @@ export function OverviewPanel({ onClose }: { onClose(): void }) {
     [waiting, ctx, today, hours, now, blocks, busy],
   );
   const next = useMemo(
-    () => upcoming(tasks, Object.values(epics), ctx, isMilestone),
-    [tasks, epics, ctx, isMilestone],
+    () => upcoming(tasks, Object.values(epics), ctx, isMilestone, milestones),
+    [tasks, epics, ctx, isMilestone, milestones],
   );
   const load = week[0];
   if (!load) return null;
@@ -229,8 +230,9 @@ export function OverviewPanel({ onClose }: { onClose(): void }) {
                 );
                 return (
                   <li key={`${item.kind}:${item.id}`} title={item.date}>
-                    {epic ? (
-                      <Link to="/roadmap" search={{ epic: epic.id }} className={row}>
+                    {epic || !taskMap[item.id] ? (
+                      // An epic opens its timeline, a plain milestone the roadmap it is on.
+                      <Link to="/roadmap" search={epic ? { epic: epic.id } : {}} className={row}>
                         {face}
                       </Link>
                     ) : (

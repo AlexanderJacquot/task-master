@@ -3,7 +3,7 @@
 // (`ideas.html`, src/showcase/IdeasSwitcher.tsx).
 import { useSyncExternalStore } from "react";
 
-export const IDEAS = ["tags", "roadmap", "overview", "phases", "milestones"] as const;
+export const IDEAS = ["roadmap", "overview", "phases", "milestones"] as const;
 export type Idea = (typeof IDEAS)[number];
 
 let on: ReadonlySet<Idea> = new Set();
@@ -30,7 +30,7 @@ export function useIdea(idea: Idea): boolean {
   return useIdeas().has(idea);
 }
 
-/** "tags,roadmap" → those ideas; empty → all of them; "none" → none. */
+/** "phases,roadmap" → those ideas; empty → all of them; "none" → none. */
 export function parseIdeas(text: string): Idea[] {
   if (!text.trim()) return [...IDEAS];
   const names = text.split(",").map((name) => name.trim());

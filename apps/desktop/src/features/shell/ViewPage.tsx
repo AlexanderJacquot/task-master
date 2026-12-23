@@ -18,8 +18,6 @@ import { Button, cx, FOCUS, InlineInput, Select } from "../../components/ui";
 import { useIdea } from "../../ideas/flags";
 import { OverviewPanel, useOverviewOpen } from "../../ideas/OverviewPanel";
 import { PhaseBoard } from "../../ideas/PhaseBoard";
-import { stripHasTags } from "../../ideas/stripTags";
-import { TagStrip } from "../../ideas/TagStrip";
 import { buildBoard, type Lane, laneFields } from "../../lib/board";
 import { loadOpenInPanel, withDefaultProject } from "../../lib/capturePrefs";
 import { isoDate } from "../../lib/dates";
@@ -324,7 +322,6 @@ function ViewBody({
   const showingRoadmap = extraTab === "roadmap" && roadmap !== undefined;
   const { task: selectedId } = useSearch({ strict: false }) as { task?: string };
   // Ideas being tried out (src/ideas): off except on the demo page.
-  const tagStrip = useIdea("tags");
   const phasesIdea = useIdea("phases") && scope.kind === "project";
   // An open task takes the panel's place: with both, the list has no room for its titles.
   const overviewIdea = useIdea("overview") && scope.kind === "today" && !selectedId;
@@ -450,16 +447,6 @@ function ViewBody({
           }),
     [board, visibleTasks, spec, ctx, viewStatuses, collapsedGroups, collapsedTasks, expandedTasks],
   );
-  /** The view's tasks with every filter but the tags, for the tag strip. */
-  const stripTasks = useMemo(() => {
-    if (!tagStrip) return [];
-    const untagged = { ...spec, filter: { ...spec.filter, tag_ids: [] } };
-    const ids = listedIds(visibleTasks, untagged, ctx);
-    return visibleTasks.filter((t) => ids.has(t.id));
-  }, [tagStrip, visibleTasks, spec, ctx]);
-  const ownTag = stableScope.kind === "tag" ? stableScope.id : undefined;
-  const stripShown =
-    tagStrip && stripHasTags(stripTasks, tags, display.filter.tag_ids, { without: ownTag });
   // Read by the chevron's handler, which stays stable so memoized rows do not re-render.
   const rowsRef = useRef(rows);
   rowsRef.current = rows;
@@ -872,15 +859,6 @@ function ViewBody({
         {showingPhases && scope.kind === "project" && (
           <PhaseBoard projectId={scope.id} selectedId={selectedId ?? null} onOpen={onOpen} />
         )}
-        {!showingExtra && stripShown && (
-          <TagStrip
-            tasks={stripTasks}
-            tags={tags}
-            selected={display.filter.tag_ids}
-            onChange={(tag_ids) => setDisplay({ filter: { ...display.filter, tag_ids } })}
-            without={ownTag}
-          />
-        )}
         {!showingExtra && filtersShown && (
           <FilterBar
             filter={display.filter}
@@ -890,7 +868,6 @@ function ViewBody({
             epics={epics}
             tags={tags}
             projectId={viewProjectId}
-            hideTags={stripShown}
           />
         )}
         {!showingExtra && (
