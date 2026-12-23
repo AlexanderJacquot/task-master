@@ -6,9 +6,9 @@ import type { ViewContext } from "../lib/views";
 import { STATUS, statuses, task, timeBlock } from "../test/fixtures";
 import { IDEAS, parseIdeas } from "./flags";
 import { labelSide, labelsThatFit, landmarksOf } from "./landmarks";
-import { countdown, covered, dayLoad, fitTasks, loadState, upcoming } from "./overview";
+import { countdown, covered, dayLoad, fitTasks, loadState, needTime, upcoming } from "./overview";
 import { phaseSections, phasesOf } from "./phases";
-import { clickTag, stripTags } from "./stripTags";
+import { clickTag, stripHasTags, stripTags } from "./stripTags";
 
 const stamp = { created_at: 1, updated_at: 1, deleted_at: null };
 const tag = (id: string, name = id): Tag => ({ id, name, color: null, ...stamp });
@@ -58,6 +58,12 @@ describe("tag strip", () => {
     const { shown } = stripTags([task({ tag_ids: ["a", "gone"] })], tags, [], { without: "a" });
     expect(shown).toEqual([]);
   });
+  it("gives way to the Tags pill when it has nothing to show", () => {
+    const own = [task({ tag_ids: ["a"] })];
+    expect(stripHasTags(own, tags, [], { without: "a" })).toBe(false);
+    expect(stripHasTags(own, tags, ["none"], { without: "a" })).toBe(true);
+    expect(stripHasTags(own, tags, [])).toBe(true);
+  });
   it("picks one tag, goes back to all, or adds to the others", () => {
     expect(clickTag([], "a", false)).toEqual(["a"]);
     expect(clickTag(["a"], "a", false)).toEqual([]);
@@ -69,7 +75,7 @@ describe("tag strip", () => {
 
 describe("overview", () => {
   const input = (tasks: Task[], over: Partial<Parameters<typeof dayLoad>[1]> = {}) => ({
-    tasks,
+    waiting: needTime(tasks, over.blocks ?? [], ctx),
     blocks: [],
     events: [],
     hours: DEFAULT_HOURS,
@@ -95,6 +101,31 @@ describe("overview", () => {
       }),
     );
     expect(load).toMatchObject({ booked: 60, unplaced: 30, unknown: 1, capacity: 480 });
+  });
+  it("counts a task scheduled on another day only there", () => {
+    const friday = task({ due_date: "2026-11-06", estimate_min: 240 });
+    const late = task({ due_date: "2026-11-01", estimate_min: 60 });
+    const blocks = [
+      timeBlock({
+        task_id: friday.id,
+        start_at: at("2026-11-05", 9),
+        end_at: at("2026-11-05", 13),
+      }),
+      timeBlock({ task_id: late.id, start_at: at("2026-11-05", 14), end_at: at("2026-11-05", 15) }),
+    ];
+    const week = input([friday, late], { blocks });
+    expect(dayLoad(today, week)).toMatchObject({ booked: 0, unplaced: 0 });
+    expect(dayLoad("2026-11-05", week)).toMatchObject({ booked: 300, unplaced: 0 });
+    expect(dayLoad("2026-11-06", week)).toMatchObject({ booked: 0, unplaced: 0 });
+  });
+  it("still asks for time after a block that is past, and counts subtasks, not their parent", () => {
+    const again = task({ due_date: today, estimate_min: 60 });
+    const parent = task({ due_date: today, estimate_min: 120 });
+    const child = task({ due_date: today, estimate_min: 30, parent_id: parent.id });
+    const blocks = [
+      timeBlock({ task_id: again.id, start_at: at("2026-11-03", 9), end_at: at("2026-11-03", 10) }),
+    ];
+    expect(needTime([again, parent, child], blocks, ctx)).toEqual([again, child]);
   });
   it("puts late tasks on today, and leaves done and agents' tasks out", () => {
     const load = dayLoad(
@@ -180,6 +211,13 @@ describe("landmarks", () => {
     expect(
       labelsThatFit([label("a", 0, 80), label("b", 50, 40, true), label("c", 200, 40)]),
     ).toEqual(new Set(["b", "c"]));
+    // A milestone's label may run over an event's box, not over another milestone.
+    expect(labelsThatFit([label("m", 0, 80, true), label("event", 50, 200)])).toEqual(
+      new Set(["m"]),
+    );
+    expect(labelsThatFit([label("m", 0, 80, true), label("n", 50, 40, true)])).toEqual(
+      new Set(["n"]),
+    );
   });
   it("puts a label that does not fit beside its bar, away from its arrow", () => {
     expect(labelSide(40, 100, { out: true, in: false })).toBe("in");

@@ -8,7 +8,8 @@ Running log for task-master. Read at the start of every session; update at the e
 `feat/arcfolio-ideas`, off `main` at `85aa523`; task `01a2961a-d322`). An exploration: nothing
 changes in the app. No schema change, no new command, no Rust.
 - **`ideas.html`** (development only, like `showcase.html`): the real UI on sample data with a
-  switch per idea. `pnpm -C apps/desktop dev`, then http://localhost:1420/ideas.html.
+  switch per idea. `pnpm -C apps/desktop dev --port 1430`, then
+  http://localhost:1430/ideas.html.
 - The prototypes are in `src/ideas/`, behind `useIdea()`; only that page turns them on. Hooks in
   `ViewPage`, `FilterBar`, `BoardView`, `BoardCard`, `TaskRow`, `RoadmapPage`, `RoadmapChart`.
 - Tag strip, richer roadmap, Overview panel beside Today, epics as phases, milestones (stand-in:

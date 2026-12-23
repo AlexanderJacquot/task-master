@@ -5,11 +5,13 @@ attached to the task: this works from its descriptions.
 
 ## Try them
 
+On the branch `feat/arcfolio-ideas` (1430, so that it can run beside the app's own dev server):
+
 ```bash
-pnpm -C apps/desktop dev
+pnpm -C apps/desktop dev --port 1430
 ```
 
-Then http://localhost:1420/ideas.html: the real UI on sample data, with a switch per idea.
+Then http://localhost:1430/ideas.html: the real UI on sample data, with a switch per idea.
 Edits work and are lost on reload. `?ideas=tags,roadmap` (or `none`) and `?theme=dark` choose
 how it opens. The code is in `apps/desktop/src/ideas/`, off everywhere else.
 
@@ -40,8 +42,10 @@ Picking a tag never reorders the strip. A narrow window wraps it onto two lines.
 - A label that does not fit goes beside its bar, on the side without an arrow.
 - Flags only on unfinished work that is late or ends within three days.
 - Events: all-day ones only (holidays, trips, a freeze). Every meeting would bury the rest.
-- Labels on that line give way when they would touch another mark; pointing at a mark shows its
-  name and its days down the chart. At the month scale most names hide.
+- Names on that line give way when they would run into the next milestone; an event's also when
+  its box is too short beside another mark. Pointing at a mark shows its name and its days down
+  the chart. So some names hide at the week scale, and most at the month scale: worth judging on
+  a real, busier project.
 - Dropped: a PDF export (the SVG export prints), and date locks (a bar moves only when dragged,
   and undo brings it back).
 
@@ -50,11 +54,13 @@ Picking a tag never reorders the strip. A narrow window wraps it onto two lines.
 What Today does not say: how full the day is, which tasks fit in which real gap (a click
 schedules them), the week ahead, and what comes next. It repeats nothing from the list.
 
-- A task with a block today counts as its block; only the others add their estimate.
+- A task on the calendar, today or later, counts as its block on that day; only the others add
+  their estimate, on the day they are planned for or due. A parent leaves it to its subtasks.
 - Free time is what is left from now on, in the calendar's working hours, around events, blocks
   and lunch. After hours it says there is none left.
 - Tasks without an estimate are counted apart, not guessed. A gap offered to one is an hour.
-- It needs about 1180 px: under that it took the place of the task titles, so it hides.
+- It needs room: in a window under 1180 px, or with a task open beside it, the list lost its
+  titles. It hides then, which means it is gone while you work through tasks from Today.
 
 ### Phases
 

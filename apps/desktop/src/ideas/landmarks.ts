@@ -56,23 +56,30 @@ export function landmarksOf(
 }
 
 /**
- * Which labels fit on one line. Every mark is drawn (`mark` px from its left edge), so a
- * label is kept only when it covers no other mark and no label kept before it. Milestones
- * choose first, then events, each from left to right.
+ * Which labels fit on one line. Every mark is drawn (`mark` px from its left edge).
+ * Milestones (`first`) choose before events, each from left to right: a milestone's label
+ * covers no other milestone (it may run over an event's box), an event's covers nothing.
  */
 export function labelsThatFit(
   labels: Array<{ key: string; left: number; mark: number; width: number; first?: boolean }>,
   gap = 8,
 ): Set<string> {
-  const taken = labels.map((l) => ({ key: l.key, from: l.left, to: l.left + l.mark }));
+  const taken = labels.map((l) => ({
+    key: l.key,
+    from: l.left,
+    to: l.left + l.mark,
+    box: !l.first,
+  }));
   const kept = new Set<string>();
   for (const label of [...labels].sort(
     (a, b) => Number(b.first ?? false) - Number(a.first ?? false) || a.left - b.left,
   )) {
     const from = label.left;
     const to = label.left + label.width + gap;
-    if (taken.some((t) => t.key !== label.key && from < t.to && to > t.from)) continue;
-    taken.push({ key: label.key, from, to });
+    const covers = (t: (typeof taken)[number]) =>
+      t.key !== label.key && !(label.first && t.box) && from < t.to && to > t.from;
+    if (taken.some(covers)) continue;
+    taken.push({ key: label.key, from, to, box: false });
     kept.add(label.key);
   }
   return kept;

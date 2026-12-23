@@ -83,8 +83,10 @@ export function LandmarkLane({
                 onBlur={() => onHover(null)}
                 {...hover}
                 className={cx(
-                  "absolute top-0.5 bottom-0.5 flex items-center gap-1.5 rounded whitespace-nowrap text-ink",
-                  hovered === mark.key && "z-[2] bg-raised",
+                  // Over an event's box, which its label may reach.
+                  "absolute top-0.5 bottom-0.5 z-[1] flex items-center gap-1.5 rounded whitespace-nowrap text-ink",
+                  label && "bg-raised",
+                  hovered === mark.key && "z-[2]",
                   FOCUS,
                 )}
                 style={{ left: x + width / 2 - 6 }}

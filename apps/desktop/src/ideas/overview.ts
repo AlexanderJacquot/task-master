@@ -29,19 +29,36 @@ export interface DayLoad {
   capacity: number;
   /** Minutes on the calendar: events and time blocks. */
   booked: number;
-  /** Estimates of the day's open tasks that have no block that day. */
+  /** Estimates of the day's open tasks that are not on the calendar. */
   unplaced: number;
   /** The day's open tasks with neither a block nor an estimate: not in the numbers. */
   unknown: number;
 }
 
 export interface LoadInput {
-  tasks: Task[];
+  /** Those that still need time (`needTime`). */
+  waiting: Task[];
   blocks: TimeBlock[];
   /** Timed events and meetings. */
   events: Span[];
   hours: PlanHours;
   ctx: ViewContext;
+}
+
+/**
+ * The open tasks whose time is still to find, as the calendar's planner sees them: no block
+ * today or later (a task due on Friday with a block on Thursday has its time), and no open
+ * subtasks (the work is in those).
+ */
+export function needTime(tasks: Task[], blocks: TimeBlock[], ctx: ViewContext): Task[] {
+  const from = atMinute(ctx.today, 0);
+  const placed = new Set(
+    blocks.filter((b) => holdsTime(b) && b.end_at > from).map((b) => b.task_id),
+  );
+  const parents = new Set(tasks.filter((t) => isOpen(t, ctx)).map((t) => t.parent_id));
+  return tasks.filter(
+    (t) => !isAgentTask(t) && isOpen(t, ctx) && !placed.has(t.id) && !parents.has(t.id),
+  );
 }
 
 /** A task's day: the one it is planned for, else its due date (late ones: today). */
@@ -52,21 +69,19 @@ function dayOf(task: Task, today: string): string | null {
 }
 
 /**
- * How full a day is. The calendar comes first: a task with a block that day counts as its
- * block, and only the others add their estimate.
+ * How full a day is. The calendar comes first: a task with a block counts as its block, on
+ * the block's day, and only the others add their estimate.
  */
 export function dayLoad(iso: string, input: LoadInput): DayLoad {
-  const { tasks, blocks, events, hours, ctx } = input;
+  const { waiting, blocks, events, hours, ctx } = input;
   const weekday = parseIso(iso).getDay();
   const off = !hours.weekends && (weekday === 0 || weekday === 6);
   const from = atMinute(iso, 0);
   const to = atMinute(addDays(iso, 1), 0);
   const held = blocks.filter((b) => holdsTime(b) && b.start_at < to && b.end_at > from);
-  const placed = new Set(held.map((b) => b.task_id));
   let unplaced = 0;
   let unknown = 0;
-  for (const task of tasks) {
-    if (isAgentTask(task) || !isOpen(task, ctx) || placed.has(task.id)) continue;
+  for (const task of waiting) {
     if (dayOf(task, ctx.today) !== iso) continue;
     if (task.estimate_min) unplaced += task.estimate_min;
     else unknown += 1;

@@ -29,7 +29,8 @@ export function TagStrip({
     () => stripTags(tasks, tags, selected, { without }),
     [tasks, tags, selected, without],
   );
-  if (!shown.length) return null;
+  const untagged = selected.includes(FILTER_NONE);
+  if (!shown.length && !untagged) return null;
   const pill = (on: boolean) =>
     cx(
       "shrink-0 rounded-md px-2 py-0.5 text-[13px] transition-colors",
@@ -63,6 +64,17 @@ export function TagStrip({
           #{tag.name}
         </button>
       ))}
+      {/* Only while it is on: a filter that is on can always be seen and taken off. */}
+      {untagged && (
+        <button
+          type="button"
+          aria-pressed
+          onClick={(e) => onChange(clickTag(selected, FILTER_NONE, e.ctrlKey || e.metaKey))}
+          className={pill(true)}
+        >
+          No tag
+        </button>
+      )}
       <span className="ml-1">
         <MultiPick
           label={hidden ? `${hidden} more` : "More"}

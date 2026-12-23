@@ -33,6 +33,11 @@ export function stripTags(
   return { shown, hidden: ordered.filter((id) => !top.includes(id) && !late.includes(id)).length };
 }
 
+/** Whether the strip has anything to show; without it the filter bar keeps its Tags pill. */
+export function stripHasTags(...args: Parameters<typeof stripTags>): boolean {
+  return args[2].includes(FILTER_NONE) || stripTags(...args).shown.length > 0;
+}
+
 /** A click shows only that tag, or everything again; with `add` it joins or leaves the others. */
 export function clickTag(selected: string[], id: string, add: boolean): string[] {
   if (add) return selected.includes(id) ? selected.filter((t) => t !== id) : [...selected, id];

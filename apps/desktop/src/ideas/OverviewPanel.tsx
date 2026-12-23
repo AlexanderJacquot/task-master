@@ -27,6 +27,7 @@ import {
   fitTasks,
   type LoadState,
   loadState,
+  needTime,
   upcoming,
 } from "./overview";
 
@@ -120,24 +121,21 @@ export function OverviewPanel({ onClose }: { onClose(): void }) {
     [events, meetings],
   );
   const blocks = useMemo(() => Object.values(blockMap), [blockMap]);
+  const waiting = useMemo(
+    () => needTime(tasks, blocks, ctx).filter((t) => !isMilestone(t)),
+    [tasks, blocks, ctx, isMilestone],
+  );
   const week = useMemo(
     () =>
       Array.from({ length: DAYS }, (_, i) =>
-        dayLoad(addDays(today, i), { tasks, blocks, events: busy, hours, ctx }),
+        dayLoad(addDays(today, i), { waiting, blocks, events: busy, hours, ctx }),
       ),
-    [today, tasks, blocks, busy, hours, ctx],
+    [today, waiting, blocks, busy, hours, ctx],
   );
-  const { fits, left, free } = useMemo(() => {
-    const placed = new Set(
-      blocks
-        .filter((b) => b.outcome === "planned" && isoDate(new Date(b.start_at)) === today)
-        .map((b) => b.task_id),
-    );
-    const waiting = todayTasks(tasks, ctx).filter(
-      (t) => ctx.statuses[t.status_id]?.category !== "done" && !placed.has(t.id) && !isMilestone(t),
-    );
-    return fitTasks(waiting, { days: [today], hours, now, blocks, events: busy });
-  }, [blocks, tasks, ctx, today, hours, now, busy, isMilestone]);
+  const { fits, left, free } = useMemo(
+    () => fitTasks(todayTasks(waiting, ctx), { days: [today], hours, now, blocks, events: busy }),
+    [waiting, ctx, today, hours, now, blocks, busy],
+  );
   const next = useMemo(
     () => upcoming(tasks, Object.values(epics), ctx, isMilestone),
     [tasks, epics, ctx, isMilestone],
