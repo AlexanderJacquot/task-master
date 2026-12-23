@@ -17,7 +17,7 @@ import { Button, cx, FOCUS, InlineInput, Select } from "../../components/ui";
 import { buildBoard, type Lane, laneFields } from "../../lib/board";
 import { loadOpenInPanel, withDefaultProject } from "../../lib/capturePrefs";
 import { isoDate } from "../../lib/dates";
-import { defaultsForView, withEpicHome } from "../../lib/newTaskPlace";
+import { defaultsForView, outsideTeam, withEpicHome } from "../../lib/newTaskPlace";
 import {
   type ClickMods,
   clickSelect,
@@ -39,11 +39,13 @@ import {
   createTask,
   createView,
   deleteView,
+  type NewTaskInput,
   toggleDone,
   updateTask,
   updateView,
 } from "../../store/actions";
 import { useApi, useStoreState, useTaskStore } from "../../store/context";
+import { useReadOnly, useViewer } from "../../store/readOnly";
 import type { CardLookups } from "../board/BoardCard";
 import { BoardView } from "../board/BoardView";
 import { clearColumnPrefs } from "../board/useBoardColumns";
@@ -334,6 +336,11 @@ function ViewBody({
   // biome-ignore lint/correctness/useExhaustiveDependencies: stable by content (scopeKey)
   const stableScope = useMemo(() => scope, [scopeKey]);
   const showProject = scope.kind !== "project";
+  const viewer = useViewer();
+  // A new task here would be the team's, which a viewer cannot add (ADR 048).
+  const readOnly = useReadOnly(
+    scope.kind === "project" || scope.kind === "epic" ? scope.id : undefined,
+  );
 
   const ctx: ViewContext = useMemo(
     () => ({
@@ -455,6 +462,14 @@ function ViewBody({
       });
     },
     [store, stableScope, display.filter, today, epics, projects],
+  );
+  const own = (d: Omit<NewTaskInput, "title">) => (viewer ? outsideTeam(d, teamIds) : d);
+  const captureDefaults = own(
+    withDefaultProject(
+      own(defaultsForView({ scope, filter: display.filter }, today, { projects, epics })),
+      projects,
+      scope.kind === "inbox",
+    ),
   );
   const taskCount = boardModel
     ? boardModel.columns.reduce((n, c) => n + c.count, 0)
@@ -822,34 +837,36 @@ function ViewBody({
         {!showingExtra && (
           <>
             <div className="grid grid-cols-2 items-start gap-3 px-10 pt-1 pb-2">
-              <CaptureBox
-                id={NEW_TASK_INPUT_ID}
-                className="min-w-0"
-                defaults={withDefaultProject(
-                  defaultsForView({ scope, filter: display.filter }, today, { projects, epics }),
-                  projects,
-                  scope.kind === "inbox",
-                )}
-                placeholder={`Add a task${typeof title === "string" ? ` to ${title}` : ""}…   ${CAPTURE_HINT}`}
-                onCaptured={(id, how) => {
-                  if (how.open)
-                    void navigate({
-                      to: "/task/$taskId",
-                      params: { taskId: id },
-                      search: { focus: "description" },
-                    });
-                  // Settings → Adding tasks: the new task opens in the side panel, ready to write.
-                  else if (loadOpenInPanel())
-                    void navigate({
-                      to: ".",
-                      search: (prev: Record<string, unknown>) => ({
-                        ...prev,
-                        task: id,
-                        focus: "description" as const,
-                      }),
-                    });
-                }}
-              />
+              {readOnly ? (
+                <p className="self-center px-1 text-[13px] text-ink-3">
+                  You are a viewer in this team: open a task to read it and comment.
+                </p>
+              ) : (
+                <CaptureBox
+                  id={NEW_TASK_INPUT_ID}
+                  className="min-w-0"
+                  defaults={captureDefaults}
+                  placeholder={`Add a task${typeof title === "string" ? ` to ${title}` : ""}…   ${CAPTURE_HINT}`}
+                  onCaptured={(id, how) => {
+                    if (how.open)
+                      void navigate({
+                        to: "/task/$taskId",
+                        params: { taskId: id },
+                        search: { focus: "description" },
+                      });
+                    // Settings → Adding tasks: the new task opens in the side panel, ready to write.
+                    else if (loadOpenInPanel())
+                      void navigate({
+                        to: ".",
+                        search: (prev: Record<string, unknown>) => ({
+                          ...prev,
+                          task: id,
+                          focus: "description" as const,
+                        }),
+                      });
+                  }}
+                />
+              )}
               <form
                 aria-label="Search tasks"
                 onSubmit={(event) => {
@@ -897,7 +914,7 @@ function ViewBody({
                 picked={selection.ids}
                 onOpen={onOpen}
                 onPick={onPick}
-                onAdd={addToLane}
+                {...(!readOnly && { onAdd: addToLane })}
               />
             ) : rows.length === 0 ? (
               <EmptyArt>

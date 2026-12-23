@@ -31,6 +31,7 @@ import type { BoardBackground, BoardComment, BoardElement, StoredUpload } from "
 import { useRegionZoom, zoomOf } from "../../lib/zoom";
 import { boardAttachment, createTask, taskDefaults, updateBoard } from "../../store/actions";
 import { useApi, useStoreState, useTaskStore } from "../../store/context";
+import { useReadOnly } from "../../store/readOnly";
 import type { TaskStore } from "../../store/store";
 import { FILE_DROP_EVENT, type FileDropDetail } from "../shell/useFileDrop";
 import { isEditable } from "../shell/useShortcuts";
@@ -192,7 +193,9 @@ export default function BoardPage({
   const [canvas, setCanvas] = useState<LiveCanvas | null>(null);
   const [exporting, setExporting] = useState(false);
   const [linking, setLinking] = useState(false);
-  const syncs = useApi().sync !== undefined;
+  // A viewer of the team looks and comments (ADR 048).
+  const readOnly = useReadOnly(boardId);
+  const syncs = useApi().sync !== undefined && !readOnly;
   const shareable = useStoreState((s) => s.team !== null && !s.teamIds[boardId]);
   const status = useStoreState((s) => (s.board?.id === boardId ? s.board.status : "loading"));
   useEffect(() => {
@@ -207,11 +210,13 @@ export default function BoardPage({
       <header className="flex h-11 shrink-0 items-center gap-2 border-b border-line px-4">
         <BoardTitle
           key={board.title}
+          readOnly={readOnly}
           title={board.title}
           onRename={(title) => void updateBoard(store, boardId, [{ title }])}
         />
         <OwnerChip
           board={board}
+          readOnly={readOnly}
           onOpen={({ kind, id }) =>
             kind === "task"
               ? nav.openTask(id)
@@ -224,15 +229,19 @@ export default function BoardPage({
         {board.is_template && (
           <>
             <Chip>Template</Chip>
-            <Button size="sm" onClick={nav.useTemplate}>
-              New board from it
-            </Button>
+            {!readOnly && (
+              <Button size="sm" onClick={nav.useTemplate}>
+                New board from it
+              </Button>
+            )}
           </>
         )}
+        {readOnly && <Chip>View and comment</Chip>}
         {team && liveApi && canvas && status === "ready" && (
           <People boardId={boardId} canvas={canvas} api={liveApi} />
         )}
         <BoardMenu
+          readOnly={readOnly}
           background={board.background}
           onBackground={(background) => void updateBoard(store, boardId, [{ background }])}
           snapGrid={snapGrid}
@@ -288,7 +297,15 @@ export default function BoardPage({
   );
 }
 
-function BoardTitle({ title, onRename }: { title: string; onRename(title: string): void }) {
+function BoardTitle({
+  title,
+  readOnly,
+  onRename,
+}: {
+  title: string;
+  readOnly: boolean;
+  onRename(title: string): void;
+}) {
   const [draft, setDraft] = useState(title);
   const save = () => {
     if (draft.trim() !== title) onRename(draft);
@@ -298,6 +315,7 @@ function BoardTitle({ title, onRename }: { title: string; onRename(title: string
       value={draft}
       maxLength={300}
       aria-label="Board title"
+      readOnly={readOnly}
       placeholder="Untitled board"
       onChange={(e) => setDraft(e.target.value)}
       onBlur={save}
@@ -316,6 +334,7 @@ const BACKGROUNDS: Array<{ value: BoardBackground; label: string }> = [
 ];
 
 function BoardMenu({
+  readOnly,
   background,
   onBackground,
   snapGrid,
@@ -328,6 +347,8 @@ function BoardMenu({
   onShare,
   onShareLink,
 }: {
+  /** Only what changes nothing on the board. */
+  readOnly: boolean;
   background: BoardBackground;
   onBackground(background: BoardBackground): void;
   snapGrid: boolean;
@@ -351,32 +372,36 @@ function BoardMenu({
       </DropdownMenu.Trigger>
       <DropdownMenu.Portal>
         <DropdownMenu.Content align="end" sideOffset={4} className={cx(MENU, "min-w-40")}>
-          <div className={MENU_LABEL}>Background</div>
-          {BACKGROUNDS.map(({ value, label }) => (
-            <DropdownMenu.Item
-              key={value}
-              className={MENU_ITEM}
-              disabled={value === background}
-              onSelect={() => onBackground(value)}
-            >
-              {label}
-            </DropdownMenu.Item>
-          ))}
-          <DropdownMenu.Separator className={MENU_SEPARATOR} />
-          <DropdownMenu.CheckboxItem
-            className={MENU_ITEM}
-            checked={snapGrid}
-            onCheckedChange={onSnapGrid}
-          >
-            <span className="w-3.5 text-accent">{snapGrid ? "✓" : ""}</span> Snap to grid
-          </DropdownMenu.CheckboxItem>
-          <DropdownMenu.Separator className={MENU_SEPARATOR} />
-          <DropdownMenu.Item className={MENU_ITEM} onSelect={onDuplicate}>
-            Duplicate board
-          </DropdownMenu.Item>
-          <DropdownMenu.Item className={MENU_ITEM} onSelect={onTemplate}>
-            {template ? "Make it a board" : "Save as template"}
-          </DropdownMenu.Item>
+          {!readOnly && (
+            <>
+              <div className={MENU_LABEL}>Background</div>
+              {BACKGROUNDS.map(({ value, label }) => (
+                <DropdownMenu.Item
+                  key={value}
+                  className={MENU_ITEM}
+                  disabled={value === background}
+                  onSelect={() => onBackground(value)}
+                >
+                  {label}
+                </DropdownMenu.Item>
+              ))}
+              <DropdownMenu.Separator className={MENU_SEPARATOR} />
+              <DropdownMenu.CheckboxItem
+                className={MENU_ITEM}
+                checked={snapGrid}
+                onCheckedChange={onSnapGrid}
+              >
+                <span className="w-3.5 text-accent">{snapGrid ? "✓" : ""}</span> Snap to grid
+              </DropdownMenu.CheckboxItem>
+              <DropdownMenu.Separator className={MENU_SEPARATOR} />
+              <DropdownMenu.Item className={MENU_ITEM} onSelect={onDuplicate}>
+                Duplicate board
+              </DropdownMenu.Item>
+              <DropdownMenu.Item className={MENU_ITEM} onSelect={onTemplate}>
+                {template ? "Make it a board" : "Save as template"}
+              </DropdownMenu.Item>
+            </>
+          )}
           <DropdownMenu.Item className={MENU_ITEM} onSelect={onCopyLink}>
             Copy link
           </DropdownMenu.Item>
@@ -468,6 +493,12 @@ function BoardCanvas({
     return { scene: made, board: controller };
   }, [store, boardId, measure]);
   board.snapGrid = snapGrid;
+  const readOnly = useReadOnly(boardId);
+  board.readOnly = readOnly;
+  // Made a viewer with a pen in hand: it is put down.
+  useEffect(() => {
+    if (readOnly) board.setTool("select");
+  }, [board, readOnly]);
   board.onOpen = (card) => {
     const s = store.getState();
     const id = card.ref_id ?? "";
@@ -516,6 +547,7 @@ function BoardCanvas({
     list: Array<() => Promise<StoredUpload>>,
     at?: { x: number; y: number },
   ) => {
+    if (readOnly) return;
     const stored: StoredUpload[] = [];
     for (const put of list) {
       try {
@@ -799,7 +831,9 @@ function BoardCanvas({
       const button = e.target instanceof Element && e.target.closest("button,a");
       if (button && (e.key === "Enter" || e.key === " ")) return;
       const mod = e.ctrlKey || e.metaKey;
-      if (board.keyDown({ key: e.key, shift: e.shiftKey, alt: e.altKey, mod })) {
+      const used = board.keyDown({ key: e.key, shift: e.shiftKey, alt: e.altKey, mod });
+      // With nothing to delete too: macOS's web view goes back on a Backspace nobody took.
+      if (used || e.key === "Backspace") {
         e.preventDefault();
         e.stopPropagation();
       }
@@ -889,7 +923,7 @@ function BoardCanvas({
   const editing = edited?.kind === "connector" ? labelBox(edited, scene, measure) : edited;
   const selected = board.selected();
   const box = union(selected.map((e) => scene.boundsOf(e)));
-  const showBar = box && !board.busy && !editing;
+  const showBar = box && !board.busy && !editing && !readOnly;
   const barAt = box && toScreen({ x: box.x + box.w / 2, y: box.y }, board.camera);
   return (
     // biome-ignore lint/a11y/noStaticElementInteractions: the canvas; its list is below
@@ -951,11 +985,12 @@ function BoardCanvas({
       ))}
       <ToolBar
         tool={board.tool}
+        readOnly={readOnly}
         laser={team && liveApi !== undefined}
         onTool={(tool) => board.setTool(tool)}
         cards={panel}
-        onCards={() => setPanel(!panel)}
-        onImage={files && (() => void pickImages(files))}
+        onCards={readOnly ? undefined : () => setPanel(!panel)}
+        onImage={files && !readOnly ? () => void pickImages(files) : undefined}
         onDone={focusBoard}
       />
       {penTool && (
@@ -979,7 +1014,7 @@ function BoardCanvas({
         onZoom={(zoom) => board.zoomTo(zoom)}
         onFit={() => board.fitAll()}
       />
-      {panel && (
+      {panel && !readOnly && (
         <CardPanel
           team={store.getState().teamIds[boardId] === true}
           projectId={boardRow?.project_id ?? null}

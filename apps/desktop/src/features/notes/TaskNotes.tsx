@@ -24,10 +24,20 @@ export function excerpt(body: string): string {
  * Notes about a task (ADR 032), on its panel and page: those attached to it, then those
  * whose text links to it. "New note" writes one attached to the task.
  */
-export function TaskNotes({ task, page }: { task: Task; page: boolean }) {
+export function TaskNotes({
+  task,
+  page,
+  readOnly = false,
+}: {
+  task: Task;
+  page: boolean;
+  /** Without "New note": one on a team task is the team's (ADR 048). */
+  readOnly?: boolean;
+}) {
   const notes = useStoreState((s) => s.notes);
   const newNote = useNewNote();
   const list = useMemo(() => notesForTask(Object.values(notes), task.id), [notes, task.id]);
+  if (readOnly && !list.length) return null;
   return (
     <section aria-label="Notes" className={cx(page && "pl-10")}>
       <div className="mb-1.5 flex items-center gap-2">
@@ -38,13 +48,15 @@ export function TaskNotes({ task, page }: { task: Task; page: boolean }) {
         )}
         {list.length > 0 && <span className="text-[12px] text-ink-3">{list.length}</span>}
         <span className="flex-1" />
-        <button
-          type="button"
-          onClick={() => void newNote({ title: task.title, task_id: task.id })}
-          className="inline-flex items-center gap-1.5 rounded-md px-2 py-0.5 text-[13px] text-ink-2 hover:bg-hover hover:text-ink"
-        >
-          <Plus size={13} /> New note
-        </button>
+        {!readOnly && (
+          <button
+            type="button"
+            onClick={() => void newNote({ title: task.title, task_id: task.id })}
+            className="inline-flex items-center gap-1.5 rounded-md px-2 py-0.5 text-[13px] text-ink-2 hover:bg-hover hover:text-ink"
+          >
+            <Plus size={13} /> New note
+          </button>
+        )}
       </div>
       {list.length > 0 && (
         <ul className="flex flex-col">

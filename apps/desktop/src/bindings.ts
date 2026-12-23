@@ -212,6 +212,24 @@ export const commands = {
 	setMemberPicture: (bytes: number[] | null) => typedError<Member_Serialize, CommandError>(__TAURI_INVOKE("set_member_picture", { bytes })),
 	/**  Revokes a link: it stops opening at once, and pages showing it stop following. */
 	revokeShareLink: (id: string) => typedError<null, CommandError>(__TAURI_INVOKE("revoke_share_link", { id })),
+	/**  What a link would do, before it is used. */
+	previewInvite: (link: string) => typedError<InviteOffer, CommandError>(__TAURI_INVOKE("preview_invite", { link })),
+	/**  Joins a team with an invite link, as `device_name`. */
+	joinTeam: (link: string, deviceName: string) => typedError<SyncStatus_Serialize, CommandError>(__TAURI_INVOKE("join_team", { link, deviceName })),
+	teamPeople: () => typedError<TeamPerson_Serialize[], CommandError>(__TAURI_INVOKE("team_people")),
+	changeTeamPerson: (id: string, change: TeamPersonChange_Deserialize) => typedError<TeamPerson_Serialize, CommandError>(__TAURI_INVOKE("change_team_person", { id, change })),
+	removeTeamPerson: (id: string) => typedError<null, CommandError>(__TAURI_INVOKE("remove_team_person", { id })),
+	revokeTeamDevice: (id: string, name: string) => typedError<null, CommandError>(__TAURI_INVOKE("revoke_team_device", { id, name })),
+	teamInvites: () => typedError<TeamInvite_Serialize[], CommandError>(__TAURI_INVOKE("team_invites")),
+	createTeamInvite: (invite: NewTeamInvite) => typedError<IssuedTeamInvite_Serialize, CommandError>(__TAURI_INVOKE("create_team_invite", { invite })),
+	/**  A one-hour link for another device of this member. */
+	inviteOwnDevice: () => typedError<IssuedTeamInvite_Serialize, CommandError>(__TAURI_INVOKE("invite_own_device")),
+	revokeTeamInvite: (id: string) => typedError<null, CommandError>(__TAURI_INVOKE("revoke_team_invite", { id })),
+	/**
+	 *  Leaves the team (ADR 048): the server takes this member out, which signs out every
+	 *  device of theirs, then this device stops syncing. Their own tasks stay on it.
+	 */
+	leaveTeam: () => typedError<SyncStatus_Serialize, CommandError>(__TAURI_INVOKE("leave_team")),
 	/**
 	 *  Stops syncing and forgets the server and its token. Local data stays; joining again
 	 *  later sends everything again (the server ignores what it has).
@@ -2111,6 +2129,25 @@ export type ImportSummary_Serialize = {
 	missing_files: number,
 };
 
+/**  What an invite link offers this device (ADR 048), before it is used. */
+export type InviteOffer = {
+	server: string,
+	invite: InvitePreview,
+	/**  What this device calls itself, unless the user picks another name. */
+	device_name: string,
+};
+
+/**  What an invite says to whoever holds it (`GET /team/invite`). */
+export type InvitePreview = {
+	team: string,
+	invited_by: string,
+	name: string,
+	role: MemberRole,
+	expires_at: number,
+	/**  It adds a device to someone already on the team. */
+	for_device: boolean,
+};
+
 /**  A link just made, with its token: shown once. */
 export type IssuedShareLink = IssuedShareLink_Serialize | IssuedShareLink_Deserialize;
 
@@ -2132,6 +2169,31 @@ export type IssuedShareLink_Serialize = {
 	/**
 	 *  The page that opens it, when the server knows its public address
 	 *  (`TM_PUBLIC_URL`); otherwise the device builds it from the server's address.
+	 */
+	url: string | null,
+};
+
+/**  An invite just made, with its token: shown once. */
+export type IssuedTeamInvite = IssuedTeamInvite_Serialize | IssuedTeamInvite_Deserialize;
+
+/**  An invite just made, with its token: shown once. */
+export type IssuedTeamInvite_Deserialize = {
+	invite: TeamInvite_Deserialize,
+	token: string,
+	/**
+	 *  The link, when the server knows its public address (`TM_PUBLIC_URL`); otherwise the
+	 *  device builds it from the server's address.
+	 */
+	url?: string | null,
+};
+
+/**  An invite just made, with its token: shown once. */
+export type IssuedTeamInvite_Serialize = {
+	invite: TeamInvite_Serialize,
+	token: string,
+	/**
+	 *  The link, when the server knows its public address (`TM_PUBLIC_URL`); otherwise the
+	 *  device builds it from the server's address.
 	 */
 	url: string | null,
 };
@@ -2644,13 +2706,29 @@ export type Member = Member_Serialize | Member_Deserialize;
 
 export type MemberChange = MemberChange_Serialize | MemberChange_Deserialize;
 
-export type MemberChange_Deserialize = ({ name: string }) & { color?: never; picture?: never } | ({ color?: string | null }) & { name?: never; picture?: never } | 
+export type MemberChange_Deserialize = ({ name: string }) & { color?: never; picture?: never; role?: never } | ({ color?: string | null }) & { name?: never; picture?: never; role?: never } | 
 /**  The hash of a picture the server holds (ADR 047); `None` removes it. */
-({ picture?: string | null }) & { color?: never; name?: never };
+({ picture?: string | null }) & { color?: never; name?: never; role?: never } | 
+/**  What they may do (ADR 048). */
+({ role: MemberRole }) & { color?: never; name?: never; picture?: never };
 
-export type MemberChange_Serialize = ({ name: string }) & { color?: never; picture?: never } | ({ color: string | null }) & { name?: never; picture?: never } | 
+export type MemberChange_Serialize = ({ name: string }) & { color?: never; picture?: never; role?: never } | ({ color: string | null }) & { name?: never; picture?: never; role?: never } | 
 /**  The hash of a picture the server holds (ADR 047); `None` removes it. */
-({ picture: string | null }) & { color?: never; name?: never };
+({ picture: string | null }) & { color?: never; name?: never; role?: never } | 
+/**  What they may do (ADR 048). */
+({ role: MemberRole }) & { color?: never; name?: never; picture?: never };
+
+/**
+ *  What a member may do in the team space (ADR 048). The server enforces it; devices know
+ *  it from the member's row.
+ */
+export type MemberRole = 
+/**  Also invites people, changes roles and removes people. */
+"admin" | 
+/**  Edits everything of the team. */
+"member" | 
+/**  Reads everything and comments. */
+"viewer";
 
 /**
  *  A person in the team space (ADR 033): written by the server from its users, so names
@@ -2662,6 +2740,8 @@ export type Member_Deserialize = {
 	color?: string | null,
 	/**  The hash of their picture, a file of the team space (ADR 047); `None`: initials. */
 	picture?: string | null,
+	/**  What they may do (ADR 048). */
+	role?: MemberRole,
 	created_at: number,
 	updated_at: number,
 	deleted_at?: number | null,
@@ -2677,6 +2757,8 @@ export type Member_Serialize = {
 	color: string | null,
 	/**  The hash of their picture, a file of the team space (ADR 047); `None`: initials. */
 	picture: string | null,
+	/**  What they may do (ADR 048). */
+	role: MemberRole,
 	created_at: number,
 	updated_at: number,
 	deleted_at: number | null,
@@ -3069,6 +3151,8 @@ export type NewMember_Deserialize = {
 	id: string,
 	name: string,
 	color?: string | null,
+	/**  What they may do (ADR 048). */
+	role?: MemberRole,
 };
 
 export type NewMember_Serialize = {
@@ -3076,6 +3160,8 @@ export type NewMember_Serialize = {
 	id: string,
 	name: string,
 	color: string | null,
+	/**  What they may do (ADR 048). */
+	role: MemberRole,
 };
 
 export type NewNote = NewNote_Serialize | NewNote_Deserialize;
@@ -3280,6 +3366,14 @@ export type NewTask_Serialize = {
 	assignee_id: string | null,
 	/**  The Jira issue it comes from (ADR 049). */
 	jira_key: string | null,
+};
+
+/**  An invite to make (`POST /team/admin/invites`). */
+export type NewTeamInvite = {
+	/**  What the team will call them; an admin may rename them later. */
+	name: string,
+	role: MemberRole,
+	expires_at: number,
 };
 
 export type NewTimeBlock = NewTimeBlock_Serialize | NewTimeBlock_Deserialize;
@@ -4250,6 +4344,11 @@ export type SyncStatus_Deserialize = {
 	 *  (ADR 033). `None`: the app shows nothing of teams.
 	 */
 	team?: TeamInfo_Deserialize | null,
+	/**
+	 *  The name of the team the server runs, whoever this device is there: known before
+	 *  it signs in, and still when it is no longer a member (ADR 048).
+	 */
+	server_team?: string | null,
 };
 
 /**  What the sync settings show. */
@@ -4281,6 +4380,11 @@ export type SyncStatus_Serialize = {
 	 *  (ADR 033). `None`: the app shows nothing of teams.
 	 */
 	team?: TeamInfo_Serialize,
+	/**
+	 *  The name of the team the server runs, whoever this device is there: known before
+	 *  it signs in, and still when it is no longer a member (ADR 048).
+	 */
+	server_team?: string,
 };
 
 export type Tag = Tag_Serialize | Tag_Deserialize;
@@ -4430,6 +4534,27 @@ export type Task_Serialize = {
 	jira_key?: string,
 };
 
+/**  A device of a person: one token on the server. */
+export type TeamDevice = TeamDevice_Serialize | TeamDevice_Deserialize;
+
+/**  A device of a person: one token on the server. */
+export type TeamDevice_Deserialize = {
+	name: string,
+	created_at: number,
+	last_used_at?: number | null,
+	/**  The device asking. */
+	this_device: boolean,
+};
+
+/**  A device of a person: one token on the server. */
+export type TeamDevice_Serialize = {
+	name: string,
+	created_at: number,
+	last_used_at: number | null,
+	/**  The device asking. */
+	this_device: boolean,
+};
+
 /**  The team a server runs (ADR 033). */
 export type TeamInfo = TeamInfo_Serialize | TeamInfo_Deserialize;
 
@@ -4440,7 +4565,7 @@ export type TeamInfo_Deserialize = {
 	 *  The member the request's token belongs to; `None` without one (or for a token of
 	 *  no member).
 	 */
-	me?: TeamMember | null,
+	me?: TeamMember_Deserialize | null,
 };
 
 /**  The team a server runs (ADR 033). */
@@ -4450,13 +4575,91 @@ export type TeamInfo_Serialize = {
 	 *  The member the request's token belongs to; `None` without one (or for a token of
 	 *  no member).
 	 */
-	me: TeamMember | null,
+	me: TeamMember_Serialize | null,
+};
+
+/**  An invite nobody used yet (never its token, which only its hash is kept of). */
+export type TeamInvite = TeamInvite_Serialize | TeamInvite_Deserialize;
+
+/**  An invite nobody used yet (never its token, which only its hash is kept of). */
+export type TeamInvite_Deserialize = {
+	id: string,
+	name: string,
+	role: MemberRole,
+	/**  Who made it, by name. */
+	invited_by: string,
+	created_at: number,
+	expires_at: number,
+	/**  It adds a device to this person instead of a new person. */
+	user_id?: string | null,
+};
+
+/**  An invite nobody used yet (never its token, which only its hash is kept of). */
+export type TeamInvite_Serialize = {
+	id: string,
+	name: string,
+	role: MemberRole,
+	/**  Who made it, by name. */
+	invited_by: string,
+	created_at: number,
+	expires_at: number,
+	/**  It adds a device to this person instead of a new person. */
+	user_id: string | null,
 };
 
 /**  A team member as the server names them. */
-export type TeamMember = {
+export type TeamMember = TeamMember_Serialize | TeamMember_Deserialize;
+
+/**  A team member as the server names them. */
+export type TeamMember_Deserialize = {
 	id: string,
 	name: string,
+	/**  What they may do (ADR 048). */
+	role?: MemberRole,
+};
+
+/**  A team member as the server names them. */
+export type TeamMember_Serialize = {
+	id: string,
+	name: string,
+	/**  What they may do (ADR 048). */
+	role: MemberRole,
+};
+
+/**  A person as an admin sees them (`GET /team/admin/members`). */
+export type TeamPerson = TeamPerson_Serialize | TeamPerson_Deserialize;
+
+/**  `PATCH /team/admin/members/{id}`: what is absent stays. */
+export type TeamPersonChange = TeamPersonChange_Serialize | TeamPersonChange_Deserialize;
+
+/**  `PATCH /team/admin/members/{id}`: what is absent stays. */
+export type TeamPersonChange_Deserialize = {
+	name?: string | null,
+	role?: MemberRole | null,
+};
+
+/**  `PATCH /team/admin/members/{id}`: what is absent stays. */
+export type TeamPersonChange_Serialize = {
+	name?: string,
+	role?: MemberRole,
+};
+
+/**  A person as an admin sees them (`GET /team/admin/members`). */
+export type TeamPerson_Deserialize = {
+	id: string,
+	name: string,
+	role: MemberRole,
+	created_at: number,
+	devices: TeamDevice_Deserialize[],
+};
+
+/**  A person as an admin sees them (`GET /team/admin/members`). */
+export type TeamPerson_Serialize = {
+	id: string,
+	name: string,
+	role: MemberRole,
+	created_at: number,
+	devices: TeamDevice_Serialize[],
 };
 
 /**  What one scan did. */

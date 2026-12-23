@@ -166,6 +166,7 @@ describe("buildBoard", () => {
       name,
       color,
       picture: null,
+      role: "member" as const,
       created_at: 1,
       updated_at: 1,
       deleted_at: null,

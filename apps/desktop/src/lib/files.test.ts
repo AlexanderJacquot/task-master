@@ -68,6 +68,7 @@ describe("files overview", () => {
       id: "m1",
       name: "Ada",
       color: null,
+      role: "member" as const,
       picture: A,
       created_at: 1,
       updated_at: 1,

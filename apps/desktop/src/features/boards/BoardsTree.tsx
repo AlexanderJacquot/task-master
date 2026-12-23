@@ -56,6 +56,7 @@ import {
   updateBoardFolder,
 } from "../../store/actions";
 import { useStoreState, useTaskStore } from "../../store/context";
+import { useReadOnly, useViewer } from "../../store/readOnly";
 import { DROP_OVER_CLASS, useTaskDropTarget } from "../shell/taskDrop";
 import { FOLD_CHILDREN_CLASS, FoldChevron } from "../sidebar/FoldChevron";
 import { activeClass, rowBaseClass } from "../sidebar/rows";
@@ -169,7 +170,8 @@ function BoardRow({ board, folders }: { board: Board; folders: FolderChoice[] })
   const [renaming, setRenaming] = useState(false);
   const shareable = useStoreState((s) => s.team !== null && !s.teamIds[board.id]);
   const active = useRouterState({ select: (r) => r.location.pathname === `/board/${board.id}` });
-  const drag = useDraggable({ id: board.id });
+  const readOnly = useReadOnly(board.id);
+  const drag = useDraggable({ id: board.id, disabled: readOnly });
   const taskDrop = useTaskDropTarget({ kind: "board", id: board.id });
   if (renaming) {
     return (
@@ -218,38 +220,43 @@ function BoardRow({ board, folders }: { board: Board; folders: FolderChoice[] })
           {boardTitle(board)}
         </span>
       </Link>
-      <RowMenu label={`${boardTitle(board)} actions`} open={menu} onOpenChange={setMenu}>
-        <DropdownMenu.Item className={MENU_ITEM} onSelect={() => setRenaming(true)}>
-          <Pencil size={14} /> Rename
-        </DropdownMenu.Item>
-        <DropdownMenu.Item className={MENU_ITEM} onSelect={() => void duplicate(board.id)}>
-          <Copy size={14} /> Duplicate
-        </DropdownMenu.Item>
-        <DropdownMenu.Item className={MENU_ITEM} onSelect={() => void saveAsTemplate(board.id)}>
-          <LayoutTemplate size={14} /> Save as template
-        </DropdownMenu.Item>
-        {shareable && (
-          <DropdownMenu.Item className={MENU_ITEM} onSelect={() => shareToTeam("board", board.id)}>
-            <Users size={14} /> Share to team
+      {!readOnly && (
+        <RowMenu label={`${boardTitle(board)} actions`} open={menu} onOpenChange={setMenu}>
+          <DropdownMenu.Item className={MENU_ITEM} onSelect={() => setRenaming(true)}>
+            <Pencil size={14} /> Rename
           </DropdownMenu.Item>
-        )}
-        <MoveItems
-          current={board.folder_id}
-          top="No folder"
-          targets={folders}
-          onMove={(id) => void moveBoard(store, board.id, id)}
-        />
-        <DropdownMenu.Separator className={MENU_SEPARATOR} />
-        <DropdownMenu.Item
-          className={cx(MENU_ITEM, MENU_DANGER)}
-          onSelect={() => {
-            void deleteBoard(store, board.id);
-            if (active) void navigate({ to: "/inbox", search: {} });
-          }}
-        >
-          <Trash2 size={14} /> Delete
-        </DropdownMenu.Item>
-      </RowMenu>
+          <DropdownMenu.Item className={MENU_ITEM} onSelect={() => void duplicate(board.id)}>
+            <Copy size={14} /> Duplicate
+          </DropdownMenu.Item>
+          <DropdownMenu.Item className={MENU_ITEM} onSelect={() => void saveAsTemplate(board.id)}>
+            <LayoutTemplate size={14} /> Save as template
+          </DropdownMenu.Item>
+          {shareable && (
+            <DropdownMenu.Item
+              className={MENU_ITEM}
+              onSelect={() => shareToTeam("board", board.id)}
+            >
+              <Users size={14} /> Share to team
+            </DropdownMenu.Item>
+          )}
+          <MoveItems
+            current={board.folder_id}
+            top="No folder"
+            targets={folders}
+            onMove={(id) => void moveBoard(store, board.id, id)}
+          />
+          <DropdownMenu.Separator className={MENU_SEPARATOR} />
+          <DropdownMenu.Item
+            className={cx(MENU_ITEM, MENU_DANGER)}
+            onSelect={() => {
+              void deleteBoard(store, board.id);
+              if (active) void navigate({ to: "/inbox", search: {} });
+            }}
+          >
+            <Trash2 size={14} /> Delete
+          </DropdownMenu.Item>
+        </RowMenu>
+      )}
     </div>
   );
 }
@@ -277,6 +284,7 @@ function FolderRow({
   const [menu, setMenu] = useState(false);
   const [renaming, setRenaming] = useState(false);
   const [addingFolder, setAddingFolder] = useState(false);
+  const readOnly = useReadOnly(folder.id);
   const drop = useDroppable({ id: `${FOLDER_PREFIX}${folder.id}` });
   const blocked = folderAndInside(all, folder.id);
   return (
@@ -310,7 +318,7 @@ function FolderRow({
             type="button"
             aria-expanded={open}
             onClick={() => onToggle(!open)}
-            onDoubleClick={() => setRenaming(true)}
+            onDoubleClick={() => !readOnly && setRenaming(true)}
             className={cx("flex min-w-0 flex-1 items-center gap-2.5 py-[5px] text-left", FOCUS)}
           >
             <FoldChevron open={open} size={12} />
@@ -321,43 +329,45 @@ function FolderRow({
             )}
             <span className="min-w-0 flex-1 truncate">{folder.name}</span>
           </button>
-          <RowMenu label={`${folder.name} actions`} open={menu} onOpenChange={setMenu}>
-            <DropdownMenu.Item
-              className={MENU_ITEM}
-              onSelect={() => {
-                onToggle(true);
-                newBoard({ folder_id: folder.id });
-              }}
-            >
-              <Plus size={14} /> New board here
-            </DropdownMenu.Item>
-            <DropdownMenu.Item
-              className={MENU_ITEM}
-              onSelect={() => {
-                onToggle(true);
-                setAddingFolder(true);
-              }}
-            >
-              <FolderPlus size={14} /> New folder inside
-            </DropdownMenu.Item>
-            <DropdownMenu.Item className={MENU_ITEM} onSelect={() => setRenaming(true)}>
-              <Pencil size={14} /> Rename
-            </DropdownMenu.Item>
-            <MoveItems
-              current={folder.parent_id}
-              top="Top level"
-              targets={folders.filter((f) => !blocked.has(f.folder.id))}
-              onMove={(parent_id) => void updateBoardFolder(store, folder.id, [{ parent_id }])}
-            />
-            <DropdownMenu.Separator className={MENU_SEPARATOR} />
-            <DropdownMenu.Item
-              className={cx(MENU_ITEM, MENU_DANGER)}
-              title="Its boards and folders move up one level"
-              onSelect={() => void deleteBoardFolder(store, folder.id)}
-            >
-              <Trash2 size={14} /> Delete folder
-            </DropdownMenu.Item>
-          </RowMenu>
+          {!readOnly && (
+            <RowMenu label={`${folder.name} actions`} open={menu} onOpenChange={setMenu}>
+              <DropdownMenu.Item
+                className={MENU_ITEM}
+                onSelect={() => {
+                  onToggle(true);
+                  newBoard({ folder_id: folder.id });
+                }}
+              >
+                <Plus size={14} /> New board here
+              </DropdownMenu.Item>
+              <DropdownMenu.Item
+                className={MENU_ITEM}
+                onSelect={() => {
+                  onToggle(true);
+                  setAddingFolder(true);
+                }}
+              >
+                <FolderPlus size={14} /> New folder inside
+              </DropdownMenu.Item>
+              <DropdownMenu.Item className={MENU_ITEM} onSelect={() => setRenaming(true)}>
+                <Pencil size={14} /> Rename
+              </DropdownMenu.Item>
+              <MoveItems
+                current={folder.parent_id}
+                top="Top level"
+                targets={folders.filter((f) => !blocked.has(f.folder.id))}
+                onMove={(parent_id) => void updateBoardFolder(store, folder.id, [{ parent_id }])}
+              />
+              <DropdownMenu.Separator className={MENU_SEPARATOR} />
+              <DropdownMenu.Item
+                className={cx(MENU_ITEM, MENU_DANGER)}
+                title="Its boards and folders move up one level"
+                onSelect={() => void deleteBoardFolder(store, folder.id)}
+              >
+                <Trash2 size={14} /> Delete folder
+              </DropdownMenu.Item>
+            </RowMenu>
+          )}
           <span className="w-5 text-right text-[12.5px] text-ink-3 tabular-nums">
             {count > 0 ? count : ""}
           </span>
@@ -415,6 +425,7 @@ export function BoardsTree({
   const boards = useStoreState((s) => s.boards);
   const folders = useStoreState((s) => s.board_folders);
   const teamIds = useStoreState((s) => s.teamIds);
+  const viewer = useViewer();
   const [isOpen, setOpen] = useOpenFolders();
   // Personal and team boards show in their own sections (ADR 033).
   const { tree, choices } = useMemo(() => {
@@ -494,7 +505,12 @@ export function BoardsTree({
           </div>
         )}
       </ZoomDragOverlay>
-      {space === "team" ? (
+      {space === "team" && viewer ? (
+        !tree.loose.length &&
+        !tree.folders.length && (
+          <p className="px-2.5 py-1 text-[12.5px] text-ink-3">No boards yet.</p>
+        )
+      ) : space === "team" ? (
         <button
           type="button"
           onClick={() => newBoard({ space })}

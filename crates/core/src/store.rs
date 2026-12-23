@@ -15,9 +15,9 @@ use crate::events::{Changed, EntityRef, EventBus};
 use crate::files::FileStore;
 use crate::history::{self, History};
 use crate::model::{
-    AgentNote, AgentRuntime, AgentSession, Attachment, Epic, Id, Meeting, Member, Note, NoteFolder,
-    Project, ProjectFolder, SessionState, Snapshot, Status, Tag, Task, TaskMark, TerminalSession,
-    TimeBlock, TranscriptSegment, View,
+    AgentNote, AgentRuntime, AgentSession, Attachment, Epic, Id, Meeting, Member, MemberRole, Note,
+    NoteFolder, Project, ProjectFolder, SessionState, Snapshot, Status, Tag, Task, TaskMark,
+    TerminalSession, TimeBlock, TranscriptSegment, View,
 };
 use crate::ops::{Batch, EntityKind};
 use crate::sync::{self, Merged, OpsPage, SyncOp};
@@ -220,6 +220,66 @@ impl Store {
             return Ok(Vec::new());
         };
         query::notices(&self.conn, me, &member.name, after, limit)
+    }
+
+    /// What this store's author may do in the team space (ADR 048), as their member row
+    /// says. `None` without an author, or before their row was pulled.
+    pub fn author_role(&self) -> Option<MemberRole> {
+        let member = query::member(&self.conn, self.author.as_deref()?).ok()?;
+        Some(member.role)
+    }
+
+    /// Whether something waits to be sent that the server takes from no viewer (ADR 048):
+    /// an edit by this store's author of anything but a comment, made before their role
+    /// changed. The server refuses the whole push, so sync would stop on it for good.
+    pub fn unsent_edits(&self) -> Result<bool> {
+        let mut after = sync::state(&self.conn, sync::PUSHED_SEQ)?;
+        loop {
+            let page = sync::ops_after(&self.conn, after, 1_000, true)?;
+            if page
+                .ops
+                .iter()
+                .any(|op| op.author_id == self.author && !op.is_comment())
+            {
+                return Ok(true);
+            }
+            if !page.more {
+                return Ok(false);
+            }
+            after = page.last_seq;
+        }
+    }
+
+    /// Whether the next undo (or redo) only touches comments (ADR 048).
+    pub(crate) fn next_step_is_comments(&self, undo: bool) -> Result<bool> {
+        let next = if undo {
+            self.history.next_undo()
+        } else {
+            self.history.next_redo()
+        };
+        let Some(batch_id) = next else {
+            return Ok(true);
+        };
+        Ok(!self.conn.query_row(
+            "SELECT EXISTS (SELECT 1 FROM ops WHERE batch_id = ?1
+                            AND entity NOT IN ('comment', 'board_comment'))",
+            [batch_id],
+            |r| r.get::<_, bool>(0),
+        )?)
+    }
+
+    /// Drops the next undo (or redo) step: it can never apply now.
+    pub(crate) fn drop_next_step(&mut self, undo: bool) {
+        if undo {
+            self.history.did_undo(None);
+        } else {
+            self.history.did_redo(None);
+        }
+    }
+
+    /// Who wrote a board comment.
+    pub(crate) fn board_comment_author(&self, id: &str) -> Result<Option<Id>> {
+        Ok(crate::boards::comment(&self.conn, id)?.author_id)
     }
 
     /// Live members of a team space, by name (ADR 033).

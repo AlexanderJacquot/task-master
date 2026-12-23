@@ -2,21 +2,30 @@
 // Loaded only when the server runs a team; a personal instance never fetches this code.
 
 import { useNavigate } from "@tanstack/react-router";
-import { Plus } from "lucide-react";
+import { Plus, Users } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { MemberAvatar } from "../../components/MemberAvatar";
-import { cx, FOCUS, INPUT } from "../../components/ui";
+import { Button, cx, FOCUS, INPUT } from "../../components/ui";
 import { boardTitle } from "../../lib/boards";
 import { formatAgo, isoDate } from "../../lib/dates";
-import { isTeamTask, type MemberWork, markNoticesSeen, memberName, teamWork } from "../../lib/team";
+import {
+  isTeamTask,
+  type MemberWork,
+  markNoticesSeen,
+  memberName,
+  myRole,
+  teamWork,
+} from "../../lib/team";
 import type { Member, Notice, Task } from "../../lib/types";
 import type { ViewContext } from "../../lib/views";
 import { createTask } from "../../store/actions";
 import { useStoreState, useTaskStore } from "../../store/context";
+import { useViewer } from "../../store/readOnly";
 import type { Entities } from "../../store/store";
 import { useOpenTask } from "../shell/useOpenTask";
 
 export default function TeamPage() {
+  const navigate = useNavigate();
   const team = useStoreState((s) => s.team);
   const tasks = useStoreState((s) => s.tasks);
   const teamIds = useStoreState((s) => s.teamIds);
@@ -66,12 +75,21 @@ export default function TeamPage() {
   }
   return (
     <div className="flex h-full flex-col overflow-hidden">
-      <header className="px-8 pt-6 pb-4">
-        <h1 className="font-display text-2xl text-ink">{team.info?.name ?? "Team"}</h1>
-        <p className="text-[13px] text-ink-3">
-          {Object.keys(members).length} members · everyone's open work, late tasks and the last
-          seven days
-        </p>
+      <header className="flex items-start gap-4 px-8 pt-6 pb-4">
+        <div className="min-w-0 flex-1">
+          <h1 className="font-display text-2xl text-ink">{team.info?.name ?? "Team"}</h1>
+          <p className="text-[13px] text-ink-3">
+            {Object.keys(members).length} members · everyone's open work, late tasks and the last
+            seven days
+          </p>
+        </div>
+        <Button
+          size="sm"
+          onClick={() => void navigate({ to: "/settings", search: {}, hash: "team" })}
+        >
+          <Users size={14} />
+          {myRole({ team, members }) === "admin" ? "Invite and manage" : "Members"}
+        </Button>
       </header>
       <ForYou notices={notices} members={members} tasks={tasks} />
       <div className="flex flex-1 gap-4 overflow-x-auto px-8 pb-8">
@@ -197,6 +215,7 @@ function MemberColumn({
 }) {
   const name = work.member?.name ?? "Unassigned";
   const [open, setOpen] = useState(false);
+  const viewer = useViewer();
   const label = work.member ? `New task for ${mine ? "you" : name}` : "New unassigned task";
   return (
     <section
@@ -220,16 +239,18 @@ function MemberColumn({
         <span className="text-[12px] text-ink-3">
           {work.inProgress.length + work.todo.length} open
         </span>
-        <button
-          type="button"
-          aria-label={label}
-          title={label}
-          aria-expanded={open}
-          onClick={() => setOpen((o) => !o)}
-          className={cx("rounded-md p-1 text-ink-3 hover:bg-hover hover:text-ink", FOCUS)}
-        >
-          <Plus size={14} />
-        </button>
+        {!viewer && (
+          <button
+            type="button"
+            aria-label={label}
+            title={label}
+            aria-expanded={open}
+            onClick={() => setOpen((o) => !o)}
+            className={cx("rounded-md p-1 text-ink-3 hover:bg-hover hover:text-ink", FOCUS)}
+          >
+            <Plus size={14} />
+          </button>
+        )}
       </div>
       {open && (
         <NewTeamTask

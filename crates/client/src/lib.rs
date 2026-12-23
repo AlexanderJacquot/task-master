@@ -23,9 +23,10 @@ use std::time::Duration;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use taskmaster_core::{
-    BlobList, IssuedShareLink, IssuedToken, LiveFrames, LivePeer, LivePost, MAX_ATTACHMENT_BYTES,
-    NewShareLink, OidcExchange, PullPage, PushRequest, PushResult, ServerInfo, ShareLink, Store,
-    now_ms,
+    BlobList, InvitePreview, IssuedShareLink, IssuedTeamInvite, IssuedToken, LiveFrames, LivePeer,
+    LivePost, MAX_ATTACHMENT_BYTES, NewShareLink, NewTeamInvite, OidcExchange, PullPage,
+    PushRequest, PushResult, ServerInfo, ShareLink, Store, TeamInvite, TeamJoin, TeamPerson,
+    TeamPersonChange, now_ms,
 };
 
 /// Ops per push or pull request.
@@ -360,6 +361,86 @@ impl Client {
     pub fn revoke_share_link(&self, id: &str) -> Result<()> {
         let req = self.auth(self.agent.delete(self.url(&format!("/share/links/{id}"))));
         self.check(req.call()).map(|_| ())
+    }
+
+    /// The people of the team with their roles and devices, for an admin (ADR 048).
+    pub fn team_people(&self) -> Result<Vec<TeamPerson>> {
+        self.get_json("/team/admin/members")
+    }
+
+    /// `/team/admin/members/{id}`, then `more` as path segments (names are encoded).
+    fn person_url(&self, id: &str, more: &[&str]) -> Result<String> {
+        let mut url = url::Url::parse(&self.url("/team/admin/members"))
+            .map_err(|e| Error::Protocol(e.to_string()))?;
+        url.path_segments_mut()
+            .map_err(|()| Error::Protocol("the server's address has no path".into()))?
+            .push(id)
+            .extend(more);
+        Ok(url.into())
+    }
+
+    /// Changes someone's name or role.
+    pub fn change_person(&self, id: &str, change: &TeamPersonChange) -> Result<TeamPerson> {
+        let body = serde_json::to_vec(change).map_err(|e| Error::Protocol(e.to_string()))?;
+        let req = self
+            .auth(self.agent.patch(self.person_url(id, &[])?))
+            .header("content-type", "application/json");
+        Self::read_json(self.check(req.send(&body[..]))?)
+    }
+
+    /// Takes someone out of the team: their devices are signed out.
+    pub fn remove_person(&self, id: &str) -> Result<()> {
+        let req = self.auth(self.agent.delete(self.person_url(id, &[])?));
+        self.check(req.call()).map(|_| ())
+    }
+
+    /// Takes the signed-in member out of the team, on every device of theirs.
+    pub fn leave_team(&self) -> Result<()> {
+        let req = self.auth(self.agent.delete(self.url("/team/members/me")));
+        self.check(req.call()).map(|_| ())
+    }
+
+    /// Signs one of someone's devices out.
+    pub fn revoke_device(&self, id: &str, name: &str) -> Result<()> {
+        let req = self.auth(self.agent.delete(self.person_url(id, &["devices", name])?));
+        self.check(req.call()).map(|_| ())
+    }
+
+    /// Invites nobody used yet, newest first.
+    pub fn team_invites(&self) -> Result<Vec<TeamInvite>> {
+        self.get_json("/team/admin/invites")
+    }
+
+    /// Makes an invite; its token comes back this once.
+    pub fn create_invite(&self, new: &NewTeamInvite) -> Result<IssuedTeamInvite> {
+        self.post_json("/team/admin/invites", new)
+    }
+
+    pub fn revoke_invite(&self, id: &str) -> Result<()> {
+        let path = format!("/team/admin/invites/{id}");
+        let req = self.auth(self.agent.delete(self.url(&path)));
+        self.check(req.call()).map(|_| ())
+    }
+
+    /// A one-hour link that adds another device of the signed-in member.
+    pub fn invite_device(&self) -> Result<IssuedTeamInvite> {
+        self.post_json("/team/devices/invite", &())
+    }
+
+    /// What an invite offers. This client's token is the invite's.
+    pub fn invite_preview(&self) -> Result<InvitePreview> {
+        self.get_json("/team/invite")
+    }
+
+    /// Uses an invite, which works once, for a device token. This client's token is the
+    /// invite's.
+    pub fn join_team(&self, device_name: &str) -> Result<IssuedToken> {
+        self.post_json(
+            "/team/join",
+            &TeamJoin {
+                device_name: device_name.to_owned(),
+            },
+        )
     }
 
     pub fn calendar_status(&self) -> Result<taskmaster_core::calendar::RunnerStatus> {

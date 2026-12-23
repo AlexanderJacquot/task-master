@@ -30,6 +30,7 @@ mod roadmap_image;
 mod spaces;
 mod store;
 mod sync;
+mod team;
 mod terminal;
 pub mod views;
 mod workflow;
@@ -66,8 +67,8 @@ pub use model::{
     AgentNote, AgentProvider, AgentRuntime, AgentSession, Attachment, BlockOutcome, CanvasPoint,
     Comment, DueFilter, Epic, EpicState, FILTER_NONE, GroupBy, Id, IsoDate, LaneKeys,
     LanePositions, Layout, LineageArrange, LineageCompletion, LineageSpec, Meeting, MeetingState,
-    Member, Note, NoteFolder, Priority, Project, ProjectFolder, REVIEW_STATUS_ID, RoadmapGroup,
-    RoadmapSpec, RoadmapZoom, SessionState, ShowAs, Snapshot, SortBy, Space, Status,
+    Member, MemberRole, Note, NoteFolder, Priority, Project, ProjectFolder, REVIEW_STATUS_ID,
+    RoadmapGroup, RoadmapSpec, RoadmapZoom, SessionState, ShowAs, Snapshot, SortBy, Space, Status,
     StatusCategory, Swimlane, Tag, Task, TaskMark, TaskOwner, TerminalSession, TimeBlock,
     Timestamp, TranscriptSegment, VIEW_SPEC_VERSION, View, ViewFilter, ViewScope, ViewSpec,
     review_status,
@@ -89,6 +90,10 @@ pub use store::{ATTACHMENTS_DIR, Changes, PurgeReport, Store, StoredFileInfo};
 pub use sync::{
     AuthMode, BlobList, IssuedToken, Merged, OidcExchange, OpsPage, PullPage, PushRequest,
     PushResult, ServerInfo, SyncOp, TeamInfo, TeamMember,
+};
+pub use team::{
+    DEVICE_INVITE_MS, INVITE_PREFIX, InvitePreview, IssuedTeamInvite, MAX_INVITE_MS, NewTeamInvite,
+    TeamDevice, TeamInvite, TeamJoin, TeamPerson, TeamPersonChange, invite_link, parse_invite_link,
 };
 pub use terminal::{TerminalSessionChange, TerminalSessionRecord, folder_project};
 pub use workflow::{status_in_workflow, workflow_of};

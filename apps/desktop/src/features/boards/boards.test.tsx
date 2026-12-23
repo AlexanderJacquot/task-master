@@ -163,6 +163,9 @@ describe("the board page", () => {
     const tool = screen.getByRole("button", { name: "Sticky note" });
     await waitFor(() => expect(tool.getAttribute("aria-pressed")).toBe("true"));
     fireEvent.keyDown(window, { key: "Escape" });
+    // Nothing selected: still not left to macOS's web view, which would go back a page.
+    expect(fireEvent.keyDown(window, { key: "Backspace" })).toBe(false);
+    expect(executed).toEqual([]);
     fireEvent.focus(item);
     fireEvent.keyDown(item, { key: "Delete" });
     await waitFor(() =>
@@ -479,6 +482,7 @@ describe("who else is on a board", () => {
     name: "Bob Stone",
     color: null,
     picture: null,
+    role: "member" as const,
     created_at: 1,
     updated_at: 1,
   };
@@ -556,6 +560,7 @@ describe("comments on a board", () => {
     name,
     color: null,
     picture: null,
+    role: "member" as const,
     created_at: 1,
     updated_at: 1,
     deleted_at: null,

@@ -26,6 +26,7 @@ import { isTeamTask, memberName } from "../../lib/team";
 import type { Epic, Status, Task, TaskChange } from "../../lib/types";
 import { createEpic, createProject } from "../../store/actions";
 import { useStoreState, useTaskStore } from "../../store/context";
+import { ReadOnly, useReadOnlyTask } from "../../store/readOnly";
 import { EpicMark } from "../organize/EpicMark";
 import { ProjectMark } from "../organize/ProjectMark";
 import { GHOST, PILL, SET } from "./pill";
@@ -199,6 +200,7 @@ export function PropertyPills({
   const members = useStoreState((s) => s.members);
   // A team task moves between team projects only, a personal one between personal ones.
   const team = isTeamTask(task, teamIds);
+  const readOnly = useReadOnlyTask(task);
   projects = projects.filter((p) => (teamIds[p.id] === true) === team);
   epics = epics.filter((e) => (teamIds[e.id] === true) === team);
   const status = statuses.find((s) => s.id === task.status_id);
@@ -214,110 +216,113 @@ export function PropertyPills({
   // today, estimate, then tags. Unset properties stay in place as quiet pills.
   return (
     <div className="flex flex-wrap items-center gap-2">
-      <SelectPill
-        ariaLabel="Status"
-        label={status?.name ?? "Status"}
-        icon={<Dot color={status?.color ?? null} />}
-        value={task.status_id}
-        onChange={(status_id) => change([{ status_id }])}
-        options={statuses.map((s) => ({
-          value: s.id,
-          label: s.name,
-          icon: <Dot color={s.color ?? null} />,
-        }))}
-        className={status?.color ? "hover:brightness-95" : SET}
-        style={tint(status?.color ?? null)}
-      />
-      <SelectPill
-        ariaLabel="Project"
-        label={project?.name ?? "Inbox"}
-        icon={project ? <ProjectMark project={project} /> : undefined}
-        value={task.project_id ?? ""}
-        onChange={(id) => change([{ project_id: id || null }])}
-        create={{
-          label: "New project…",
-          placeholder: "Project name",
-          onCreate: async (name) => {
-            const id = await createProject(store, name, null, team ? "team" : undefined);
-            if (id) change([{ project_id: id }]);
-            return id;
-          },
-        }}
-        options={[
-          { value: "", label: "Inbox" },
-          ...projects.map((p) => ({
-            value: p.id,
-            label: p.label.trim(),
-            icon: <ProjectMark project={p} />,
-          })),
-        ]}
-        className={SET}
-      />
-      <SelectPill
-        ariaLabel="Epic"
-        label={epic?.name ?? "Epic"}
-        icon={epic ? <EpicMark epic={epic} size={11} /> : <Diamond size={11} />}
-        value={task.epic_id ?? ""}
-        onChange={(id) => change([{ epic_id: id || null }])}
-        create={{
-          label: "New epic…",
-          placeholder: "Epic name",
-          onCreate: async (name) => {
-            const id = await createEpic(store, name, task.project_id);
-            if (id) change([{ epic_id: id }]);
-            return id;
-          },
-        }}
-        options={[
-          { value: "", label: "No epic" },
-          ...epics.map((e) => ({ value: e.id, label: e.name, icon: <EpicMark epic={e} /> })),
-        ]}
-        className={
-          epic
-            ? "bg-violet-600/12 text-violet-800 hover:bg-violet-600/18 dark:bg-violet-400/15 dark:text-violet-200"
-            : GHOST
-        }
-      />
-      <SelectPill
-        ariaLabel="Priority"
-        label={prioritySet ? priority?.label : "Priority"}
-        icon={prioritySet ? undefined : <Flag size={13} />}
-        value={task.priority}
-        onChange={(priority) => change([{ priority }])}
-        options={PRIORITIES.map((p) => ({
-          value: p.value,
-          label: `${p.label} priority`,
-          className: PRIORITY_STYLE[p.value],
-        }))}
-        className={
-          task.priority === "low" ? SET : prioritySet ? PRIORITY_PILL[task.priority] : GHOST
-        }
-      />
-      {team && (
+      <ReadOnly when={readOnly}>
         <SelectPill
-          ariaLabel="Assignee"
-          label={assignee ?? "Assignee"}
-          icon={
-            task.assignee_id ? (
-              <MemberAvatar
-                member={members[task.assignee_id]}
-                decorative
-                className="size-4 text-[8px]"
-              />
-            ) : (
-              <UserRound size={13} />
-            )
-          }
-          value={task.assignee_id ?? ""}
-          onChange={(id) => change([{ assignee_id: id || null }])}
-          options={[
-            { value: "", label: "Unassigned" },
-            ...memberList.map((m) => ({ value: m.id, label: m.name })),
-          ]}
-          className={assignee ? SET : GHOST}
+          ariaLabel="Status"
+          label={status?.name ?? "Status"}
+          icon={<Dot color={status?.color ?? null} />}
+          value={task.status_id}
+          onChange={(status_id) => change([{ status_id }])}
+          options={statuses.map((s) => ({
+            value: s.id,
+            label: s.name,
+            icon: <Dot color={s.color ?? null} />,
+          }))}
+          className={status?.color ? "hover:brightness-95" : SET}
+          style={tint(status?.color ?? null)}
         />
-      )}
-      <DuePill task={task} today={today} change={change} />
+        <SelectPill
+          ariaLabel="Project"
+          label={project?.name ?? "Inbox"}
+          icon={project ? <ProjectMark project={project} /> : undefined}
+          value={task.project_id ?? ""}
+          onChange={(id) => change([{ project_id: id || null }])}
+          create={{
+            label: "New project…",
+            placeholder: "Project name",
+            onCreate: async (name) => {
+              const id = await createProject(store, name, null, team ? "team" : undefined);
+              if (id) change([{ project_id: id }]);
+              return id;
+            },
+          }}
+          options={[
+            { value: "", label: "Inbox" },
+            ...projects.map((p) => ({
+              value: p.id,
+              label: p.label.trim(),
+              icon: <ProjectMark project={p} />,
+            })),
+          ]}
+          className={SET}
+        />
+        <SelectPill
+          ariaLabel="Epic"
+          label={epic?.name ?? "Epic"}
+          icon={epic ? <EpicMark epic={epic} size={11} /> : <Diamond size={11} />}
+          value={task.epic_id ?? ""}
+          onChange={(id) => change([{ epic_id: id || null }])}
+          create={{
+            label: "New epic…",
+            placeholder: "Epic name",
+            onCreate: async (name) => {
+              const id = await createEpic(store, name, task.project_id);
+              if (id) change([{ epic_id: id }]);
+              return id;
+            },
+          }}
+          options={[
+            { value: "", label: "No epic" },
+            ...epics.map((e) => ({ value: e.id, label: e.name, icon: <EpicMark epic={e} /> })),
+          ]}
+          className={
+            epic
+              ? "bg-violet-600/12 text-violet-800 hover:bg-violet-600/18 dark:bg-violet-400/15 dark:text-violet-200"
+              : GHOST
+          }
+        />
+        <SelectPill
+          ariaLabel="Priority"
+          label={prioritySet ? priority?.label : "Priority"}
+          icon={prioritySet ? undefined : <Flag size={13} />}
+          value={task.priority}
+          onChange={(priority) => change([{ priority }])}
+          options={PRIORITIES.map((p) => ({
+            value: p.value,
+            label: `${p.label} priority`,
+            className: PRIORITY_STYLE[p.value],
+          }))}
+          className={
+            task.priority === "low" ? SET : prioritySet ? PRIORITY_PILL[task.priority] : GHOST
+          }
+        />
+        {team && (
+          <SelectPill
+            ariaLabel="Assignee"
+            label={assignee ?? "Assignee"}
+            icon={
+              task.assignee_id ? (
+                <MemberAvatar
+                  member={members[task.assignee_id]}
+                  decorative
+                  className="size-4 text-[8px]"
+                />
+              ) : (
+                <UserRound size={13} />
+              )
+            }
+            value={task.assignee_id ?? ""}
+            onChange={(id) => change([{ assignee_id: id || null }])}
+            options={[
+              { value: "", label: "Unassigned" },
+              ...memberList.map((m) => ({ value: m.id, label: m.name })),
+            ]}
+            className={assignee ? SET : GHOST}
+          />
+        )}
+        <DuePill task={task} today={today} change={change} />
+      </ReadOnly>
+      {/* One's own, also on a team task. */}
       <button
         type="button"
         aria-pressed={pickedToday}
@@ -327,8 +332,10 @@ export function PropertyPills({
         {!pickedToday && <Sun size={13} />}
         {pickedToday ? "On Today" : "Add to Today"}
       </button>
-      <EstimatePill task={task} today={today} change={change} />
-      <TagPicker task={task} variant="pill" />
+      <ReadOnly when={readOnly}>
+        <EstimatePill task={task} today={today} change={change} />
+        <TagPicker task={task} variant="pill" />
+      </ReadOnly>
     </div>
   );
 }

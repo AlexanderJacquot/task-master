@@ -15,6 +15,7 @@ import {
   resolveThread,
 } from "../../store/actions";
 import { useStoreState, useTaskStore } from "../../store/context";
+import { useReadOnly } from "../../store/readOnly";
 import type { Thread } from "./threads";
 
 /** What the card beside a pin shows: a thread, or one about to be started. */
@@ -218,6 +219,8 @@ export function ThreadCard({
   const replies = thread?.replies ?? [];
   const shown = all ? replies : replies.slice(-SHOWN_REPLIES);
   const own = (c: BoardComment) => c.author_id === me;
+  // A viewer of the team resolves their own threads only (ADR 048).
+  const viewing = useReadOnly(boardId);
   return (
     <section
       ref={card}
@@ -229,15 +232,17 @@ export function ThreadCard({
         <>
           <div className="flex items-center justify-end gap-0.5">
             {resolved && <span className="mr-auto pl-1 text-[12px] text-ink-3">Resolved</span>}
-            <IconButton
-              label={resolved ? "Reopen" : "Resolve"}
-              onClick={() => {
-                void resolveThread(store, root.id, !resolved);
-                if (!resolved) onClose();
-              }}
-            >
-              {resolved ? <RotateCcw size={15} /> : <Check size={15} />}
-            </IconButton>
+            {(!viewing || own(root)) && (
+              <IconButton
+                label={resolved ? "Reopen" : "Resolve"}
+                onClick={() => {
+                  void resolveThread(store, root.id, !resolved);
+                  if (!resolved) onClose();
+                }}
+              >
+                {resolved ? <RotateCcw size={15} /> : <Check size={15} />}
+              </IconButton>
+            )}
             <IconButton label="Close thread" onClick={onClose}>
               <X size={15} />
             </IconButton>

@@ -1,5 +1,6 @@
 // Where a new task goes: the project (and epic, tag or day) of the page it is made on. The
-// phones' rule is `capture_place` in crates/mobile/src/capture.rs: keep the two alike.
+// phones' rule is `capture_place` in crates/mobile/src/capture.rs: keep the two alike (but
+// for `outsideTeam`, which the phones do not have: there the core refuses a viewer's task).
 
 import type { NewTaskInput } from "../store/actions";
 import type { TaskStoreState } from "../store/store";
@@ -42,6 +43,19 @@ export function epicBesideTyped(
   const id = defaults?.epic_id ?? null;
   const home = id ? s.epics[id]?.project_id : null;
   return typed && home && home !== typed.id ? null : id;
+}
+
+/** For a viewer of the team, who adds nothing to it (ADR 048): the task is their own then. */
+export function outsideTeam<T extends Defaults>(defaults: T, teamIds: Record<string, true>): T {
+  const { project_id, epic_id, tag_ids, ...rest } = defaults;
+  const own = (id: string | null | undefined) => id !== undefined && !(id && teamIds[id]);
+  const tags = tag_ids?.filter(own);
+  return {
+    ...rest,
+    ...(own(project_id) && { project_id }),
+    ...(own(epic_id) && { epic_id }),
+    ...(tags?.length && { tag_ids: tags }),
+  } as T;
 }
 
 /** What a task made in a view gets, so it shows up where it was typed. */

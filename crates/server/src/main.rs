@@ -2,7 +2,8 @@
 
 use std::process::ExitCode;
 
-use taskmaster_server::auth::{Scope, Tokens};
+use taskmaster_core::{MemberRole, invite_link, now_ms, utc_date};
+use taskmaster_server::auth::{InviteSpec, Scope, Tokens};
 use taskmaster_server::config::Config;
 use taskmaster_server::{AppState, TOKENS_FILE, backup, serve};
 
@@ -12,10 +13,17 @@ const USAGE: &str = "usage:
   task-master-server token add <name> [--scope sync|api:read|api:write] [--user <user>]
   task-master-server token list
   task-master-server token revoke <name>
-  task-master-server user add <name>              a team member (TM_TEAM=on)
+  task-master-server user add <name> [--role admin|member|viewer]
+                                                  a team member (TM_TEAM=on); the first one
+                                                  is an admin
   task-master-server user list
   task-master-server user rename <user> <name>
+  task-master-server user role <user> admin|member|viewer
   task-master-server user remove <user>           leaves the team; their tokens are revoked
+  task-master-server invite add <name> [--role admin|member|viewer] [--days <n>]
+                                                  a link that lets them join from the app
+  task-master-server invite list
+  task-master-server invite revoke <id>
   task-master-server version
 
 Configuration comes from TM_* environment variables (docs/server.md).";
@@ -32,6 +40,7 @@ fn main() -> ExitCode {
         ["health"] => health(&config),
         ["token", rest @ ..] => token(&config, rest),
         ["user", rest @ ..] => user(&config, rest),
+        ["invite", rest @ ..] => invite(&config, rest),
         ["version" | "--version" | "-V"] => {
             println!("task-master-server {}", taskmaster_core::VERSION);
             Ok(())
@@ -162,12 +171,19 @@ fn user(config: &Config, args: &[&str]) -> Result<(), String> {
             .ok_or_else(|| format!("no user '{who}'"))
     };
     match args {
-        ["add", name] => {
-            let user = tokens.add_user(name)?;
+        ["add", name, rest @ ..] => {
+            let role = match rest {
+                [] => None,
+                ["--role", role] => Some(parse_role(role)?),
+                _ => return Err(USAGE.to_owned()),
+            };
+            let user = tokens.add_user_as(name, role)?;
             println!("{}", user.id);
             eprintln!(
-                "user '{}' added; give them a token: token add <device> --user '{}'",
-                user.name, user.name
+                "user '{}' added as {}; give them a token: token add <device> --user '{}'",
+                user.name,
+                user.role.as_str(),
+                user.name
             );
             Ok(())
         }
@@ -178,7 +194,7 @@ fn user(config: &Config, args: &[&str]) -> Result<(), String> {
             }
             for u in users {
                 let state = u.removed_at.map_or_else(
-                    || "member".to_owned(),
+                    || u.role.as_str().to_owned(),
                     |ms| format!("removed {}", taskmaster_core::utc_date(ms)),
                 );
                 println!("{}\t{}\t{state}", u.id, u.name);
@@ -190,11 +206,101 @@ fn user(config: &Config, args: &[&str]) -> Result<(), String> {
             println!("renamed to '{}'", user.name);
             Ok(())
         }
+        ["role", who, role] => {
+            let user = tokens.set_role(&find(who)?.id, parse_role(role)?)?;
+            println!("'{}' is now {}", user.name, user.role.as_str());
+            Ok(())
+        }
         ["remove", who] => {
             let user = find(who)?;
             tokens.remove_user(&user.id)?;
             println!("removed '{}' and revoked their tokens", user.name);
             Ok(())
+        }
+        _ => Err(USAGE.to_owned()),
+    }
+}
+
+fn parse_role(role: &str) -> Result<MemberRole, String> {
+    MemberRole::parse(role).ok_or_else(|| format!("unknown role '{role}': admin, member or viewer"))
+}
+
+/// Invite links (ADR 048), for a team with no admin at a desktop yet.
+fn invite(config: &Config, args: &[&str]) -> Result<(), String> {
+    std::fs::create_dir_all(&config.data_dir).map_err(|e| e.to_string())?;
+    let tokens = Tokens::open(&config.data_dir.join(TOKENS_FILE)).map_err(|e| e.to_string())?;
+    match args {
+        ["add", name, rest @ ..] => {
+            let mut role = MemberRole::Member;
+            let mut days = 7;
+            let mut rest = rest;
+            while let [flag, value, more @ ..] = rest {
+                match *flag {
+                    "--role" => role = parse_role(value)?,
+                    "--days" => {
+                        days = value
+                            .parse::<i64>()
+                            .ok()
+                            .filter(|d| (1..=30).contains(d))
+                            .ok_or("--days is a number from 1 to 30")?;
+                    }
+                    _ => return Err(USAGE.to_owned()),
+                }
+                rest = more;
+            }
+            if !rest.is_empty() {
+                return Err(USAGE.to_owned());
+            }
+            let (invite, token) = tokens.add_invite(&InviteSpec {
+                name,
+                role,
+                expires_at: now_ms() + days * 24 * 3_600_000,
+                for_user: None,
+                created_by: None,
+            })?;
+            let server = config.public_url.as_deref();
+            println!(
+                "{}",
+                invite_link(server.unwrap_or("https://<server>"), &token)
+            );
+            eprintln!(
+                "'{}' can join as {} until {}; the link works once and is shown only now",
+                invite.name,
+                invite.role.as_str(),
+                utc_date(invite.expires_at)
+            );
+            if server.is_none() {
+                eprintln!("TM_PUBLIC_URL is not set: put the server's address in the link");
+            }
+            Ok(())
+        }
+        ["list"] => {
+            let open = tokens.open_invites()?;
+            if open.is_empty() {
+                println!("no open invites");
+            }
+            for i in open {
+                let what = match i.user_id {
+                    Some(_) => "another device",
+                    None => i.role.as_str(),
+                };
+                println!(
+                    "{}\t{}\t{what}\tby {}\tuntil {}",
+                    i.id,
+                    i.name,
+                    i.invited_by,
+                    utc_date(i.expires_at)
+                );
+            }
+            Ok(())
+        }
+        ["revoke", id] => {
+            if tokens.revoke_invite(id)? {
+                println!("revoked");
+                Ok(())
+            } else {
+                Err(format!("no open invite '{id}'"))
+            }
         }
         _ => Err(USAGE.to_owned()),
     }

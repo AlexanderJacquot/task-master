@@ -6,7 +6,8 @@ import { Kbd } from "../../components/ui";
 import { withDefaultProject } from "../../lib/capturePrefs";
 import { isoDate } from "../../lib/dates";
 import { FIXED_SHORTCUTS, SHORTCUT_DEFS, useKeymap } from "../../lib/keymap";
-import { defaultsForPath, withEpicHome } from "../../lib/newTaskPlace";
+import { defaultsForPath, outsideTeam, withEpicHome } from "../../lib/newTaskPlace";
+import { isViewer } from "../../lib/team";
 import { RegionZoomContext } from "../../lib/zoom";
 import type { AppSearch } from "../../router";
 import type { NewTaskInput } from "../../store/actions";
@@ -82,7 +83,10 @@ export function Layout() {
     (defaults?: Defaults) => {
       const s = store.getState();
       const place = defaults ?? defaultsForPath(pathname, isoDate(), s);
-      setNewTask(withDefaultProject(withEpicHome(place, s), s.projects, pathname === "/inbox"));
+      // Not in the team for its viewer, before and after their default project applies.
+      const own = (d: Defaults) => (isViewer(s) ? outsideTeam(d, s.teamIds) : d);
+      const filed = own(withEpicHome(place, s));
+      setNewTask(own(withDefaultProject(filed, s.projects, pathname === "/inbox")));
     },
     [pathname, store],
   );

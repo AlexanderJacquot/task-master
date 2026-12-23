@@ -77,6 +77,7 @@ export function DescriptionEditor({
   autoFocus = false,
   taskLinks = true,
   placeholder: hint,
+  readOnly = false,
 }: {
   value: string;
   onSave: (text: string) => void;
@@ -92,8 +93,11 @@ export function DescriptionEditor({
   taskLinks?: boolean;
   /** Replaces the default invitation shown on an empty text. */
   placeholder?: string;
+  /** Only the rendered text: no editor, files or checkboxes (a team viewer, ADR 048). */
+  readOnly?: boolean;
 }) {
-  const [editing, setEditing] = useState(autoFocus);
+  const [asked, setEditing] = useState(autoFocus);
+  const editing = asked && !readOnly;
   const [uploading, setUploading] = useState(0);
   const [help, setHelp] = useState(false);
   const host = useRef<HTMLDivElement>(null);
@@ -103,7 +107,7 @@ export function DescriptionEditor({
   const save = useRef(onSave);
   save.current = onSave;
   const uploader = useRef(upload);
-  uploader.current = upload;
+  uploader.current = readOnly ? undefined : upload;
   const [linkPick, setLinkPick] = useState<LinkPick | null>(null);
   // While the `[[` picker has the focus, leaving the editor neither saves nor closes it.
   const picking = useRef(false);
@@ -334,7 +338,10 @@ export function DescriptionEditor({
       attachments={attachments}
       actions={{
         ...actions,
-        toggleTask: (line, checked) => commit(toggleTaskItem(saved.current, line, checked)),
+        ...(!readOnly && {
+          toggleTask: (line: number, checked: boolean) =>
+            commit(toggleTaskItem(saved.current, line, checked)),
+        }),
       }}
       className={cx(
         "tm-dropcap",
@@ -343,12 +350,14 @@ export function DescriptionEditor({
     />
   ) : (
     <p className="text-ink-3 italic">
-      {hint ?? (page ? "Write freely… Markdown works." : "Add a description…")}
+      {readOnly
+        ? "Nothing written here."
+        : (hint ?? (page ? "Write freely… Markdown works." : "Add a description…"))}
     </p>
   );
   // On the page, an invitation to keep going below the text, as in the mockup.
   const more =
-    page && value.trim() ? (
+    page && !readOnly && value.trim() ? (
       <p className="mt-3 text-[17px] text-ink-3 italic">Keep writing… Markdown works.</p>
     ) : null;
 
@@ -363,7 +372,7 @@ export function DescriptionEditor({
   return (
     <div
       ref={frame}
-      data-file-drop=""
+      data-file-drop={readOnly ? undefined : ""}
       className={cx(
         "group relative",
         page
@@ -387,8 +396,9 @@ export function DescriptionEditor({
         // Clicking the text edits it; links, images, checkboxes and selections do not.
         // biome-ignore lint/a11y/useKeyWithClickEvents lint/a11y/noStaticElementInteractions: the pencil button is the keyboard path
         <div
-          className={cx("cursor-text", page ? "py-1" : "px-2.5 py-2")}
+          className={cx(!readOnly && "cursor-text", page ? "py-1" : "px-2.5 py-2")}
           onClick={(e) => {
+            if (readOnly) return;
             const target = e.target as HTMLElement;
             if (target.closest("a, button, input, img")) return;
             if (window.getSelection()?.toString()) return;
@@ -399,7 +409,7 @@ export function DescriptionEditor({
           {more}
         </div>
       )}
-      {!editing && (
+      {!editing && !readOnly && (
         <div className="absolute top-1 right-1 flex">
           <MarkdownHelp
             {...helpProps}

@@ -7,6 +7,7 @@ import { epicBesideTyped } from "../../lib/newTaskPlace";
 import type { Capture, Project } from "../../lib/types";
 import { createProject, type NewTaskInput } from "../../store/actions";
 import { useStoreState, useTaskStore } from "../../store/context";
+import { useViewer } from "../../store/readOnly";
 import { EpicMark } from "../organize/EpicMark";
 import { ProjectMark } from "../organize/ProjectMark";
 import { ContainerPicker } from "./ContainerPicker";
@@ -78,6 +79,8 @@ export function CapturePickers({
   const projects = useStoreState((s) => s.projects);
   const epics = useStoreState((s) => s.epics);
   const teamIds = useStoreState((s) => s.teamIds);
+  // A viewer adds nothing to the team (ADR 048).
+  const viewer = useViewer();
 
   const typedProject = capture?.project ?? null;
   const typedEpic = capture?.epic ?? null;
@@ -160,6 +163,7 @@ export function CapturePickers({
           ...(defaults?.space === "team" ? [] : [{ id: "", label: "Inbox" }]),
           ...projectTree(Object.values(projects))
             .filter((o) => defaults?.space !== "team" || teamIds[o.project.id])
+            .filter((o) => !viewer || !teamIds[o.project.id])
             .map(({ project: p, label }) => ({
               id: p.id,
               label,

@@ -247,7 +247,7 @@ fn ops_of_no_member_stay_out_and_members_are_the_servers() {
             member: NewMember {
                 id: new_id(),
                 name: "Mallory".into(),
-                color: None,
+                ..NewMember::default()
             },
         })
         .unwrap();
@@ -456,7 +456,7 @@ fn a_picture_must_be_a_small_image_of_a_member() {
                 member: NewMember {
                     id: t.ada.0.clone(),
                     name: "Ada".into(),
-                    color: None,
+                    ..NewMember::default()
                 },
             })
             .unwrap();
@@ -1528,6 +1528,11 @@ fn a_removed_members_share_links_stop_opening() {
     };
     assert_eq!(read(), 200);
 
+    // The last admin stays (ADR 048): Bob takes over first.
+    t.state
+        .tokens
+        .set_role(&t.bob.0, MemberRole::Admin)
+        .unwrap();
     t.state.tokens.remove_user(&t.ada.0).unwrap();
     assert_eq!(read(), 401);
     let body = serde_json::json!({ "commands": [{ "op": "add", "elements": [{

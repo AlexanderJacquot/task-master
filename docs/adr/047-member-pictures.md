@@ -61,7 +61,7 @@ Option 2, built as proposed with these changes found while building it:
 - **Serving**: `tm://localhost/member-picture/<hash>`, from the team store, only for a hash
   a live member names. The avatar shows the initials underneath and while the file has not
   arrived, and tries the picture again after 5 s, 15 s, 1 min and 5 min.
-- **Where**: Settings → Sync, under the team line (there is no Settings → Team): "Add a
+- **Where** (since ADR 048 in Settings → Team): Settings → Sync, under the team line (there is no Settings → Team): "Add a
   picture…", "Change picture…", "Remove". The app takes the image's middle square.
 - **Migration 28** (`0028_member_picture.sql`). ADR 048's `members.role` moves to 29.
 - The OIDC claim (option 3) is left for later; nothing in this design stands in its way.

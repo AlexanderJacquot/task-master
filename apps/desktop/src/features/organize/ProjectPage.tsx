@@ -26,6 +26,7 @@ import { notesForProject } from "../../lib/notes";
 import type { Project } from "../../lib/types";
 import { createProject, deleteProject, moveProject, updateProject } from "../../store/actions";
 import { useStoreState, useTaskStore } from "../../store/context";
+import { ReadOnly, useReadOnly } from "../../store/readOnly";
 import { ProjectFolderButton } from "../agents/ProjectFolderButton";
 import { BoardsSection, useNewOwnedBoard } from "../boards/BoardsSection";
 import { ProjectNotes, useNewProjectNote } from "../notes/ProjectNotes";
@@ -215,6 +216,7 @@ export function ProjectPage({ project }: { project: Project }) {
   const newNote = useNewProjectNote(project);
   const owner = useMemo(() => ({ project: project.id }), [project.id]);
   const newBoard = useNewOwnedBoard(owner, project.name);
+  const readOnly = useReadOnly(project.id);
 
   return (
     <ViewPage
@@ -224,8 +226,11 @@ export function ProjectPage({ project }: { project: Project }) {
       roadmap={<RoadmapPage projectId={project.id} embedded />}
       title={
         <span className="flex min-w-0 items-center gap-2">
-          <ColorPicker project={project} />
+          <ReadOnly when={readOnly}>
+            <ColorPicker project={project} />
+          </ReadOnly>
           <EditableTitle
+            readOnly={readOnly}
             value={project.name}
             placeholder="Project name"
             onRename={(name) => void updateProject(store, project.id, [{ name }])}
@@ -237,9 +242,9 @@ export function ProjectPage({ project }: { project: Project }) {
       }
       actions={
         <>
-          <NewEpicButton project={project} />
+          {!readOnly && <NewEpicButton project={project} />}
           <ProjectFolderButton projectId={project.id} />
-          {!isArea && (
+          {!isArea && !readOnly && (
             <Select
               aria-label="Area"
               value={project.parent_id ?? ""}
@@ -275,39 +280,45 @@ export function ProjectPage({ project }: { project: Project }) {
                 <DropdownMenu.Item className={item} onSelect={() => void newNote()}>
                   <FileTextIcon size={14} /> New note about it
                 </DropdownMenu.Item>
-                <DropdownMenu.Item className={item} onSelect={() => void newBoard()}>
-                  <Presentation size={14} /> New board for it
-                </DropdownMenu.Item>
-                <DropdownMenu.Item
-                  className={item}
-                  onSelect={() =>
-                    void navigate({
-                      to: "/settings",
-                      search: { project: project.id },
-                      hash: "workflow",
-                    })
-                  }
-                >
-                  <ColumnsIcon size={14} /> Board steps…
-                </DropdownMenu.Item>
-                <DropdownMenu.Separator className={MENU_SEPARATOR} />
-                <DropdownMenu.Item
-                  className={item}
-                  onSelect={() => void updateProject(store, project.id, [{ archived: !archived }])}
-                >
-                  {archived ? <ArchiveRestore size={14} /> : <Archive size={14} />}
-                  {archived ? "Unarchive" : "Archive"}
-                </DropdownMenu.Item>
-                <DropdownMenu.Item
-                  className={cx(item, MENU_DANGER)}
-                  onSelect={async () => {
-                    if ((await deleteProject(store, project.id)) !== null) {
-                      void navigate({ to: "/inbox" });
-                    }
-                  }}
-                >
-                  <Trash2 size={14} /> Delete project
-                </DropdownMenu.Item>
+                {!readOnly && (
+                  <>
+                    <DropdownMenu.Item className={item} onSelect={() => void newBoard()}>
+                      <Presentation size={14} /> New board for it
+                    </DropdownMenu.Item>
+                    <DropdownMenu.Item
+                      className={item}
+                      onSelect={() =>
+                        void navigate({
+                          to: "/settings",
+                          search: { project: project.id },
+                          hash: "workflow",
+                        })
+                      }
+                    >
+                      <ColumnsIcon size={14} /> Board steps…
+                    </DropdownMenu.Item>
+                    <DropdownMenu.Separator className={MENU_SEPARATOR} />
+                    <DropdownMenu.Item
+                      className={item}
+                      onSelect={() =>
+                        void updateProject(store, project.id, [{ archived: !archived }])
+                      }
+                    >
+                      {archived ? <ArchiveRestore size={14} /> : <Archive size={14} />}
+                      {archived ? "Unarchive" : "Archive"}
+                    </DropdownMenu.Item>
+                    <DropdownMenu.Item
+                      className={cx(item, MENU_DANGER)}
+                      onSelect={async () => {
+                        if ((await deleteProject(store, project.id)) !== null) {
+                          void navigate({ to: "/inbox" });
+                        }
+                      }}
+                    >
+                      <Trash2 size={14} /> Delete project
+                    </DropdownMenu.Item>
+                  </>
+                )}
               </DropdownMenu.Content>
             </DropdownMenu.Portal>
           </DropdownMenu.Root>

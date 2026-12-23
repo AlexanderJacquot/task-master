@@ -36,7 +36,7 @@ export const MODE_LABEL: Record<ShareModeName, string> = {
 };
 
 /** "in 3 days", "in 5 h", "in 20 min", or a date further out than a month. */
-function until(at: number, now: number): string {
+export function until(at: number, now: number): string {
   const s = Math.round((at - now) / 1000);
   if (s < 3600) return `in ${Math.max(1, Math.round(s / 60))} min`;
   if (s < 2 * 86_400) return `in ${Math.round(s / 3600)} h`;

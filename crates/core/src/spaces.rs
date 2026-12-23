@@ -309,6 +309,7 @@ where
             return Ok(changes);
         }
         let (team_cmds, personal_cmds) = self.split(commands, space.unwrap_or_default())?;
+        self.check_role(&team_cmds)?;
         let mut written = Vec::new();
         if !team_cmds.is_empty() {
             // Files are stored in the personal space's folder first; a team attachment's
@@ -337,6 +338,42 @@ where
         self.record(&parts);
         let merged = merge(written.into_iter().map(|(_, c)| c));
         self.present(merged)
+    }
+
+    /// Whether this person only reads the team space and comments (ADR 048).
+    pub fn team_read_only(&self) -> bool {
+        self.team()
+            .and_then(Store::author_role)
+            .is_some_and(|role| !role.can_edit())
+    }
+
+    /// Refuses what the server would refuse from a viewer (ADR 048), before it is written:
+    /// an edit it never takes would sit in the outbox and stop the team's sync. The server
+    /// stays the one that enforces roles; this only spares a device a dead end.
+    fn check_role(&self, team_cmds: &[Command]) -> Result<()> {
+        if team_cmds.is_empty() || !self.team_read_only() {
+            return Ok(());
+        }
+        for command in team_cmds {
+            let allowed = match command {
+                // The store lets only its author change or delete a comment.
+                Command::CreateComment { .. }
+                | Command::UpdateComment { .. }
+                | Command::DeleteComment { .. }
+                | Command::CreateBoardComment { .. }
+                | Command::DeleteBoardComment { .. } => true,
+                // Members resolve anyone's thread; a viewer, their own.
+                Command::UpdateBoardComment { id, .. } => {
+                    let team = self.store(Space::Team)?;
+                    team.board_comment_author(id)?.as_deref() == team.author()
+                }
+                _ => false,
+            };
+            if !allowed {
+                return Err(viewer_only());
+            }
+        }
+        Ok(())
     }
 
     fn copy_files_to_team(&self, commands: &[Command]) -> Result<()> {
@@ -392,6 +429,24 @@ where
             }
             return Ok(None);
         };
+        if action.contains(&Space::Team)
+            && self.team_read_only()
+            && !self.store(Space::Team)?.next_step_is_comments(undo)?
+        {
+            // Their role changed since. It can never apply now: the team's part is dropped,
+            // or every later step would stop on it.
+            self.store_mut(Space::Team)?.drop_next_step(undo);
+            let rest: Vec<Space> = action.into_iter().filter(|s| *s != Space::Team).collect();
+            if !rest.is_empty() {
+                let history = self.hist_mut();
+                if undo {
+                    history.undo.push(rest);
+                } else {
+                    history.redo.push(rest);
+                }
+            }
+            return Err(viewer_only());
+        }
         let mut done = Vec::new();
         let mut parts = Vec::new();
         for (at, space) in action.iter().enumerate().rev() {
@@ -849,6 +904,9 @@ where
         let Some(team) = self.team() else {
             return Err(no_team());
         };
+        if self.team_read_only() {
+            return Err(viewer_only());
+        }
         for (what, id) in project_ids
             .iter()
             .map(|id| ("personal project", id.as_str()))
@@ -1516,6 +1574,10 @@ fn mark_team(mut changes: Changes) -> Changes {
         .collect();
     changes.team_ids.extend(ids);
     changes
+}
+
+fn viewer_only() -> Error {
+    Error::invalid("you are a viewer in this team: you can read everything and comment")
 }
 
 fn no_team() -> Error {

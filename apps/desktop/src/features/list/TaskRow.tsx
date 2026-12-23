@@ -9,6 +9,7 @@ import { type ClickMods, isSelectClick, modsOf } from "../../lib/selection";
 import { statusesForProject } from "../../lib/statuses";
 import type { Project, Status, Tag, Task, TaskChange } from "../../lib/types";
 import { isAgentTask } from "../../lib/views";
+import { ReadOnly, useReadOnlyTask } from "../../store/readOnly";
 import { SessionChip } from "../agents/SessionChip";
 
 export interface RowHandlers {
@@ -55,6 +56,7 @@ function indent(depth: number): string {
 /** One task line. Memoized: re-renders only when its task (or the lookups) change. */
 export const TaskRow = memo(function TaskRow(p: Props) {
   const { task } = p;
+  const readOnly = useReadOnlyTask(task);
   const [editingTitle, setEditingTitle] = useState(false);
   const category = p.statuses.find((s) => s.id === task.status_id)?.category;
   const done = category === "done" || category === "cancelled";
@@ -92,12 +94,14 @@ export const TaskRow = memo(function TaskRow(p: Props) {
       >
         {p.expanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
       </button>
-      <TaskCheck
-        checked={done}
-        onChange={() => p.onToggleDone(task.id)}
-        label={`Done: ${task.title}`}
-        color={status?.color ?? null}
-      />
+      <ReadOnly when={readOnly}>
+        <TaskCheck
+          checked={done}
+          onChange={() => p.onToggleDone(task.id)}
+          label={`Done: ${task.title}`}
+          color={status?.color ?? null}
+        />
+      </ReadOnly>
 
       {editingTitle ? (
         <input
@@ -129,7 +133,7 @@ export const TaskRow = memo(function TaskRow(p: Props) {
             if (isSelectClick(e)) p.onPick(task.id, modsOf(e));
             else p.onOpen(task.id);
           }}
-          onDoubleClick={(e) => !isSelectClick(e) && setEditingTitle(true)}
+          onDoubleClick={(e) => !readOnly && !isSelectClick(e) && setEditingTitle(true)}
           onKeyDown={(e) => {
             if (e.key === "Enter" && e.shiftKey) {
               e.preventDefault();
@@ -140,7 +144,7 @@ export const TaskRow = memo(function TaskRow(p: Props) {
             "min-w-0 flex-1 truncate rounded-sm text-left focus-visible:outline-2 focus-visible:outline-accent",
             done ? "text-ink-3 line-through" : "text-ink",
           )}
-          title="Click to open · Ctrl/Shift+click to select · Shift+Enter for the full page · double-click to rename"
+          title={`Click to open · Ctrl/Shift+click to select · Shift+Enter for the full page${readOnly ? "" : " · double-click to rename"}`}
         >
           {isAgentTask(task) && (
             <Bot
@@ -168,22 +172,24 @@ export const TaskRow = memo(function TaskRow(p: Props) {
       )}
       <AssigneeAvatar assigneeId={task.assignee_id} />
 
-      <DatePicker
-        value={task.due_date}
-        today={p.today}
-        onValueChange={(due_date) => p.onChange(task.id, [{ due_date }])}
-        className={cx(
-          "shrink-0 rounded text-right text-[12.5px] tabular-nums hover:bg-hover",
-          overdue ? "text-danger" : "text-ink-2",
-          task.due_date
-            ? "px-1"
-            : // No padding while hidden: a zero-width box with padding still shows a sliver.
-              "w-0 overflow-hidden group-hover:w-auto group-hover:px-1 focus-visible:w-auto focus-visible:px-1 data-[state=open]:w-auto data-[state=open]:px-1",
-        )}
-        aria-label="Set due date"
-      >
-        {task.due_date ? formatDue(task.due_date, p.today) : "Due…"}
-      </DatePicker>
+      <ReadOnly when={readOnly}>
+        <DatePicker
+          value={task.due_date}
+          today={p.today}
+          onValueChange={(due_date) => p.onChange(task.id, [{ due_date }])}
+          className={cx(
+            "shrink-0 rounded text-right text-[12.5px] tabular-nums hover:bg-hover",
+            overdue ? "text-danger" : "text-ink-2",
+            task.due_date
+              ? "px-1"
+              : // No padding while hidden: a zero-width box with padding still shows a sliver.
+                "w-0 overflow-hidden group-hover:w-auto group-hover:px-1 focus-visible:w-auto focus-visible:px-1 data-[state=open]:w-auto data-[state=open]:px-1",
+          )}
+          aria-label="Set due date"
+        >
+          {task.due_date ? formatDue(task.due_date, p.today) : "Due…"}
+        </DatePicker>
+      </ReadOnly>
       {hasFlag && (
         <Flag
           size={14}
@@ -192,26 +198,28 @@ export const TaskRow = memo(function TaskRow(p: Props) {
         />
       )}
 
-      <span className="flex shrink-0 items-center gap-1 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100 @max-[32rem]/row:hidden">
-        <Select
-          aria-label="Priority"
-          value={task.priority}
-          onValueChange={(priority) => p.onChange(task.id, [{ priority }])}
-          className="w-[5.5rem] text-xs"
-          options={PRIORITIES.map((pr) => ({ ...pr, className: PRIORITY_STYLE[pr.value] }))}
-        />
-        <Select
-          aria-label="Status"
-          value={task.status_id}
-          onValueChange={(status_id) => p.onChange(task.id, [{ status_id }])}
-          className="w-28 text-xs text-ink-2"
-          options={statusesForProject(p.statuses, task.project_id).map((s) => ({
-            value: s.id,
-            label: s.name,
-            icon: <Dot color={s.color ?? null} />,
-          }))}
-        />
-      </span>
+      {!readOnly && (
+        <span className="flex shrink-0 items-center gap-1 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100 @max-[32rem]/row:hidden">
+          <Select
+            aria-label="Priority"
+            value={task.priority}
+            onValueChange={(priority) => p.onChange(task.id, [{ priority }])}
+            className="w-[5.5rem] text-xs"
+            options={PRIORITIES.map((pr) => ({ ...pr, className: PRIORITY_STYLE[pr.value] }))}
+          />
+          <Select
+            aria-label="Status"
+            value={task.status_id}
+            onValueChange={(status_id) => p.onChange(task.id, [{ status_id }])}
+            className="w-28 text-xs text-ink-2"
+            options={statusesForProject(p.statuses, task.project_id).map((s) => ({
+              value: s.id,
+              label: s.name,
+              icon: <Dot color={s.color ?? null} />,
+            }))}
+          />
+        </span>
+      )}
     </div>
   );
 });

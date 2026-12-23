@@ -1,7 +1,7 @@
 // The team space in the UI (ADR 033): which rows are the team's, member names, and the
 // Team page's grouping. Pure functions of store state.
 
-import type { Member, Task } from "./types";
+import type { Member, MemberRole, Task, TeamInfo } from "./types";
 import { categoryOf, isOpen, type ViewContext } from "./views";
 
 type Ids = Record<string, true>;
@@ -14,6 +14,40 @@ export function isTeamTask(task: Task, teamIds: Ids): boolean {
     (task.project_id !== null && teamIds[task.project_id] === true) ||
     (task.parent_id !== null && teamIds[task.parent_id] === true)
   );
+}
+
+export const ROLE_LABEL: Record<MemberRole, string> = {
+  admin: "Admin",
+  member: "Member",
+  viewer: "Viewer",
+};
+
+/** What each role may do, in a few words. */
+export const ROLE_HINT: Record<MemberRole, string> = {
+  admin: "Edits everything, invites people and changes roles",
+  member: "Edits everything of the team",
+  viewer: "Reads everything and comments",
+};
+
+/** The part of the store that says who this person is in the team. */
+export interface Membership {
+  team: { info: TeamInfo | null } | null;
+  members: Record<string, Member>;
+}
+
+/**
+ * This person's role (ADR 048), null without a team. The member's row says it, as it syncs
+ * with the team's data; what the server said last stands in until the row is here.
+ */
+export function myRole(s: Membership): MemberRole | null {
+  const me = s.team?.info?.me;
+  if (!me) return null;
+  return s.members[me.id]?.role ?? me.role;
+}
+
+/** Whether this person only reads the team space and comments. */
+export function isViewer(s: Membership): boolean {
+  return myRole(s) === "viewer";
 }
 
 /** A member's name; a removed member's id shows as "Former member". */
@@ -79,6 +113,7 @@ export function teamWork(
               name: "Former member",
               color: null,
               picture: null,
+              role: "member",
               created_at: 0,
               updated_at: 0,
               deleted_at: null,
@@ -147,4 +182,9 @@ export function markNoticesSeen(seq: number) {
   } catch {
     // Storage off: the count shows again next time.
   }
+}
+
+/** "Ada invites you to", or without a name for an invite made in the server's shell. */
+export function invitesYou(invitedBy: string): string {
+  return invitedBy === "the server" ? "You are invited to" : `${invitedBy} invites you to`;
 }

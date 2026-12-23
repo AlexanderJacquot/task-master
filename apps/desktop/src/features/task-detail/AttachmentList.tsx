@@ -55,12 +55,15 @@ export function AttachmentList({
   files,
   onInsert,
   page,
+  readOnly = false,
 }: {
   attachments: Attachment[];
   files: ReturnType<typeof useTaskFiles>;
   /** Adds the attachment's markdown to the end of the description. */
   onInsert: (markdown: string) => void;
   page?: boolean;
+  /** Opened and saved, not changed (a team viewer, ADR 048). */
+  readOnly?: boolean;
 }) {
   const store = useTaskStore();
   const [renaming, setRenaming] = useState<string | null>(null);
@@ -84,9 +87,9 @@ export function AttachmentList({
     return () => el.removeEventListener(FILE_DROP_EVENT, onDrop);
   }, [compact]);
 
-  if (!files.available && attachments.length === 0) return null;
+  if ((!files.available || readOnly) && attachments.length === 0) return null;
 
-  const attach = files.available && (
+  const attach = files.available && !readOnly && (
     <button
       type="button"
       disabled={busy}
@@ -119,7 +122,7 @@ export function AttachmentList({
     <section
       ref={section}
       aria-label="Attachments"
-      data-file-drop=""
+      data-file-drop={readOnly ? undefined : ""}
       className={cx(
         "rounded-lg data-[drop-active]:outline-2 data-[drop-active]:outline-dashed data-[drop-active]:outline-accent",
         page && "pl-10",
@@ -196,21 +199,25 @@ export function AttachmentList({
                     <DropdownMenu.Item className={item} onSelect={() => files.saveCopy(a)}>
                       <Download size={14} /> Save a copy…
                     </DropdownMenu.Item>
-                    <DropdownMenu.Item
-                      className={item}
-                      onSelect={() => onInsert(attachmentMarkdown(a))}
-                    >
-                      <TextCursorInput size={14} /> Insert in description
-                    </DropdownMenu.Item>
-                    <DropdownMenu.Item className={item} onSelect={() => setRenaming(a.id)}>
-                      <Pencil size={14} /> Rename
-                    </DropdownMenu.Item>
-                    <DropdownMenu.Item
-                      className={cx(item, MENU_DANGER)}
-                      onSelect={() => void deleteAttachment(store, a.id)}
-                    >
-                      <Trash2 size={14} /> Remove
-                    </DropdownMenu.Item>
+                    {!readOnly && (
+                      <>
+                        <DropdownMenu.Item
+                          className={item}
+                          onSelect={() => onInsert(attachmentMarkdown(a))}
+                        >
+                          <TextCursorInput size={14} /> Insert in description
+                        </DropdownMenu.Item>
+                        <DropdownMenu.Item className={item} onSelect={() => setRenaming(a.id)}>
+                          <Pencil size={14} /> Rename
+                        </DropdownMenu.Item>
+                        <DropdownMenu.Item
+                          className={cx(item, MENU_DANGER)}
+                          onSelect={() => void deleteAttachment(store, a.id)}
+                        >
+                          <Trash2 size={14} /> Remove
+                        </DropdownMenu.Item>
+                      </>
+                    )}
                   </DropdownMenu.Content>
                 </DropdownMenu.Portal>
               </DropdownMenu.Root>

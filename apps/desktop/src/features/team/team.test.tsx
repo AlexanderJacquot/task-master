@@ -53,6 +53,7 @@ const ada = {
   name: "Ada",
   color: null,
   picture: null,
+  role: "member" as const,
   created_at: 0,
   updated_at: 0,
   deleted_at: null,

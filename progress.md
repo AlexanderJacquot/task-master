@@ -4,6 +4,39 @@ Running log for task-master. Read at the start of every session; update at the e
 
 ## Current milestone
 
+**Team management: roles and invites** (2026-12-23, branch `feat/team-management`, on top of
+`feat/capture-in-project`; task `01a24131`, ADR 048). **Schema 31** (migration
+`0031_member_role.sql`, `members.role`): update the sync server together with the desktops.
+On that update every existing user becomes an admin.
+- **Roles** admin, member, viewer, kept by the server (`users.role`), written to the team's
+  `members`, checked at every team push, live frame, attachment upload and share link. The core
+  (`spaces.rs` `check_role`) refuses a viewer's team edits on their own device first, so
+  nothing unsendable gets in the log. Refusals are 400: 401/403 make a desktop drop the team.
+- **Invites**: `crates/server/src/team.rs` (admin routes, `/team/invite`, `/team/join`), CLI
+  `user role`, `invite add|list|revoke`; the page at `/join/` (`apps/desktop/join.html`, second
+  entry of `vite.guest.config.ts`).
+- **Desktop**: Settings → Team (people, roles, devices, invites, add a device; joining by link or
+  by the server's address, one's picture, leaving), Settings → Sync for one's own server only (the
+  shared steps are in `settings/syncConnection.tsx`), a viewer's read-only screens (`store/readOnly.tsx`, `readOnly` on the
+  board's controller), "Viewer" beside the team's name.
+- **Leaving**: `DELETE /team/members/me`, IPC `leave_team`, any role but the only admin.
+- `scripts/team-sim/run.sh`: Alice is an admin, Bob a member, and a third app, Carol, is on no
+  team until invited; `TEAM_SIM_ID` gives a second set of apps.
+- **Fixed on the way**: Backspace on a whiteboard with nothing selected left the page (macOS's
+  web view takes it as "go back").
+- Checked: fmt, clippy, `cargo test --workspace`, Biome, tsc, `pnpm test`, the guest build; a
+  team database from schema 26 opened by the new server. Tried in the three sim apps: an
+  invite made and revoked in Settings → Team; Carol joining with a link made by the CLI, her
+  own task kept; Bob made a viewer while his app was open; as Bob, a task and a whiteboard read
+  and commented on, a card and a sticky that do not move, a refused task. The `/join/` page
+  with an open and a revoked invite.
+- After moving the connection and picture to Settings → Team, tried again in the sim: both pages
+  as admin and as member, finishing a join, leaving, and rejoining in one go with a new link.
+- A rebuilt sim app waits on a macOS keychain prompt at start, with no window, until it is answered.
+- Not tried on screen: "Add a device" on a second device, removing someone and signing a device
+  out, a member demoted with unsent edits, live cursors of a viewer (automated tests only).
+  The phone apps were not built: no exported type of `crates/mobile` changed.
+
 **Calendar widget: day, three days or month** (2026-12-23, branch `feat/capture-in-project`,
 task `01a29fea-b9dc`). No schema change, no new command. **Update the sync server** for the
 start of the month to show events (below).
@@ -4648,9 +4681,15 @@ Verified locally: all checks pass; the app creates and migrates its DB on first 
 
 ## Later
 
+- ADR 055 (accepted 2026-12-23, not started): one's own server and a team's at the same time, as
+  two connections. Its milestones are M1 engine, M2 accounts, M3 desktop, M4 phones.
+- Teams (ADR 048): the phones cannot open an invite link, show no roles, and still offer a viewer
+  edits the core refuses; Lineage and Roadmap on the desktop do too. Members inviting viewers,
+  and edit links for admins only, stay as the ADR's open choices.
+
 - Audit 2026-12: on a team server, "run Calendar on the server" now answers 403 to every
   `--user` token, the operator's included (it never synced their space, ADR 033): a
-  per-member runner, or admins through once ADR 048's roles exist.
+  per-member runner, or admins through now that roles exist (ADR 048).
 - Audit 2026-12 (open, kept as they are by decision 2026-12-22): "Plan only"/"Ask first"
   agent sessions keep every MCP write and delete tool; sessions opened from the Claude
   desktop app use the global server without `--session`; `reporter_id`/`assignee_id` are not

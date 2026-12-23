@@ -280,7 +280,7 @@ fn notices_do_not_read_the_boards() {
             member: NewMember {
                 id: id.clone(),
                 name: name.into(),
-                color: None,
+                ..NewMember::default()
             },
         }])
         .unwrap();

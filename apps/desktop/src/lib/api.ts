@@ -26,6 +26,8 @@ import type {
   CommandError,
   EventRange,
   GitInfo,
+  InviteOffer,
+  IssuedTeamInvite,
   JiraIssueType,
   JiraProjectChoice,
   JiraStatus,
@@ -33,6 +35,7 @@ import type {
   LiveUpdate,
   McpSetup,
   Member,
+  NewTeamInvite,
   NoteHit,
   Notice,
   PlanUsage,
@@ -42,6 +45,9 @@ import type {
   Space,
   StoredUpload,
   SyncStatus,
+  TeamInvite,
+  TeamPerson,
+  TeamPersonChange,
   TerminalScan,
   TranscriptHit,
   TranscriptSegment,
@@ -239,6 +245,30 @@ export interface SyncApi {
    * it. The server writes the member; the team round that follows brings it here.
    */
   setMemberPicture?(bytes: Uint8Array | null): Promise<Member>;
+  /** The team's people, invites and devices (ADR 048); absent in tests that do not need it. */
+  team?: TeamAdminApi;
+}
+
+/** Joining a team with an invite link and, for its admins, running it (ADR 048). */
+export interface TeamAdminApi {
+  /** What an invite link offers; uses nothing up. */
+  previewInvite(link: string): Promise<InviteOffer>;
+  /** Joins with it: this device is signed in, and starts syncing as after `setToken`. */
+  joinTeam(link: string, deviceName: string): Promise<SyncStatus>;
+  /** Leaves the team on every device of this person, and stops syncing this one. */
+  leaveTeam(): Promise<SyncStatus>;
+  /** A link that signs in another device of this person, once, within the hour. */
+  inviteOwnDevice(): Promise<IssuedTeamInvite>;
+  // The rest is for admins: the server refuses others.
+  people(): Promise<TeamPerson[]>;
+  changePerson(id: string, change: TeamPersonChange): Promise<TeamPerson>;
+  removePerson(id: string): Promise<null>;
+  revokeDevice(id: string, name: string): Promise<null>;
+  /** Invites nobody used yet. */
+  invites(): Promise<TeamInvite[]>;
+  /** Makes an invite; its link comes back this once. */
+  createInvite(invite: NewTeamInvite): Promise<IssuedTeamInvite>;
+  revokeInvite(id: string): Promise<null>;
 }
 
 export const tauriSync: SyncApi = {
@@ -254,6 +284,19 @@ export const tauriSync: SyncApi = {
   createShareLink: (link) => unwrap(commands.createShareLink(link)),
   revokeShareLink: (id) => unwrap(commands.revokeShareLink(id)),
   setMemberPicture: (bytes) => unwrap(commands.setMemberPicture(bytes ? Array.from(bytes) : null)),
+  team: {
+    previewInvite: (link) => unwrap(commands.previewInvite(link)),
+    joinTeam: (link, deviceName) => unwrap(commands.joinTeam(link, deviceName)),
+    leaveTeam: () => unwrap(commands.leaveTeam()),
+    inviteOwnDevice: () => unwrap(commands.inviteOwnDevice()),
+    people: () => unwrap(commands.teamPeople()),
+    changePerson: (id, change) => unwrap(commands.changeTeamPerson(id, change)),
+    removePerson: (id) => unwrap(commands.removeTeamPerson(id)),
+    revokeDevice: (id, name) => unwrap(commands.revokeTeamDevice(id, name)),
+    invites: () => unwrap(commands.teamInvites()),
+    createInvite: (invite) => unwrap(commands.createTeamInvite(invite)),
+    revokeInvite: (id) => unwrap(commands.revokeTeamInvite(id)),
+  },
 };
 
 /**

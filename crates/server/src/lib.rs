@@ -14,6 +14,7 @@ pub mod pictures;
 pub mod raster;
 pub mod roadmap;
 pub mod share;
+pub mod team;
 
 use std::collections::{HashMap, HashSet};
 use std::convert::Infallible;
@@ -34,8 +35,8 @@ use axum::serve::{Listener, ListenerExt};
 use futures_util::Stream;
 use serde::Deserialize;
 use taskmaster_core::{
-    ATTACHMENTS_DIR, AuthMode, BlobList, Command, IssuedToken, MAX_ATTACHMENT_BYTES, NewMember,
-    OidcExchange, PullPage, PushRequest, PushResult, ServerInfo, Space, Store, TeamInfo,
+    ATTACHMENTS_DIR, AuthMode, BlobList, Command, IssuedToken, MAX_ATTACHMENT_BYTES, MemberRole,
+    NewMember, OidcExchange, PullPage, PushRequest, PushResult, ServerInfo, Space, Store, TeamInfo,
     TeamMember, is_hash, now_ms,
 };
 use tokio::sync::broadcast;
@@ -237,8 +238,8 @@ impl AppState {
         Ok(out)
     }
 
-    /// Makes the team space's members match the users (ADR 033): a new or renamed user is
-    /// written as a member, a removed one leaves. The server is the only writer of members.
+    /// Makes the team space's members match the users (ADR 033): a new user, or one whose
+    /// name or role (ADR 048) changed, is written as a member, a removed one leaves. The server is the only writer of members.
     pub fn reconcile_members(&self) -> Result<(), String> {
         let Some(team) = &self.team else {
             return Ok(());
@@ -246,22 +247,23 @@ impl AppState {
         let users = self.tokens.users()?;
         let changes = {
             let mut store = team.store();
-            let members: HashMap<String, String> = store
+            let members: HashMap<String, (String, MemberRole)> = store
                 .members()
                 .map_err(|e| e.to_string())?
                 .into_iter()
-                .map(|m| (m.id, m.name))
+                .map(|m| (m.id, (m.name, m.role)))
                 .collect();
             let mut commands = Vec::new();
             for user in users {
                 match (user.removed_at, members.get(&user.id)) {
                     (Some(_), Some(_)) => commands.push(Command::DeleteMember { id: user.id }),
-                    (None, Some(name)) if *name == user.name => {}
+                    (None, Some((name, role))) if *name == user.name && *role == user.role => {}
                     (None, _) => commands.push(Command::CreateMember {
                         member: NewMember {
                             id: user.id,
                             name: user.name,
                             color: None,
+                            role: user.role,
                         },
                     }),
                     (Some(_), None) => {}
@@ -306,6 +308,11 @@ impl From<taskmaster_core::Error> for ApiError {
         };
         Self(status, e.to_string())
     }
+}
+
+/// A failure of the server's own (a database, the disk).
+pub(crate) fn internal(message: impl Into<String>) -> ApiError {
+    ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, message)
 }
 
 pub(crate) type ApiResult<T> = Result<T, ApiError>;
@@ -414,6 +421,11 @@ pub(crate) fn replica(
     }
 }
 
+/// Whether a request in `space` is a viewer's (ADR 048): nobody is one in their own space.
+fn reads_only(space: Space, user: Option<&User>) -> bool {
+    space == Space::Team && user.is_some_and(|u| !u.role.can_edit())
+}
+
 /// The routes a device uses for one space, under `prefix` ("" or "/team").
 fn space_routes(state: &Arc<AppState>, prefix: &str, space: Space) -> Router<Arc<AppState>> {
     let blob_limit = usize::try_from(MAX_ATTACHMENT_BYTES).unwrap_or(usize::MAX) + 1024;
@@ -502,6 +514,7 @@ pub fn router(state: Arc<AppState>) -> Router {
     if state.team.is_some() {
         app = app.merge(space_routes(&state, "/team", Space::Team));
         app = app.merge(pictures::routes(&state));
+        app = app.merge(team::routes(&state));
         app = app.merge(
             live::routes().route_layer(axum::middleware::from_fn_with_state(
                 state.clone(),
@@ -534,6 +547,7 @@ fn server_info(state: &AppState, headers: &HeaderMap) -> ApiResult<ServerInfo> {
             .map(|u| TeamMember {
                 id: u.id,
                 name: u.name,
+                role: u.role,
             }),
     });
     Ok(ServerInfo {
@@ -588,7 +602,7 @@ async fn push(
         }
         if space == Space::Team {
             // `replica` lets only members' tokens reach the team space.
-            let user = user.as_ref().map(|u| u.id.as_str()).ok_or_else(|| {
+            let user = user.as_ref().ok_or_else(|| {
                 ApiError::new(
                     StatusCode::FORBIDDEN,
                     "this token belongs to no team member",
@@ -673,10 +687,14 @@ fn check_clocks(store: &Store, ops: &[taskmaster_core::SyncOp]) -> ApiResult<()>
 /// way, against their own author, and one that breaks a rule is left out, so it never
 /// blocks the caller. Ops of no member of this server (or of none) are left out; member
 /// ops are the server's.
+///
+/// A viewer (ADR 048) writes comments of their own only: anything else of theirs refuses
+/// the push. What a viewer's device sends of other members is left out: nothing tells an op
+/// it kept from one written there under a teammate's name.
 fn team_ops(
     store: &Store,
     ops: Vec<taskmaster_core::SyncOp>,
-    user: &str,
+    user: &User,
     members: &HashSet<String>,
 ) -> ApiResult<Vec<taskmaster_core::SyncOp>> {
     let mut authors = Authors::default();
@@ -688,8 +706,9 @@ fn team_ops(
         let Some(author) = op.author_id.clone() else {
             continue;
         };
-        let own = author == user;
-        if !own && !members.contains(&author) {
+        let own = author == user.id;
+        let viewer = !user.role.can_edit();
+        if !own && (viewer || !members.contains(&author)) {
             continue;
         }
         if op.entity == "member" {
@@ -701,7 +720,15 @@ fn team_ops(
             }
             continue;
         }
-        match written_as(store, &mut authors, &op, &author)? {
+        if viewer && !op.is_comment() {
+            // 400, as below. The desktop knows what to do with what it cannot send.
+            return Err(ApiError::new(
+                StatusCode::BAD_REQUEST,
+                "you are a viewer in this team: you can read everything and comment, not \
+                 change the rest",
+            ));
+        }
+        match written_as(store, &mut authors, &op, &author, viewer)? {
             Ok(()) => taken.push(op),
             // 400, not 403: the desktop takes a 403 for a revoked membership and deletes its
             // copy of the team space, unpushed edits included. The token is fine; the op
@@ -715,12 +742,14 @@ fn team_ops(
 
 /// Whether `op` keeps to what its author may write: a comment, board comment or element
 /// shows who wrote it by its `author_id` column, which must be the op's author, and only a
-/// comment's author changes it (but see [`anyone_may`]). `Err` says why not.
+/// comment's author changes it (but see [`anyone_may`], which leaves viewers out). `Err`
+/// says why not.
 fn written_as(
     store: &Store,
     authors: &mut Authors,
     op: &taskmaster_core::SyncOp,
     author: &str,
+    viewer: bool,
 ) -> ApiResult<Result<(), String>> {
     if op
         .patch
@@ -741,7 +770,7 @@ fn written_as(
                 )));
             }
             authors.live(store, &op.entity, &op.entity_id)?
-        } else if anyone_may(op) {
+        } else if !viewer && anyone_may(op) {
             None
         } else {
             authors.of(store, &op.entity, &op.entity_id)?
@@ -968,8 +997,14 @@ async fn put_blob(
     body: Bytes,
     space: Space,
 ) -> ApiResult<StatusCode> {
-    let (replica, _) = replica(&state, &headers, space)?;
+    let (replica, user) = replica(&state, &headers, space)?;
     blob_path(&replica, &hash)?;
+    if reads_only(space, user.as_ref()) {
+        return Err(ApiError::new(
+            StatusCode::BAD_REQUEST,
+            "you are a viewer in this team: you cannot add files to it",
+        ));
+    }
     blocking(move || {
         let stored = replica.store().files()?.put_bytes(&body)?;
         if stored.hash != hash {
@@ -1009,8 +1044,15 @@ async fn delete_blob(
     hash: String,
     space: Space,
 ) -> ApiResult<StatusCode> {
-    let (replica, _) = replica(&state, &headers, space)?;
+    let (replica, user) = replica(&state, &headers, space)?;
     blob_path(&replica, &hash)?;
+    if reads_only(space, user.as_ref()) {
+        // 409 as for a file in use: the device takes it for "kept" and goes on.
+        return Err(ApiError::new(
+            StatusCode::CONFLICT,
+            "you are a viewer in this team: its files stay",
+        ));
+    }
     blocking(move || {
         let report = replica.store().purge_files(std::slice::from_ref(&hash))?;
         if report.in_use > 0 {
@@ -1042,24 +1084,14 @@ async fn oidc_exchange(
             .verify(&request.id_token)
             .map_err(|e| ApiError::new(StatusCode::UNAUTHORIZED, e))?;
         let user = claims.preferred_username.unwrap_or(claims.sub);
-        let device: String = request
-            .device_name
-            .chars()
-            .filter(|c| !c.is_control())
-            .take(64)
-            .collect();
-        let device = if device.trim().is_empty() {
-            "device".into()
-        } else {
-            device
-        };
+        let device = auth::clean_device_name(&request.device_name);
         // On a team server the token is a member's (ADR 033): else it would reach the
         // server's own space, and stay out of the team.
         let member = match state.team {
             Some(_) => Some(oidc_member(&state.tokens, &user)?.id),
             None => None,
         };
-        let name = format!("{user}@{}", device.trim());
+        let name = format!("{user}@{device}");
         let token = state
             .tokens
             .add_for(&name, Scope::Sync, member.as_deref())

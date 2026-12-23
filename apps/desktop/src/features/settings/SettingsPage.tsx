@@ -1,7 +1,7 @@
 import { useNavigate, useRouterState, useSearch } from "@tanstack/react-router";
 import { open, save } from "@tauri-apps/plugin-dialog";
 // Database, Info, Keyboard, Link2, PanelLeft and Plug have no glyph in the app's icon set yet.
-import { Database, HardDrive, Info, Keyboard, Link2, PanelLeft, Plug } from "lucide-react";
+import { Database, HardDrive, Info, Keyboard, Link2, PanelLeft, Plug, Users } from "lucide-react";
 import { type ComponentType, type ReactNode, useEffect, useState } from "react";
 import {
   AgentsIcon,
@@ -70,6 +70,7 @@ import { ScribeSettings } from "./ScribeSettings";
 import { ShortcutSettings } from "./ShortcutSettings";
 import { SidebarSettings } from "./SidebarSettings";
 import { SyncSettings } from "./SyncSettings";
+import { TeamSettings } from "./TeamSettings";
 
 const CATEGORIES: Array<{ value: StatusCategory; label: string }> = [
   { value: "backlog", label: "Backlog" },
@@ -836,6 +837,7 @@ const SETTINGS_CATEGORIES: SettingsCategory[] = [
   { id: "workflow", label: "Workflow", icon: ColumnsIcon, render: () => <Workflow /> },
   { id: "shortcuts", label: "Shortcuts", icon: Keyboard, render: () => <Shortcuts /> },
   { id: "sync", label: "Sync", icon: RefreshIcon, render: () => <SyncSettings /> },
+  { id: "team", label: "Team", icon: Users, render: () => <TeamSettings /> },
   { id: "calendar", label: "Calendar", icon: CalendarIcon, render: () => <CalendarSettings /> },
   { id: "jira", label: "Jira", icon: Link2, render: () => <JiraSettings /> },
   { id: "agents", label: "Agents", icon: AgentsIcon, render: () => <AgentSettings /> },

@@ -56,6 +56,7 @@ import {
   type Pen as PenStyle,
   type PenTool,
   type Tool,
+  VIEW_TOOLS,
 } from "./engine/controller";
 import type { Alignment, Stacking } from "./engine/gestures";
 import { type BoardTheme, COLORS, color } from "./engine/palette";
@@ -145,6 +146,7 @@ export function ToolBar({
   cards = false,
   onCards,
   onImage,
+  readOnly = false,
   onDone,
 }: {
   tool: Tool;
@@ -159,6 +161,8 @@ export function ToolBar({
   onCards?: (() => void) | undefined;
   /** Asks for image files; absent where there are none (a plain browser). */
   onImage?: (() => void) | undefined;
+  /** Only the tools that change nothing (a team viewer, ADR 048). */
+  readOnly?: boolean;
   onDone(): void;
 }) {
   const [shape, setShape] = useState<Tool>("rect");
@@ -182,30 +186,32 @@ export function ToolBar({
       aria-orientation="vertical"
       className={cx(BAR, "top-1/2 left-3 -translate-y-1/2 flex-col")}
     >
-      {TOOLS.map(button)}
-      <BarMenu
-        label="Shapes"
-        side="right"
-        onDone={onDone}
-        className="min-w-44"
-        pressed={isShape(tool)}
-        trigger={shown?.icon}
-      >
-        {SHAPES.map((s) => (
-          <DropdownMenu.Item
-            key={s.tool}
-            className={MENU_ITEM}
-            onSelect={() => {
-              setShape(s.tool);
-              onTool(s.tool);
-            }}
-          >
-            {s.icon} <span className="flex-1">{s.label}</span>
-            {s.keys && <span className="text-[11.5px] text-ink-3">{s.keys}</span>}
-          </DropdownMenu.Item>
-        ))}
-      </BarMenu>
-      {LAST_TOOLS.map(button)}
+      {TOOLS.filter((t) => !readOnly || VIEW_TOOLS.has(t.tool)).map(button)}
+      {!readOnly && (
+        <BarMenu
+          label="Shapes"
+          side="right"
+          onDone={onDone}
+          className="min-w-44"
+          pressed={isShape(tool)}
+          trigger={shown?.icon}
+        >
+          {SHAPES.map((s) => (
+            <DropdownMenu.Item
+              key={s.tool}
+              className={MENU_ITEM}
+              onSelect={() => {
+                setShape(s.tool);
+                onTool(s.tool);
+              }}
+            >
+              {s.icon} <span className="flex-1">{s.label}</span>
+              {s.keys && <span className="text-[11.5px] text-ink-3">{s.keys}</span>}
+            </DropdownMenu.Item>
+          ))}
+        </BarMenu>
+      )}
+      {!readOnly && LAST_TOOLS.map(button)}
       {laser && button(LASER_TOOL)}
       {comments && button(COMMENT_TOOL)}
       {onCards && (

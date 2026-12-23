@@ -1,10 +1,10 @@
 // Share a board by link (ADR 046): make a view or edit link on the sync server, copy it
 // while it shows (its token is never shown again), and revoke the board's links.
 
-import { Check, Copy } from "lucide-react";
 import { Dialog } from "radix-ui";
 import { useCallback, useEffect, useState } from "react";
-import { Button, cx, INPUT, Select } from "../../components/ui";
+import { OneTimeLink } from "../../components/OneTimeLink";
+import { Button, Select } from "../../components/ui";
 import {
   EXPIRIES,
   type Expiry,
@@ -37,7 +37,6 @@ export default function ShareLinkDialog({
   const [mode, setMode] = useState<ShareModeName>("view");
   const [expiry, setExpiry] = useState<Expiry>("7");
   const [made, setMade] = useState<{ url: string; mode: ShareModeName } | null>(null);
-  const [copied, setCopied] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -72,7 +71,6 @@ export default function ShareLinkDialog({
     if (!sync) return;
     setBusy(true);
     setError(null);
-    setCopied(false);
     try {
       const issued = await sync.createShareLink({
         board_id: boardId,
@@ -85,16 +83,6 @@ export default function ShareLinkDialog({
       setError(message(e));
     } finally {
       setBusy(false);
-    }
-  };
-
-  const copy = async () => {
-    if (!made) return;
-    try {
-      await navigator.clipboard.writeText(made.url);
-      setCopied(true);
-    } catch {
-      setError("The link could not be copied: select it and copy it by hand.");
     }
   };
 
@@ -151,23 +139,12 @@ export default function ShareLinkDialog({
               </div>
 
               {made && (
-                <div className="mt-3 rounded-xl border border-line bg-surface p-3">
-                  <div className="flex items-center gap-2">
-                    <input
-                      readOnly
-                      aria-label={`New ${MODE_LABEL[made.mode].toLowerCase()}`}
-                      value={made.url}
-                      onFocus={(e) => e.currentTarget.select()}
-                      className={cx(INPUT, "min-w-0 flex-1 py-1 font-mono text-[12px]")}
-                    />
-                    <Button size="sm" onClick={copy}>
-                      {copied ? <Check size={14} /> : <Copy size={14} />}
-                      {copied ? "Copied" : "Copy"}
-                    </Button>
-                  </div>
-                  <p className="mt-2 text-[12px] text-ink-3">
-                    Copy it now: the link is shown only this once. You can revoke it below.
-                  </p>
+                <div className="mt-3">
+                  <OneTimeLink
+                    url={made.url}
+                    label={`New ${MODE_LABEL[made.mode].toLowerCase()}`}
+                    note="Copy it now: the link is shown only this once. You can revoke it below."
+                  />
                 </div>
               )}
 
