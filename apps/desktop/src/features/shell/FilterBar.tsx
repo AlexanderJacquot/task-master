@@ -24,6 +24,7 @@ export function MultiPick({
   createLabel,
   onCreate,
   disallowSpaces,
+  quiet,
 }: {
   label: string;
   /** Defaults to "Filter by <label>". */
@@ -37,6 +38,8 @@ export function MultiPick({
   onCreate?(name: string): Promise<string | null> | undefined;
   /** Reject whitespace when creating (tags). */
   disallowSpaces?: boolean;
+  /** Plain text at the end of a row that shows the picks itself (the tag strip). */
+  quiet?: boolean;
 }) {
   const [query, setQuery] = useState("");
   const inputRef = useRef<HTMLInputElement>(null);
@@ -65,14 +68,20 @@ export function MultiPick({
       <Popover.Trigger
         aria-label={ariaLabel ?? `Filter by ${label.toLowerCase()}`}
         className={cx(
-          "max-w-52 truncate rounded-full border px-3 py-0.5 text-[13px]",
-          selected.length
-            ? "border-accent/60 bg-accent/10 text-accent"
-            : "border-line-strong text-ink-2 hover:bg-hover",
+          "max-w-52 truncate py-0.5 text-[13px]",
+          quiet
+            ? "rounded-md px-2 text-ink-3 hover:bg-hover hover:text-ink"
+            : cx(
+                "rounded-full border px-3",
+                selected.length
+                  ? "border-accent/60 bg-accent/10 text-accent"
+                  : "border-line-strong text-ink-2 hover:bg-hover",
+              ),
         )}
       >
         {label}
-        {names.length > 0 &&
+        {!quiet &&
+          names.length > 0 &&
           `: ${names.length > 2 ? `${names.length} selected` : names.join(", ")}`}
       </Popover.Trigger>
       <Popover.Portal>
@@ -195,6 +204,7 @@ export function FilterBar({
   epics,
   tags,
   projectId,
+  hideTags = false,
 }: {
   filter: ViewFilter;
   onChange(filter: ViewFilter): void;
@@ -204,6 +214,8 @@ export function FilterBar({
   tags: Record<string, Tag>;
   /** The project the view is scoped to, if any: its epics (and loose ones) are offered. */
   projectId?: string;
+  /** The tag strip over the view picks the tags (an idea being tried, src/ideas). */
+  hideTags?: boolean;
 }) {
   const store = useTaskStore();
   const set = (patch: Partial<ViewFilter>) => onChange({ ...filter, ...patch });
@@ -254,20 +266,22 @@ export function FilterBar({
         selected={filter.epic_ids}
         onChange={(epic_ids) => set({ epic_ids })}
       />
-      <MultiPick
-        label="Tags"
-        createLabel="tag"
-        disallowSpaces
-        onCreate={(name) => createTag(store, name)}
-        options={[
-          { value: FILTER_NONE, label: "No tag" },
-          ...Object.values(tags)
-            .sort((a, b) => a.name.localeCompare(b.name))
-            .map((t) => ({ value: t.id, label: `#${t.name}` })),
-        ]}
-        selected={filter.tag_ids}
-        onChange={(tag_ids) => set({ tag_ids })}
-      />
+      {!hideTags && (
+        <MultiPick
+          label="Tags"
+          createLabel="tag"
+          disallowSpaces
+          onCreate={(name) => createTag(store, name)}
+          options={[
+            { value: FILTER_NONE, label: "No tag" },
+            ...Object.values(tags)
+              .sort((a, b) => a.name.localeCompare(b.name))
+              .map((t) => ({ value: t.id, label: `#${t.name}` })),
+          ]}
+          selected={filter.tag_ids}
+          onChange={(tag_ids) => set({ tag_ids })}
+        />
+      )}
       <Select
         aria-label="Filter by due date"
         value={filter.due ?? ""}

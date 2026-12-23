@@ -1,6 +1,8 @@
 // The demo page (`showcase.html`): the real UI on sample data, without the Tauri shell.
 // For README screenshots; development only (the release build has only index.html).
 // Open http://localhost:1420/showcase.html#/<route> with `pnpm -C apps/desktop dev`.
+// `ideas.html` is the same page with the UI ideas being tried out, and their switches.
+import "./clock";
 import { RouterProvider } from "@tanstack/react-router";
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { StrictMode } from "react";
@@ -15,6 +17,8 @@ import { StoreProvider } from "../store/context";
 import { createTaskStore } from "../store/store";
 import { fakeParse } from "../test/fixtures";
 import { demoBoardElements, demoSnapshot } from "./demo";
+import { IdeasSwitcher, startIdeas } from "./IdeasSwitcher";
+import { demoCalendar, ideasSnapshot } from "./ideasDemo";
 
 // Calls the UI makes straight to Tauri (window controls, events) answer nothing.
 mockWindows("main");
@@ -28,7 +32,9 @@ applyTheme(
   params.has("medieval"),
 );
 
-const snap = demoSnapshot();
+const ideas = location.pathname.endsWith("/ideas.html");
+if (ideas) startIdeas(params);
+const snap = ideas ? ideasSnapshot() : demoSnapshot();
 const empty: Changes = {
   batch_id: "demo",
   op_seq: 0,
@@ -59,6 +65,7 @@ const api: Api = {
   parseCapture: async (text) => fakeParse(text, snap),
   boardElements: async (id) => ({ elements: demoBoardElements(id), comments: [], head: 0 }),
   onChanged: async () => () => {},
+  ...(ideas && { calendar: demoCalendar }),
 };
 
 const store = createTaskStore(api);
@@ -72,6 +79,7 @@ createRoot(root).render(
     <StoreProvider store={store} api={api}>
       <UpdateProvider value={updates}>
         <RouterProvider router={createAppRouter()} />
+        {ideas && <IdeasSwitcher />}
       </UpdateProvider>
     </StoreProvider>
   </StrictMode>,

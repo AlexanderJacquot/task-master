@@ -8,6 +8,8 @@ import {
   ListChecksIcon as ListChecks,
 } from "../../components/TaskIcons";
 import { Chip, cx, Dot, PRIORITY_PILL } from "../../components/ui";
+import { MilestoneMark } from "../../ideas/MilestoneMark";
+import { MILESTONE_TAG, useIsMilestone } from "../../ideas/milestones";
 import { daysFrom, formatDue, isoDate } from "../../lib/dates";
 import { useOrnament } from "../../lib/ornaments";
 import type { Epic, Project, Status, Tag, Task } from "../../lib/types";
@@ -56,7 +58,11 @@ export const CardFace = memo(function CardFace(p: Props) {
   const stale = !done && untouchedDays >= 30;
   const project = task.project_id ? p.projects[task.project_id] : undefined;
   const epic = task.epic_id ? p.epics[task.epic_id] : undefined;
-  const tags = task.tag_ids.flatMap((id) => (p.tags[id] ? [p.tags[id]] : []));
+  const milestone = useIsMilestone()(task);
+  const tags = task.tag_ids
+    .flatMap((id) => (p.tags[id] ? [p.tags[id]] : []))
+    // The diamond says it already.
+    .filter((tag) => !milestone || tag.name.toLowerCase() !== MILESTONE_TAG);
   const stamp = useDoneStamp();
   const flagged = (task.priority === "urgent" || task.priority === "high") && !done;
   const ribbon = useOrnament("priorityRibbon") !== null && flagged;
@@ -96,6 +102,7 @@ export const CardFace = memo(function CardFace(p: Props) {
         {isAgentTask(task) && (
           <Bot size={13} className="mr-1 inline align-[-2px] text-accent" aria-label="Agent task" />
         )}
+        {milestone && <MilestoneMark done={done} />}
         {task.title}
       </p>
       <div className="mt-auto flex min-w-0 items-center gap-1.5 text-xs text-ink-2">

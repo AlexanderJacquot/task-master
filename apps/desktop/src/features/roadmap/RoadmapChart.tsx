@@ -4,6 +4,7 @@ import {
   ChevronRight,
   ChevronsDownUp,
   ChevronsUpDown,
+  Diamond,
   Expand,
   Minus,
   Plus,
@@ -20,8 +21,15 @@ import {
   useRef,
   useState,
 } from "react";
-import { CalendarPlusIcon, CloseIcon, ExternalIcon } from "../../components/TaskIcons";
+import {
+  CalendarPlusIcon,
+  CloseIcon,
+  ExternalIcon,
+  PriorityIcon,
+} from "../../components/TaskIcons";
 import { cx, FOCUS, IconButton, MENU, MENU_ITEM } from "../../components/ui";
+import { type Landmark, labelSide, textWidth } from "../../ideas/landmarks";
+import { LANDMARK_HEIGHT, LandmarkLane } from "../../ideas/RoadmapLandmarks";
 import { useRegionZoom } from "../../lib/zoom";
 import { useMiddleDragPan } from "../board/useMiddleDragPan";
 import {
@@ -126,7 +134,22 @@ export type RoadmapChartProps = {
   onClear(id: string): void;
   onDeadline(date: string): void;
   onToggleGroup(key: string): void;
+  /**
+   * Landmarks (an idea being tried, src/ideas): a line of milestones and events under the
+   * scale, a band on today, labels beside bars too short for them, flags on close due dates.
+   */
+  rich?: {
+    landmarks: Landmark[];
+    /** Tasks drawn as a diamond instead of a bar. */
+    milestones: ReadonlySet<string>;
+    /** The milestones on an epic's row. */
+    onRow: ReadonlyMap<string, Landmark[]>;
+    onOpenTask(id: string): void;
+  } | null;
 };
+
+/** Bars ending this many days from now, or sooner, get a flag. */
+const FLAG_DAYS = 3;
 
 /** "Dec 1", with the year when it is not this year's. */
 export function dateLabel(iso: string, today: string) {
@@ -174,7 +197,11 @@ export function RoadmapChart({
   onClear,
   onDeadline,
   onToggleGroup,
+  rich = null,
 }: RoadmapChartProps) {
+  const [hovered, setHovered] = useState<string | null>(null);
+  const headerHeight = HEADER_HEIGHT + (rich?.landmarks.length ? LANDMARK_HEIGHT : 0);
+  const hoveredMark = rich?.landmarks.find((mark) => mark.key === hovered);
   // Middle-button drag pans the chart, as on the board.
   const scrollRef = useMiddleDragPan<HTMLDivElement>();
   /** The scrolling timeline and the zoom controls over it: zoom gestures work on both. */
@@ -489,6 +516,11 @@ export function RoadmapChart({
       if (link.late) map.set(link.to, [...(map.get(link.to) ?? []), link.from]);
     return map;
   }, [links]);
+  /** The items an arrow leaves from, and the ones it reaches. */
+  const arrowEnds = useMemo(
+    () => ({ out: new Set(links.map((l) => l.from)), in: new Set(links.map((l) => l.to)) }),
+    [links],
+  );
   const titleOf = (id: string) => {
     const row = rows[rowIndex.get(id) ?? -1];
     return row?.kind === "item" ? row.item.title : "";
@@ -543,63 +575,78 @@ export function RoadmapChart({
       >
         <div
           className="relative"
-          style={{ width: NAME_WIDTH + width, height: HEADER_HEIGHT + total + CONTROLS_SPACE }}
+          style={{ width: NAME_WIDTH + width, height: headerHeight + total + CONTROLS_SPACE }}
         >
           {/* The scale: months or years above, days, weeks, months or quarters below. */}
-          <div className="sticky top-0 z-30 flex" style={{ height: HEADER_HEIGHT }}>
-            <div
-              className="sticky left-0 z-10 flex shrink-0 items-end border-r border-b border-line bg-raised px-4 pb-2 text-xs font-medium text-ink-3"
-              style={{ width: NAME_WIDTH }}
-            >
-              {nameHeader}
-            </div>
-            <div
-              className="relative shrink-0 border-b border-line bg-raised text-xs"
-              style={{ width }}
-            >
-              {ticks.top.map((tick) => (
-                <div
-                  key={tick.key}
-                  className="absolute top-0 h-1/2 border-l border-line pt-1 font-medium whitespace-nowrap text-ink-2"
-                  style={{ left: tick.offset * dayWidth, width: tick.length * dayWidth }}
-                >
-                  {/* Stays in view while its month or year is, beside the task column. */}
-                  <span className="sticky px-1.5" style={{ left: NAME_WIDTH }}>
-                    {tick.label}
-                  </span>
-                </div>
-              ))}
-              {ticks.bottom.map((tick) => {
-                const day = dayNumber(range.from) + tick.offset;
-                return (
+          <div className="sticky top-0 z-30" style={{ height: headerHeight }}>
+            <div className="flex" style={{ height: HEADER_HEIGHT }}>
+              <div
+                className="sticky left-0 z-10 flex shrink-0 items-end border-r border-b border-line bg-raised px-4 pb-2 text-xs font-medium text-ink-3"
+                style={{ width: NAME_WIDTH }}
+              >
+                {nameHeader}
+              </div>
+              <div
+                className="relative shrink-0 border-b border-line bg-raised text-xs"
+                style={{ width }}
+              >
+                {ticks.top.map((tick) => (
                   <div
                     key={tick.key}
-                    className={cx(
-                      "absolute bottom-0 h-1/2 truncate border-l border-line px-1 pt-1 text-ink-3",
-                      zoom === "day" && isWeekend(day) && "text-ink-3/60",
-                      zoom === "day" && isoOf(day) === today && "font-semibold text-accent",
-                    )}
+                    className="absolute top-0 h-1/2 border-l border-line pt-1 font-medium whitespace-nowrap text-ink-2"
                     style={{ left: tick.offset * dayWidth, width: tick.length * dayWidth }}
                   >
-                    {tick.label}
+                    {/* Stays in view while its month or year is, beside the task column. */}
+                    <span className="sticky px-1.5" style={{ left: NAME_WIDTH }}>
+                      {tick.label}
+                    </span>
                   </div>
-                );
-              })}
-              {deadline && deadlineDate && (
-                <button
-                  type="button"
-                  aria-label={`Target date of ${deadline.label}, ${dateLabel(deadlineDate, today)}`}
-                  title={`Target date: ${deadlineDate}. Drag, or use ←/→, to move it.`}
-                  onPointerDown={(event) => startDeadline(event, deadline.date)}
-                  onKeyDown={(event) => deadlineKey(event, deadline.date)}
-                  className={cx(
-                    "absolute bottom-1 z-[4] size-3.5 -translate-x-1/2 rotate-45 cursor-ew-resize border-2 border-raised bg-rubric shadow-sm",
-                    FOCUS,
-                  )}
-                  style={{ left: x(deadlineDate) + dayWidth }}
-                />
-              )}
+                ))}
+                {ticks.bottom.map((tick) => {
+                  const day = dayNumber(range.from) + tick.offset;
+                  return (
+                    <div
+                      key={tick.key}
+                      className={cx(
+                        "absolute bottom-0 h-1/2 truncate border-l border-line px-1 pt-1 text-ink-3",
+                        zoom === "day" && isWeekend(day) && "text-ink-3/60",
+                        zoom === "day" && isoOf(day) === today && "font-semibold text-accent",
+                        zoom === "day" && isoOf(day) === today && rich && "bg-accent/10",
+                      )}
+                      style={{ left: tick.offset * dayWidth, width: tick.length * dayWidth }}
+                    >
+                      {tick.label}
+                    </div>
+                  );
+                })}
+                {deadline && deadlineDate && (
+                  <button
+                    type="button"
+                    aria-label={`Target date of ${deadline.label}, ${dateLabel(deadlineDate, today)}`}
+                    title={`Target date: ${deadlineDate}. Drag, or use ←/→, to move it.`}
+                    onPointerDown={(event) => startDeadline(event, deadline.date)}
+                    onKeyDown={(event) => deadlineKey(event, deadline.date)}
+                    className={cx(
+                      "absolute bottom-1 z-[4] size-3.5 -translate-x-1/2 rotate-45 cursor-ew-resize border-2 border-raised bg-rubric shadow-sm",
+                      FOCUS,
+                    )}
+                    style={{ left: x(deadlineDate) + dayWidth }}
+                  />
+                )}
+              </div>
             </div>
+            {rich && rich.landmarks.length > 0 && (
+              <LandmarkLane
+                landmarks={rich.landmarks}
+                from={from}
+                days={range.days}
+                dayWidth={dayWidth}
+                left={NAME_WIDTH}
+                hovered={hovered}
+                onHover={setHovered}
+                onOpen={rich.onOpenTask}
+              />
+            )}
           </div>
 
           <div className="relative" style={{ height: total }}>
@@ -626,6 +673,22 @@ export function RoadmapChart({
                   style={{ left: tick.offset * dayWidth }}
                 />
               ))}
+              {rich && (
+                <div
+                  data-testid="today-band"
+                  className="absolute top-0 bottom-0 bg-accent/10"
+                  style={{ left: todayX, width: Math.max(dayWidth, 6) }}
+                />
+              )}
+              {hoveredMark && (
+                <div
+                  className="absolute top-0 bottom-0 z-[2] border-x border-rubric/40 bg-rubric/5"
+                  style={{
+                    left: x(hoveredMark.start),
+                    width: x(hoveredMark.end) - x(hoveredMark.start) + dayWidth,
+                  }}
+                />
+              )}
               <div
                 data-testid="today-line"
                 className="absolute top-0 bottom-0 z-[2] border-l-2 border-accent/70"
@@ -751,6 +814,30 @@ export function RoadmapChart({
                 .filter(Boolean)
                 .join(". ");
               const barWidth = bar ? Math.max(dayWidth, x(bar.end) - x(bar.start) + dayWidth) : 0;
+              const isMilestone = !!rich?.milestones.has(item.id);
+              const flag =
+                rich && bar && !done && dayNumber(bar.end) - dayNumber(today) <= FLAG_DAYS
+                  ? overdue
+                    ? "late"
+                    : "soon"
+                  : null;
+              // Beside the bar when it is too short; taller rows wrap longer labels inside.
+              const side = !rich
+                ? "in"
+                : isMilestone
+                  ? "right"
+                  : barWidth >= WRAP_WIDTH && barLines(rowHeight) > 1
+                    ? "in"
+                    : labelSide(
+                        textWidth(item.title) +
+                          (item.progress === null ? 0 : textWidth(" · 100% done")),
+                        barWidth,
+                        { out: arrowEnds.out.has(item.id), in: arrowEnds.in.has(item.id) },
+                      );
+              // A milestone on the bar's last day reaches past its end.
+              const beyond = rich?.onRow.get(item.id)?.some((m) => bar && m.start === bar.end)
+                ? Math.max(0, 9 - dayWidth / 2)
+                : 0;
               const progress =
                 item.progress === null ? "" : ` · ${Math.round(item.progress * 100)}% done`;
               return (
@@ -851,7 +938,100 @@ export function RoadmapChart({
                             }}
                           />
                         )}
-                        {bar && (
+                        {bar && side !== "in" && (
+                          <span
+                            data-outside={side}
+                            className={cx(
+                              "pointer-events-none absolute top-1/2 z-[4] -translate-y-1/2 rounded bg-canvas/85 px-1 text-xs whitespace-nowrap",
+                              done ? "text-ink-3" : "text-ink-2",
+                            )}
+                            style={
+                              side === "right"
+                                ? {
+                                    left:
+                                      x(bar.start) +
+                                      (isMilestone ? dayWidth / 2 + 9 : barWidth) +
+                                      beyond +
+                                      (flag ? 20 : 3),
+                                  }
+                                : { right: width - x(bar.start) + 3 }
+                            }
+                          >
+                            {item.title}
+                            {item.progress !== null && (
+                              <span className="text-ink-3">{progress}</span>
+                            )}
+                          </span>
+                        )}
+                        {bar && flag && (
+                          <span
+                            title={
+                              flag === "late" ? `Late: it ended ${bar.end}` : `Ends ${bar.end}`
+                            }
+                            className={cx(
+                              "absolute top-1/2 z-[4] -translate-y-1/2",
+                              flag === "late" ? "text-danger" : "text-high",
+                            )}
+                            style={{
+                              left:
+                                x(bar.start) +
+                                (isMilestone ? dayWidth / 2 + 11 : barWidth + beyond + 5),
+                            }}
+                          >
+                            <PriorityIcon
+                              size={13}
+                              className="fill-current"
+                              aria-label={flag === "late" ? "Late" : "Due soon"}
+                            />
+                          </span>
+                        )}
+                        {rich?.onRow.get(item.id)?.map((mark) => (
+                          <button
+                            key={mark.key}
+                            type="button"
+                            aria-label={`Milestone ${mark.title}, ${mark.start}`}
+                            title={`${mark.title}, ${mark.start}`}
+                            onPointerDown={(event) => event.stopPropagation()}
+                            onPointerEnter={() => setHovered(mark.key)}
+                            onPointerLeave={() => setHovered(null)}
+                            onClick={() => mark.taskId && rich.onOpenTask(mark.taskId)}
+                            className={cx(
+                              "absolute top-1/2 z-[5] -translate-x-1/2 -translate-y-1/2 rounded-sm text-rubric",
+                              FOCUS,
+                            )}
+                            style={{ left: x(mark.start) + dayWidth / 2 }}
+                          >
+                            <Diamond
+                              size={15}
+                              strokeWidth={2.5}
+                              className={cx(
+                                "stroke-raised",
+                                mark.done ? "fill-ink-3" : "fill-current",
+                              )}
+                            />
+                          </button>
+                        ))}
+                        {bar && isMilestone && (
+                          <button
+                            type="button"
+                            data-bar={item.id}
+                            aria-label={`Milestone ${barLabel(item, { start: bar.end, end: bar.end }, today)}`}
+                            aria-pressed={isSelected}
+                            title={`Milestone on ${bar.end}. Drag, or use ←/→, to move it; Enter opens it.`}
+                            onPointerDown={(event) => startBar(event, item, bar)}
+                            onKeyDown={(event) => barKey(event, item, bar)}
+                            className={cx(
+                              "absolute top-1/2 z-[5] flex size-5 -translate-x-1/2 -translate-y-1/2 cursor-grab items-center justify-center rounded active:cursor-grabbing",
+                              overdue ? "text-danger" : done ? "text-ink-3" : "text-rubric",
+                              isSelected && "ring-2 ring-accent",
+                              FOCUS,
+                            )}
+                            style={{ left: x(bar.end) + dayWidth / 2 }}
+                          >
+                            <Diamond size={15} className={cx(!done && "fill-current")} />
+                          </button>
+                        )}
+                        {bar && !isMilestone && (
                           <button
                             type="button"
                             data-bar={item.id}
@@ -864,7 +1044,8 @@ export function RoadmapChart({
                             onPointerDown={(event) => startBar(event, item, bar)}
                             onKeyDown={(event) => barKey(event, item, bar)}
                             className={cx(
-                              "group/bar absolute top-1.5 bottom-1.5 flex cursor-grab items-center overflow-hidden rounded-md border px-2 text-left text-xs shadow-sm active:cursor-grabbing",
+                              "group/bar absolute top-1.5 bottom-1.5 flex cursor-grab items-center overflow-hidden rounded-md border text-left text-xs shadow-sm active:cursor-grabbing",
+                              side === "in" && "px-2",
                               done
                                 ? "border-line-strong bg-done/25 text-ink-3"
                                 : "border-accent/60 bg-accent/20 text-ink",
@@ -904,8 +1085,8 @@ export function RoadmapChart({
                                 barWidth < WRAP_WIDTH ? LINES[1] : lines.bar,
                               )}
                             >
-                              {item.title}
-                              {item.progress !== null && (
+                              {side === "in" && item.title}
+                              {side === "in" && item.progress !== null && (
                                 <span className="text-ink-3">{progress}</span>
                               )}
                             </span>

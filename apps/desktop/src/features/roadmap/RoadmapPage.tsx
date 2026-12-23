@@ -2,6 +2,10 @@ import { Link, useNavigate } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { BookmarkIcon as Bookmark, RoadmapIcon } from "../../components/TaskIcons";
 import { Button, cx, FOCUS, InlineInput, Select } from "../../components/ui";
+import { useIdea } from "../../ideas/flags";
+import { type Landmark, landmarksOf } from "../../ideas/landmarks";
+import { useIsMilestone } from "../../ideas/milestones";
+import { parseIso } from "../../lib/calendar";
 import { isoDate } from "../../lib/dates";
 import { loadOpenOnDoubleClick } from "../../lib/roadmapPrefs";
 import type { RoadmapImage, View } from "../../lib/types";
@@ -15,7 +19,8 @@ import {
   updateTask,
   updateView,
 } from "../../store/actions";
-import { useStoreState, useTaskStore } from "../../store/context";
+import { useApi, useStoreState, useTaskStore } from "../../store/context";
+import { useCalendarEvents } from "../calendar/useCalendarEvents";
 import { type Completion, closedTaskIds } from "../lineage/graph";
 import { EditableTitle } from "../shell/EditableTitle";
 import { MultiPick } from "../shell/FilterBar";
@@ -42,7 +47,17 @@ import {
   saveLayout,
   saveRowHeight,
 } from "./saved";
-import { type Bar, type Group, type Item, linksOf, rangeOf, rowsOf, zoomFor } from "./timeline";
+import {
+  type Bar,
+  dayNumber,
+  type Group,
+  type Item,
+  isoOf,
+  linksOf,
+  rangeOf,
+  rowsOf,
+  zoomFor,
+} from "./timeline";
 
 const control = "rounded-lg border border-line-strong bg-raised px-3 py-2 text-sm text-ink";
 
@@ -158,12 +173,50 @@ export function RoadmapPage({
     () => (deadlineDate && epic ? { date: deadlineDate, label: epic.name } : null),
     [deadlineDate, epic],
   );
+  // Landmarks (src/ideas): milestones of the projects shown, and all-day calendar events.
+  const richRoadmap = useIdea("roadmap");
+  const isMilestone = useIsMilestone();
+  const api = useApi();
+  const shownProjects = epic?.project_id ? [epic.project_id] : effectiveFilter.projects;
+  const shownProjectsKey = shownProjects.join(",");
+  const milestoneMarks = useMemo(() => {
+    if (!richRoadmap) return [];
+    const picked = shownProjectsKey ? shownProjectsKey.split(",") : [];
+    const mine = all.filter((t) => !picked.length || picked.includes(t.project_id ?? FILTER_NONE));
+    return landmarksOf(mine, [], isMilestone, closed);
+  }, [richRoadmap, all, shownProjectsKey, isMilestone, closed]);
   const range = useMemo(() => {
     const dates: string[] = [];
     for (const item of items) if (item.bar) dates.push(item.bar.start, item.bar.end);
     if (deadlineDate) dates.push(deadlineDate);
+    for (const mark of milestoneMarks) dates.push(mark.start);
     return rangeOf(dates, today, effectiveFilter.zoom);
-  }, [items, deadlineDate, today, effectiveFilter.zoom]);
+  }, [items, deadlineDate, today, effectiveFilter.zoom, milestoneMarks]);
+  const eventRange = useMemo(() => {
+    const after = isoOf(dayNumber(range.from) + range.days);
+    return {
+      from: parseIso(range.from).getTime(),
+      to: parseIso(after).getTime(),
+      from_date: range.from,
+      to_date: after,
+    };
+  }, [range]);
+  const { events } = useCalendarEvents(richRoadmap ? api.calendar : undefined, eventRange);
+  const rich = useMemo(() => {
+    if (!richRoadmap) return null;
+    // On an epic's timeline its own milestones have a row each: the line has the others.
+    const inLane = milestoneMarks.filter((mark) => !epicId || mark.epicId !== epicId);
+    const onRow = new Map<string, Landmark[]>();
+    if (level === "epics")
+      for (const mark of milestoneMarks)
+        if (mark.epicId) onRow.set(mark.epicId, [...(onRow.get(mark.epicId) ?? []), mark]);
+    return {
+      landmarks: [...inLane, ...landmarksOf([], events, isMilestone, closed)],
+      milestones: new Set(milestoneMarks.flatMap((mark) => mark.taskId ?? [])),
+      onRow,
+      onOpenTask: openTask,
+    };
+  }, [richRoadmap, milestoneMarks, events, isMilestone, closed, epicId, level, openTask]);
   const scheduled = items.filter((item) => item.bar).length;
   const late = links.filter((link) => link.late).length;
   const pastDeadline = deadlineDate
@@ -570,6 +623,7 @@ export function RoadmapPage({
           onClear={(id) => void clearBar(id)}
           onDeadline={(date) => void setDeadline(date)}
           onToggleGroup={toggleGroup}
+          rich={rich}
         />
       ) : (
         <p className="px-6 py-10 text-center text-sm text-ink-3">

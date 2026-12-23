@@ -4,6 +4,8 @@ import { DatePicker } from "../../components/DatePicker";
 import { AssigneeAvatar } from "../../components/MemberAvatar";
 import { AgentsIcon as Bot, PriorityIcon as Flag } from "../../components/TaskIcons";
 import { Chip, cx, Dot, PRIORITIES, PRIORITY_STYLE, Select, TaskCheck } from "../../components/ui";
+import { MilestoneMark } from "../../ideas/MilestoneMark";
+import { MILESTONE_TAG, useIsMilestone } from "../../ideas/milestones";
 import { formatDue } from "../../lib/dates";
 import { type ClickMods, isSelectClick, modsOf } from "../../lib/selection";
 import { statusesForProject } from "../../lib/statuses";
@@ -61,6 +63,7 @@ export const TaskRow = memo(function TaskRow(p: Props) {
   const overdue = !done && task.due_date !== null && task.due_date < p.today;
   const project = task.project_id ? p.projects[task.project_id] : undefined;
 
+  const milestone = useIsMilestone()(task);
   const status = p.statuses.find((s) => s.id === task.status_id);
   const hasFlag = !done && (task.priority === "urgent" || task.priority === "high");
 
@@ -149,6 +152,7 @@ export const TaskRow = memo(function TaskRow(p: Props) {
               aria-label="Agent task"
             />
           )}
+          {milestone && <MilestoneMark done={done} />}
           {task.title}
         </button>
       )}
@@ -159,7 +163,12 @@ export const TaskRow = memo(function TaskRow(p: Props) {
         </span>
       )}
       <SessionChip taskId={task.id} className="max-w-52" />
-      {task.tag_ids.map((id) => (p.tags[id] ? <Chip key={id}>#{p.tags[id].name}</Chip> : null))}
+      {task.tag_ids.map((id) => {
+        const tag = p.tags[id];
+        // The diamond says it already.
+        if (!tag || (milestone && tag.name.toLowerCase() === MILESTONE_TAG)) return null;
+        return <Chip key={id}>#{tag.name}</Chip>;
+      })}
       {p.showProject && project && (
         <span className="hidden max-w-36 items-center gap-1.5 truncate text-[12.5px] text-ink-3 md:flex">
           <Dot color={project.color} />

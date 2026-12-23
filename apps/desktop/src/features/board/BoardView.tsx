@@ -42,6 +42,8 @@ import {
 } from "../../components/TaskIcons";
 import { cx, Dot, InlineInput } from "../../components/ui";
 import { ZoomDragOverlay } from "../../components/ZoomDragOverlay";
+import { useIdea } from "../../ideas/flags";
+import { LanePhase } from "../../ideas/PhaseMeta";
 import { adjacentStatus, type Board, type Card, type Column, type Lane } from "../../lib/board";
 import { type ClickMods, isSelectClick, modsOf } from "../../lib/selection";
 import { unzoomTransform, useRegionZoom, zoomOf } from "../../lib/zoom";
@@ -758,6 +760,9 @@ function LaneHeader({
   onAdd?(title: string): void;
 }) {
   const [adding, setAdding] = useState(false);
+  const phases = useIdea("phases");
+  const epicId =
+    phases && lane.key.startsWith("epic:") && lane.key !== "epic:none" && lane.key.slice(5);
   return (
     <div className="px-7 pt-4 pb-1.5">
       <h2 className="group flex items-center gap-1">
@@ -780,6 +785,7 @@ function LaneHeader({
             </span>
           )}
         </button>
+        {epicId && <LanePhase epicId={epicId} />}
         {onAdd && (
           <button
             type="button"

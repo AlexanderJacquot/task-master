@@ -4,6 +4,19 @@ Running log for task-master. Read at the start of every session; update at the e
 
 ## Current milestone
 
+**UI ideas from Arcfolio Planner: playable prototypes** (2026-12-23, branch
+`feat/arcfolio-ideas`, off `main` at `85aa523`; task `01a2961a-d322`). An exploration: nothing
+changes in the app. No schema change, no new command, no Rust.
+- **`ideas.html`** (development only, like `showcase.html`): the real UI on sample data with a
+  switch per idea. `pnpm -C apps/desktop dev`, then http://localhost:1420/ideas.html.
+- The prototypes are in `src/ideas/`, behind `useIdea()`; only that page turns them on. Hooks in
+  `ViewPage`, `FilterBar`, `BoardView`, `BoardCard`, `TaskRow`, `RoadmapPage`, `RoadmapChart`.
+- Tag strip, richer roadmap, Overview panel beside Today, epics as phases, milestones (stand-in:
+  a task tagged `#milestone`). Verdicts, costs and open questions: `docs/arcfolio-ideas.md`.
+- Checked: Biome, tsc, `pnpm test`; tried in a browser in light and dark, at 1440 and 1024 px,
+  with everything on and off. Not run: cargo checks (no Rust changed), the Tauri app, the
+  medieval look, the phones.
+
 **Release 0.42.0** (2026-12-22, on `main`, tag `v0.42.0`; notes `docs/releases/0.42.0.md`):
 PRs #28 to #34 merged. **Schema 30** (migration `0030_project_statuses.sql`): update the sync
 server together with the desktops. The epics ADR became 054, since the Android app has 053.

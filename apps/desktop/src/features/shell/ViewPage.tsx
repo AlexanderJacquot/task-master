@@ -1,4 +1,5 @@
 import { useNavigate, useSearch } from "@tanstack/react-router";
+import { Milestone } from "lucide-react";
 import { Popover } from "radix-ui";
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -14,6 +15,10 @@ import {
   TodayIcon as Sun,
 } from "../../components/TaskIcons";
 import { Button, cx, FOCUS, InlineInput, Select } from "../../components/ui";
+import { useIdea } from "../../ideas/flags";
+import { OverviewPanel, useOverviewOpen } from "../../ideas/OverviewPanel";
+import { PhaseBoard } from "../../ideas/PhaseBoard";
+import { TagStrip } from "../../ideas/TagStrip";
 import { buildBoard, type Lane, laneFields } from "../../lib/board";
 import { loadOpenInPanel, withDefaultProject } from "../../lib/capturePrefs";
 import { isoDate } from "../../lib/dates";
@@ -66,7 +71,7 @@ import {
   viewId,
 } from "./useViewPrefs";
 
-type ExtraTab = "notes" | "roadmap" | null;
+type ExtraTab = "notes" | "roadmap" | "phases" | null;
 
 function tabStorageKey(scope: ViewScope) {
   return `task-master.view-tab.${viewId(scope)}`;
@@ -75,7 +80,7 @@ function tabStorageKey(scope: ViewScope) {
 function loadExtraTab(scope: ViewScope): ExtraTab {
   try {
     const raw = localStorage.getItem(tabStorageKey(scope));
-    return raw === "notes" || raw === "roadmap" ? raw : null;
+    return raw === "notes" || raw === "roadmap" || raw === "phases" ? raw : null;
   } catch {
     return null;
   }
@@ -316,7 +321,13 @@ function ViewBody({
   );
   const showingNotes = extraTab === "notes" && notes !== undefined;
   const showingRoadmap = extraTab === "roadmap" && roadmap !== undefined;
-  const showingExtra = showingNotes || showingRoadmap;
+  // Ideas being tried out (src/ideas): off except on the demo page.
+  const tagStrip = useIdea("tags");
+  const phasesIdea = useIdea("phases") && scope.kind === "project";
+  const overviewIdea = useIdea("overview") && scope.kind === "today";
+  const [overviewOpen, setOverviewOpen] = useOverviewOpen();
+  const showingPhases = extraTab === "phases" && phasesIdea;
+  const showingExtra = showingNotes || showingRoadmap || showingPhases;
   const [searchText, setSearchText] = useState("");
   const [query, setQuery] = useState("");
   const [searchIds, setSearchIds] = useState<Set<string> | null>(null);
@@ -437,6 +448,13 @@ function ViewBody({
           }),
     [board, visibleTasks, spec, ctx, viewStatuses, collapsedGroups, collapsedTasks, expandedTasks],
   );
+  /** The view's tasks with every filter but the tags, for the tag strip. */
+  const stripTasks = useMemo(() => {
+    if (!tagStrip) return [];
+    const untagged = { ...spec, filter: { ...spec.filter, tag_ids: [] } };
+    const ids = listedIds(visibleTasks, untagged, ctx);
+    return visibleTasks.filter((t) => ids.has(t.id));
+  }, [tagStrip, visibleTasks, spec, ctx]);
   // Read by the chevron's handler, which stays stable so memoized rows do not re-render.
   const rowsRef = useRef(rows);
   rowsRef.current = rows;
@@ -625,6 +643,21 @@ function ViewBody({
                   {layout}
                 </button>
               ))}
+              {phasesIdea && (
+                <button
+                  type="button"
+                  aria-pressed={showingPhases}
+                  onClick={() => setExtraTab("phases")}
+                  className={cx(
+                    "flex items-center gap-1.5 rounded-[7px] px-3 py-1 transition-colors",
+                    FOCUS,
+                    showingPhases ? "bg-selected text-ink shadow-sm" : "text-ink-2 hover:text-ink",
+                  )}
+                >
+                  <Milestone size={14} />
+                  Phases
+                </button>
+              )}
               {roadmap !== undefined && (
                 <button
                   type="button"
@@ -810,6 +843,17 @@ function ViewBody({
                 Today
               </Button>
             )}
+            {overviewIdea && (
+              <Button
+                size="sm"
+                aria-pressed={overviewOpen}
+                onClick={() => setOverviewOpen(!overviewOpen)}
+                title="How full the day and the week are, and what comes next"
+                className={cx("max-[1180px]:hidden", overviewOpen && "border-accent text-accent")}
+              >
+                Overview
+              </Button>
+            )}
             {actions}
           </div>
         </header>
@@ -820,6 +864,18 @@ function ViewBody({
         {showingNotes && (
           <div className="min-h-0 flex-1 overflow-y-auto px-10 pt-2 pb-8">{notes}</div>
         )}
+        {showingPhases && scope.kind === "project" && (
+          <PhaseBoard projectId={scope.id} selectedId={selectedId ?? null} onOpen={onOpen} />
+        )}
+        {!showingExtra && tagStrip && (
+          <TagStrip
+            tasks={stripTasks}
+            tags={tags}
+            selected={display.filter.tag_ids}
+            onChange={(tag_ids) => setDisplay({ filter: { ...display.filter, tag_ids } })}
+            without={scope.kind === "tag" ? scope.id : undefined}
+          />
+        )}
         {!showingExtra && filtersShown && (
           <FilterBar
             filter={display.filter}
@@ -829,6 +885,7 @@ function ViewBody({
             epics={epics}
             tags={tags}
             projectId={viewProjectId}
+            hideTags={tagStrip && stripTasks.some((t) => t.tag_ids.length > 0)}
           />
         )}
         {!showingExtra && (
@@ -947,6 +1004,7 @@ function ViewBody({
         {picking && <BulkBar ids={selection.ids} onClear={clearSelection} />}
       </div>
       {showToday && <TodayPanel onClose={() => setTodayOpen(false)} />}
+      {overviewIdea && overviewOpen && <OverviewPanel onClose={() => setOverviewOpen(false)} />}
     </div>
   );
 }
