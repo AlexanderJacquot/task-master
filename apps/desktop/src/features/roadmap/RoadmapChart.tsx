@@ -21,12 +21,18 @@ import {
   useRef,
   useState,
 } from "react";
-import { CalendarPlusIcon, CloseIcon, ExternalIcon } from "../../components/TaskIcons";
+import {
+  CalendarPlusIcon,
+  CloseIcon,
+  ExternalIcon,
+  PriorityIcon,
+} from "../../components/TaskIcons";
 import { cx, FOCUS, IconButton, MENU, MENU_ITEM } from "../../components/ui";
+import { FLAG_DAYS, labelSide } from "../../ideas/roadmapLabels";
 import { useRegionZoom } from "../../lib/zoom";
 import { useMiddleDragPan } from "../board/useMiddleDragPan";
 import { LANE_HEIGHT, LandmarkLane, type MarkHandlers, MilestoneButton } from "./LandmarkLane";
-import type { Landmark } from "./landmarks";
+import { type Landmark, textWidth } from "./landmarks";
 import {
   addWorkingDays,
   type Bar,
@@ -139,6 +145,11 @@ export type RoadmapChartProps = {
   onOpenTask?(taskId: string): void;
   /** Makes a task a milestone, or an ordinary one; absent where rows are not tasks. */
   onToggleMilestone?(id: string): void;
+  /**
+   * An idea being tried (src/ideas): a band on today, labels beside bars too short for them,
+   * flags on close due dates.
+   */
+  rich?: boolean;
 };
 
 const NO_LANDMARKS: Landmark[] = [];
@@ -196,6 +207,7 @@ export function RoadmapChart({
   onMilestoneDate,
   onOpenTask,
   onToggleMilestone,
+  rich = false,
 }: RoadmapChartProps) {
   /** The landmark under the pointer (or focused): its days show down the chart. */
   const [hovered, setHovered] = useState<string | null>(null);
@@ -576,6 +588,11 @@ export function RoadmapChart({
       if (link.late) map.set(link.to, [...(map.get(link.to) ?? []), link.from]);
     return map;
   }, [links]);
+  /** The items an arrow leaves from, and the ones it reaches. */
+  const arrowEnds = useMemo(
+    () => ({ out: new Set(links.map((l) => l.from)), in: new Set(links.map((l) => l.to)) }),
+    [links],
+  );
   const titleOf = (id: string) => {
     const row = rows[rowIndex.get(id) ?? -1];
     return row?.kind === "item" ? row.item.title : "";
@@ -672,6 +689,7 @@ export function RoadmapChart({
                         "absolute bottom-0 h-1/2 truncate border-l border-line px-1 pt-1 text-ink-3",
                         zoom === "day" && isWeekend(day) && "text-ink-3/60",
                         zoom === "day" && isoOf(day) === today && "font-semibold text-accent",
+                        zoom === "day" && isoOf(day) === today && rich && "bg-accent/10",
                       )}
                       style={{ left: tick.offset * dayWidth, width: tick.length * dayWidth }}
                     >
@@ -733,6 +751,13 @@ export function RoadmapChart({
                   style={{ left: tick.offset * dayWidth }}
                 />
               ))}
+              {rich && (
+                <div
+                  data-testid="today-band"
+                  className="absolute top-0 bottom-0 bg-accent/10"
+                  style={{ left: todayX, width: Math.max(dayWidth, 6) }}
+                />
+              )}
               {pointedMark && (
                 <div
                   data-testid="landmark-days"
@@ -868,6 +893,31 @@ export function RoadmapChart({
                 .filter(Boolean)
                 .join(". ");
               const barWidth = bar ? Math.max(dayWidth, x(bar.end) - x(bar.start) + dayWidth) : 0;
+              const flag =
+                rich &&
+                bar &&
+                !item.milestone &&
+                !done &&
+                dayNumber(bar.end) - dayNumber(today) <= FLAG_DAYS
+                  ? overdue
+                    ? "late"
+                    : "soon"
+                  : null;
+              // Beside the bar when it is too short; taller rows wrap longer labels inside.
+              const side = !rich
+                ? "in"
+                : barWidth >= WRAP_WIDTH && barLines(rowHeight) > 1
+                  ? "in"
+                  : labelSide(
+                      textWidth(item.title) +
+                        (item.progress === null ? 0 : textWidth(" · 100% done")),
+                      barWidth,
+                      { out: arrowEnds.out.has(item.id), in: arrowEnds.in.has(item.id) },
+                    );
+              // A milestone on the bar's last day reaches past its end.
+              const beyond = rowMarks?.get(item.id)?.some((m) => bar && placed(m).start === bar.end)
+                ? Math.max(0, 9 - dayWidth / 2)
+                : 0;
               const progress =
                 item.progress === null ? "" : ` · ${Math.round(item.progress * 100)}% done`;
               return (
@@ -1011,6 +1061,43 @@ export function RoadmapChart({
                             </span>
                           </>
                         )}
+                        {bar && !item.milestone && side !== "in" && (
+                          <span
+                            data-outside={side}
+                            className={cx(
+                              "pointer-events-none absolute top-1/2 z-[4] -translate-y-1/2 rounded bg-canvas/85 px-1 text-xs whitespace-nowrap",
+                              done ? "text-ink-3" : "text-ink-2",
+                            )}
+                            style={
+                              side === "right"
+                                ? { left: x(bar.start) + barWidth + beyond + (flag ? 20 : 3) }
+                                : { right: width - x(bar.start) + 3 }
+                            }
+                          >
+                            {item.title}
+                            {item.progress !== null && (
+                              <span className="text-ink-3">{progress}</span>
+                            )}
+                          </span>
+                        )}
+                        {bar && flag && (
+                          <span
+                            title={
+                              flag === "late" ? `Late: it ended ${bar.end}` : `Ends ${bar.end}`
+                            }
+                            className={cx(
+                              "absolute top-1/2 z-[4] -translate-y-1/2",
+                              flag === "late" ? "text-danger" : "text-high",
+                            )}
+                            style={{ left: x(bar.start) + barWidth + beyond + 5 }}
+                          >
+                            <PriorityIcon
+                              size={13}
+                              className="fill-current"
+                              aria-label={flag === "late" ? "Late" : "Due soon"}
+                            />
+                          </span>
+                        )}
                         {rowMarks?.get(item.id)?.map((stored) => {
                           const mark = placed(stored);
                           return (
@@ -1039,7 +1126,8 @@ export function RoadmapChart({
                             onPointerDown={(event) => startBar(event, item, bar)}
                             onKeyDown={(event) => barKey(event, item, bar)}
                             className={cx(
-                              "group/bar absolute top-1.5 bottom-1.5 flex cursor-grab items-center overflow-hidden rounded-md border px-2 text-left text-xs shadow-sm active:cursor-grabbing",
+                              "group/bar absolute top-1.5 bottom-1.5 flex cursor-grab items-center overflow-hidden rounded-md border text-left text-xs shadow-sm active:cursor-grabbing",
+                              side === "in" && "px-2",
                               done
                                 ? "border-line-strong bg-done/25 text-ink-3"
                                 : "border-accent/60 bg-accent/20 text-ink",
@@ -1079,8 +1167,8 @@ export function RoadmapChart({
                                 barWidth < WRAP_WIDTH ? LINES[1] : lines.bar,
                               )}
                             >
-                              {item.title}
-                              {item.progress !== null && (
+                              {side === "in" && item.title}
+                              {side === "in" && item.progress !== null && (
                                 <span className="text-ink-3">{progress}</span>
                               )}
                             </span>

@@ -1,4 +1,5 @@
 import { useNavigate, useSearch } from "@tanstack/react-router";
+import { Milestone } from "lucide-react";
 import { Popover } from "radix-ui";
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -14,6 +15,9 @@ import {
   TodayIcon as Sun,
 } from "../../components/TaskIcons";
 import { Button, cx, FOCUS, InlineInput, Select } from "../../components/ui";
+import { useIdea } from "../../ideas/flags";
+import { OverviewPanel, useOverviewOpen } from "../../ideas/OverviewPanel";
+import { PhaseBoard } from "../../ideas/PhaseBoard";
 import { buildBoard, type Lane, laneFields } from "../../lib/board";
 import { loadOpenInPanel, withDefaultProject } from "../../lib/capturePrefs";
 import { isoDate } from "../../lib/dates";
@@ -68,7 +72,7 @@ import {
   viewId,
 } from "./useViewPrefs";
 
-type ExtraTab = "notes" | "roadmap" | null;
+type ExtraTab = "notes" | "roadmap" | "phases" | null;
 
 function tabStorageKey(scope: ViewScope) {
   return `task-master.view-tab.${viewId(scope)}`;
@@ -77,7 +81,7 @@ function tabStorageKey(scope: ViewScope) {
 function loadExtraTab(scope: ViewScope): ExtraTab {
   try {
     const raw = localStorage.getItem(tabStorageKey(scope));
-    return raw === "notes" || raw === "roadmap" ? raw : null;
+    return raw === "notes" || raw === "roadmap" || raw === "phases" ? raw : null;
   } catch {
     return null;
   }
@@ -302,7 +306,14 @@ function ViewBody({
   );
   const showingNotes = extraTab === "notes" && notes !== undefined;
   const showingRoadmap = extraTab === "roadmap" && roadmap !== undefined;
-  const showingExtra = showingNotes || showingRoadmap;
+  const { task: selectedId } = useSearch({ strict: false }) as { task?: string };
+  // Ideas being tried out (src/ideas): off except on the demo page.
+  const phasesIdea = useIdea("phases") && scope.kind === "project";
+  // An open task takes the panel's place: with both, the list has no room for its titles.
+  const overviewIdea = useIdea("overview") && scope.kind === "today" && !selectedId;
+  const [overviewOpen, setOverviewOpen] = useOverviewOpen();
+  const showingPhases = extraTab === "phases" && phasesIdea;
+  const showingExtra = showingNotes || showingRoadmap || showingPhases;
   const [searchText, setSearchText] = useState("");
   const [query, setQuery] = useState("");
   const [searchIds, setSearchIds] = useState<Set<string> | null>(null);
@@ -317,7 +328,6 @@ function ViewBody({
   const hasTeam = useStoreState((s) => s.team !== null);
   const tags = useStoreState((s) => s.tags);
   const statuses = useStoreState((s) => s.statuses);
-  const { task: selectedId } = useSearch({ strict: false }) as { task?: string };
   const openTask = useOpenTask();
   const board = display.layout === "board";
   const [savingAs, setSavingAs] = useState(false);
@@ -628,6 +638,21 @@ function ViewBody({
                   {layout}
                 </button>
               ))}
+              {phasesIdea && (
+                <button
+                  type="button"
+                  aria-pressed={showingPhases}
+                  onClick={() => setExtraTab("phases")}
+                  className={cx(
+                    "flex items-center gap-1.5 rounded-[7px] px-3 py-1 transition-colors",
+                    FOCUS,
+                    showingPhases ? "bg-selected text-ink shadow-sm" : "text-ink-2 hover:text-ink",
+                  )}
+                >
+                  <Milestone size={14} />
+                  Phases
+                </button>
+              )}
               {roadmap !== undefined && (
                 <button
                   type="button"
@@ -813,6 +838,17 @@ function ViewBody({
                 Today
               </Button>
             )}
+            {overviewIdea && (
+              <Button
+                size="sm"
+                aria-pressed={overviewOpen}
+                onClick={() => setOverviewOpen(!overviewOpen)}
+                title="How full the day and the week are, and what comes next"
+                className={cx("max-[1180px]:hidden", overviewOpen && "border-accent text-accent")}
+              >
+                Overview
+              </Button>
+            )}
             {actions}
           </div>
         </header>
@@ -822,6 +858,9 @@ function ViewBody({
         )}
         {showingNotes && (
           <div className="min-h-0 flex-1 overflow-y-auto px-10 pt-2 pb-8">{notes}</div>
+        )}
+        {showingPhases && scope.kind === "project" && (
+          <PhaseBoard projectId={scope.id} selectedId={selectedId ?? null} onOpen={onOpen} />
         )}
         {!showingExtra && filtersShown && (
           <FilterBar
@@ -952,6 +991,7 @@ function ViewBody({
         {picking && <BulkBar ids={selection.ids} onClear={clearSelection} />}
       </div>
       {showToday && <TodayPanel onClose={() => setTodayOpen(false)} />}
+      {overviewIdea && overviewOpen && <OverviewPanel onClose={() => setOverviewOpen(false)} />}
     </div>
   );
 }

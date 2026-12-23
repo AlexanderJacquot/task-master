@@ -7,6 +7,7 @@ Running log for task-master. Read at the start of every session; update at the e
 **No hint in an empty Notes section** (2026-12-23, branch `fix/notes-empty-hint`, off `main` at
 `85aa523`; task `01a2a031-da29`): the sidebar's Notes and Team notes no longer show "Markdown
 pages that can link your tasks..." when empty, as Boards already did. Desktop only.
+
 **Sidebar: which tasks the project numbers count, numbers in a pill** (2026-12-23, branch
 `feat/sidebar-counts`, off `main` at `85aa523`; task `01a2a00f-17cc`). Desktop UI only.
 - **Settings → Sidebar → Project numbers**: all tasks (cancelled left out, as in an epic's
@@ -19,6 +20,7 @@ pages that can link your tasks..." when empty, as Boards already did. Desktop on
   right padding as project rows, so the pills line up.
 - Checked: clippy, `cargo test --workspace`, Biome, tsc, `pnpm test`; the showcase in light, dark
   and parchment. Not tried in the desktop app itself, nor with a team.
+
 **macOS two-finger swipe goes back and forward, at once** (2026-12-22, branch
 `fix/macos-swipe-navigation`, off `main` at 0.42.0; `01a29622`). 0.42.0 turned on WebKit's own
 gesture, which never started (`overscroll-behavior: none` on `html` blocks it). Made to work, its
@@ -36,6 +38,7 @@ swipes from wheel events and `useSwipeNavigation` (`Layout`, macOS only) calls
 - Tests: `swipe.test.ts`, `useSwipeNavigation.test.tsx`. Checked with synthetic trackpad events
   in a debug build and, on the showcase in a WKWebView, on lists, a project board, the roadmap,
   a whiteboard and Lineage; clippy, `cargo test --workspace`, Biome, tsc, `pnpm test`.
+
 **The phones: one's own server and a team's** (2026-12-23, branch `feat/phone-team-connection`, on
 top of `feat/own-and-team-server`; ADR 055 M4). No schema change, no server change.
 - **Core for phones**: `crates/mobile/src/accounts.rs` (`account.json`, `team-account.json`, the
@@ -178,10 +181,11 @@ No schema change, no new command.
   emulator: composer from a project, add, show/hide, relaunch, empty list; on the iPhone also
   from a task page. Not tried on screen: epic, note and team project pages on the phones (Rust
   tests only), and the desktop app itself (jsdom tests only).
+
 **Milestones on the roadmap** (2026-12-23, branch `feat/milestones`, off `main` at `85aa523`;
-ADR 056). **Schema 32** (migration `0032_milestones.sql`, `tasks.milestone`; 0031 on the branch): servers, desktops
-and phones must be updated together. `feat/team-management` has a 0031 of its own: whichever
-merges second renumbers, and a dev database opened by one branch must not be opened by the other.
+ADR 056). **Schema 32** (migration `0032_milestones.sql`, `tasks.milestone`; 0031 on
+the branch, renumbered after team roles): servers, desktops and phones must be updated together. A
+dev database opened by a build of the branch must not be opened by `main`.
 - **Core**: `Task.milestone`, `NewTask.milestone`, `TaskChange::Milestone`; `SharePlan` copies it;
   the agent brief and MCP (`create_task`, `update_task`, listings) say it.
 - **Roadmap**: a "Milestones and events" line under the scale (milestones, and the connected
@@ -200,6 +204,25 @@ merges second renumbers, and a dev database opened by one branch must not be ope
   tests (24), and the iPhone app run on a simulator (switch and diamond); the Android debug app
   builds. Not tried: the desktop app itself (only its page in a browser), the medieval look,
   the Android app on a device.
+
+**UI ideas from Arcfolio Planner: playable prototypes** (2026-12-23, branch
+`feat/arcfolio-ideas`, off `main` at `85aa523`; task `01a2961a-d322`). An exploration: nothing
+changes in the app. No schema change, no new command, no Rust.
+- **`ideas.html`** (development only, like `showcase.html`): the real UI on sample data with a
+  switch per idea. `pnpm -C apps/desktop dev --port 1430`, then
+  http://localhost:1430/ideas.html.
+- The prototypes are in `src/ideas/`, behind `useIdea()`; only that page turns them on. Hooks in
+  `ViewPage`, `BoardView`, `BoardCard`, `TaskRow`, `RoadmapPage`, `RoadmapChart`,
+  `TaskDetail`, `PropertyPills`.
+- Richer roadmap, Overview panel beside Today, epics as phases, milestones (a yes/no on a task,
+  with an Add milestone button on the roadmap; in memory only). The tag strip was tried and
+  dropped. Verdicts, costs and open questions: `docs/arcfolio-ideas.md`.
+- **When merged for 0.43.0**: the real milestones (ADR 056, below) replaced the demo's in-memory
+  ones and its line of events, whose files are gone. The demo keeps three switches: richer
+  roadmap (today band, labels beside short bars, due flags), Overview, phases.
+- Checked: Biome, tsc, `pnpm test`; tried in a browser in light and dark, at 1440 and 1024 px,
+  with everything on and off. Not run: cargo checks (no Rust changed), the Tauri app, the
+  medieval look, the phones.
 
 **Release 0.42.0** (2026-12-22, on `main`, tag `v0.42.0`; notes `docs/releases/0.42.0.md`):
 PRs #28 to #34 merged. **Schema 30** (migration `0030_project_statuses.sql`): update the sync

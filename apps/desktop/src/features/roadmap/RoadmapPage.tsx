@@ -2,6 +2,7 @@ import { Link, useNavigate } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { BookmarkIcon as Bookmark, RoadmapIcon } from "../../components/TaskIcons";
 import { Button, cx, FOCUS, InlineInput, Select } from "../../components/ui";
+import { useIdea } from "../../ideas/flags";
 import { parseIso } from "../../lib/calendar";
 import { isoDate } from "../../lib/dates";
 import { loadOpenOnDoubleClick } from "../../lib/roadmapPrefs";
@@ -206,6 +207,7 @@ export function RoadmapPage({
       to_date: after,
     };
   }, [range]);
+  const richRoadmap = useIdea("roadmap");
   const { events } = useCalendarEvents(useApi().calendar, eventRange);
   const landmarks = useMemo(() => [...milestones, ...eventMarks(events)], [milestones, events]);
   const rowMarks = useMemo(() => {
@@ -648,6 +650,7 @@ export function RoadmapPage({
           onMilestoneDate={(id, date) => void setMilestoneDate(id, date)}
           onOpenTask={openTask}
           onToggleMilestone={level === "tasks" ? (id) => void toggleMilestone(id) : undefined}
+          rich={richRoadmap}
         />
       ) : (
         <p className="px-6 py-10 text-center text-sm text-ink-3">
