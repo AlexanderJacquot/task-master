@@ -22,6 +22,10 @@ merges second renumbers, and a dev database opened by one branch must not be ope
 - Tried in a browser on sample data (`showcase.html`): dragging on the line, on an epic's row and
   on its timeline, opening, the form. That found a name shown on hover covering the next diamond
   (fixed) and the epic's name cut to "L…" by the new button (the buttons now wrap below).
+- Checked: fmt, clippy, `cargo test --workspace`, bindings, Biome, tsc, `pnpm test`; iPhone kit
+  tests (24), and the iPhone app run on a simulator (switch and diamond); the Android debug app
+  builds. Not tried: the desktop app itself (only its page in a browser), the medieval look,
+  the Android app on a device.
 
 **Release 0.42.0** (2026-12-22, on `main`, tag `v0.42.0`; notes `docs/releases/0.42.0.md`):
 PRs #28 to #34 merged. **Schema 30** (migration `0030_project_statuses.sql`): update the sync
