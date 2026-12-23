@@ -75,9 +75,9 @@ Team spaces (ADR 033) came after this decision. The phone follows the desktop's 
   folder, with its own attachments and `member.json`), opened when the server's `/info`
   says the token belongs to a member and deleted when it no longer does. It opens offline
   from the saved copy at the next start.
-- It syncs through the shared engine's hooks (`Host::after_round`, `pending_elsewhere`,
-  `Engine::watch_team`), the same ones the desktop uses since the merge of 0.28; team
-  attachments come down on demand from the team's routes.
+- It syncs over a connection of its own, with its own engine and account (ADR 055, which
+  replaced the engine's hooks and the one sign-in for both); team attachments come down on
+  demand from the team's server.
 - Every read and write goes through the core's `Spaces`: reads merge both spaces the way
   the desktop's store does (statuses stay personal, plus any only the team has), and the
   views leave team tasks out of the Inbox (`ViewOptions::team_tasks`, the desktop's

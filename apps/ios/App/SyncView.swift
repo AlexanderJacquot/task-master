@@ -47,6 +47,8 @@ struct SyncPage: View {
 
     var body: some View {
         Form {
+            // First: a page that syncs is longer than the screen.
+            OutcomeSections(connection: own)
             switch own.step {
             case .address:
                 AddressSection(
@@ -72,7 +74,6 @@ struct SyncPage: View {
                 ServerSection(connection: own, footer: movingHome)
                 StateSection(connection: own)
             }
-            OutcomeSections(connection: own)
             teamSection
         }
         .navigationTitle("Sync")

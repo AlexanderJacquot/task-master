@@ -126,11 +126,15 @@ Metrics, backups, the calendar sync runner, textured themes) are in ADR 040.
 
 | Feature | iPhone | Android | Notes |
 |---|---|---|---|
-| Connect: address, token or sign-in (OIDC), merge or replace | ✅ | ✅ | |
-| Join a team with an invite link; Settings → Team (people, roles, invites) | ❌ | ❌ | Desktop only so far (ADR 048): a phone signs in with a token |
-| One's own server and a team's at the same time | ❌ | ❌ | Desktop only so far (ADR 055, M4): a phone signs in once and syncs both spaces with that server. Inside, each space already syncs on its own, so one failing does not stop the other |
+| Settings → Sync, for one's own tasks: address, token or sign-in (OIDC), merge or replace | ✅ | ✅ | Also behind the sync button, with a row that opens Team. |
+| Settings → Team: join with an invite link, or connect by address and a token or sign-in | ✅ | ✅ | |
+| One's own server and a team's at the same time, each with its own state and errors | ✅ | ✅ | ADR 055. The sync button shows the one that needs looking at most (`sync_health`). |
+| Sync: "Use your team's server" for one's own tasks; "Open the team here" the other way round | ✅ | ✅ | No token is typed twice. |
+| Team: one's name and role, disconnect this phone, leave the team | ✅ | ✅ | Leaving warns when one's own tasks sync there too. |
+| Team: unsent edits kept when the team's copy goes, and where | ✅ | ✅ | In the app's folder; no screen opens the copy. |
+| Team: people, roles, invites, one's picture | ❌ | ❌ | Desktop only (ADR 048), by choice for now. |
 | A team viewer's edits | ✅ | ✅ | Refused by the core with the reason; the screens still offer them |
-| Status: state, waiting to upload, team, you, last sync, clock warning, sync now, disconnect | ✅ | ✅ | |
+| Status of each connection: state, waiting to upload, last sync, clock warning, sync now, disconnect | ✅ | ✅ | |
 | "Update the app / server" banner | ✅ | ✅ | |
 | About: app and core versions | ❌ | ✅ | |
 | Updates inside the app | — | ✅ | iPhone: the App Store / TestFlight does it. |

@@ -19,7 +19,7 @@ use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
-use taskmaster_client::engine::{Engine, EngineError, Host, InviteOffer, Kick};
+use taskmaster_client::engine::{self, Engine, EngineError, Host, InviteOffer, Kick};
 pub use taskmaster_client::engine::{JoinMode, SyncStatus};
 use taskmaster_client::{Client, Replica, oidc};
 use taskmaster_core::{Changed, EntityKind, Space, Store, TeamInfo, now_ms};

@@ -11,6 +11,7 @@ struct TeamPage: View {
 
     var body: some View {
         Form {
+            OutcomeSections(connection: connection)
             if let me = team.membership {
                 place(me)
             }
@@ -48,7 +49,6 @@ struct TeamPage: View {
                     connection: connection,
                     footer: "Disconnecting stops this phone only: you stay on the team. The team's projects go from this phone, your own tasks stay.")
             }
-            OutcomeSections(connection: connection)
             if let me = team.membership {
                 leaving(me)
             }

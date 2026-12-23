@@ -92,7 +92,7 @@ function Open({ invite, link }: { invite: Invite; link: string }) {
         </h1>
         <p className="mt-2">
           {for_device ? (
-            <>This link signs in another computer as {name}.</>
+            <>This link signs in another device as {name}.</>
           ) : (
             <>
               You join as <span className="text-ink">{name}</span>.{" "}

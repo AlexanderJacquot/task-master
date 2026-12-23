@@ -543,7 +543,7 @@ function OwnDevices({ api }: { api: TeamAdminApi }) {
   return (
     <Section
       title="Add a device of yours"
-      hint="Makes a link that signs in another computer as you: open Settings → Team there and paste it. It works once, within the hour."
+      hint="Makes a link that signs in another device as you: open Settings → Team there and paste it. It works once, within the hour."
     >
       <div>
         <Button

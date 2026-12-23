@@ -226,8 +226,9 @@ What changed on the way:
 - **Joining takes one step less**: when the server holds nothing of theirs, the app starts
   syncing right after Join.
 - **The time limit is the link's**, never the membership's; the invite form says so.
-- **Phones** follow roles through the same core (an edit is refused with the reason) but show
-  no roles and cannot open an invite link: a phone still signs in with a token.
+- **Phones** follow roles through the same core (an edit is refused with the reason). Since ADR
+  055 M4 they join with an invite link, show one's role and leave the team; people, roles and
+  invites are managed on the desktop.
 
 ## Milestones
 
