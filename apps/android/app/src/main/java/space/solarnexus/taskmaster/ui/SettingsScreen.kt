@@ -1,5 +1,6 @@
 package space.solarnexus.taskmaster.ui
 
+import android.appwidget.AppWidgetManager
 import android.content.Intent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -28,22 +29,27 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import kotlinx.coroutines.launch
 import space.solarnexus.taskmaster.BuildConfig
 import space.solarnexus.taskmaster.DockItem
 import space.solarnexus.taskmaster.Prefs
 import space.solarnexus.taskmaster.Session
 import space.solarnexus.taskmaster.Updater
+import space.solarnexus.taskmaster.Widgets
 import uniffi.taskmaster_mobile.coreVersion
 
 /**
- * The phone's settings: sync and the team (screens of their own), the dock (the bottom bar's
- * buttons), updates of the app, and its versions.
+ * The phone's settings: sync and the team (screens of their own), what the placed widgets
+ * show, the dock (the bottom bar's buttons), updates of the app, and its versions.
  */
 @Composable
 fun SettingsScreen(
@@ -58,6 +64,8 @@ fun SettingsScreen(
         ConnectionRow("Sync", own.summary(), openSync)
         ConnectionRow("Team", team.summary(team = true), openTeam)
         HorizontalDivider(Modifier.padding(vertical = 16.dp), color = Theme.colors.line)
+        WidgetSection()
+        HorizontalDivider(Modifier.padding(vertical = 16.dp), color = Theme.colors.line)
         DockSection()
         HorizontalDivider(Modifier.padding(vertical = 16.dp), color = Theme.colors.line)
         UpdateSection()
@@ -70,6 +78,36 @@ fun SettingsScreen(
             modifier = Modifier.padding(horizontal = 16.dp),
         )
     }
+}
+
+/**
+ * What each placed Calendar or Tasks widget shows; a tap opens the same screen as the
+ * launcher's own widget settings, which are easy to miss (and often absent before Android 12).
+ */
+@Composable
+private fun WidgetSection() {
+    val context = LocalContext.current
+    var placed by remember { mutableStateOf(emptyList<Widgets.Placed>()) }
+    // Read again on the way back from the setup screen or the home screen.
+    LifecycleResumeEffect(Unit) {
+        placed = Widgets.placed(context)
+        onPauseOrDispose {}
+    }
+    SectionLabel("Widgets")
+    placed.forEach { widget ->
+        ConnectionRow(widget.title, widget.shows, {
+            context.startActivity(
+                Intent(context, widget.setup).putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widget.id),
+            )
+        })
+    }
+    Hint16(
+        if (placed.isEmpty()) {
+            "Hold the home screen, then Widgets, to add Today, Tasks or Calendar. Choose here what a placed Calendar or Tasks widget shows."
+        } else {
+            "Tap a widget to change what it shows."
+        },
+    )
 }
 
 /**

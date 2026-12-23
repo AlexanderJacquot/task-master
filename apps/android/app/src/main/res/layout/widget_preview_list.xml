@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The Tasks widget as the picker shows it: the list of a project.
+     Sample data: the widget picker draws it before the widget is placed (previewLayout,
+     Android 12 on; drawable-xxhdpi/widget_preview_list.png is a picture of it
+     for older ones). The rows are
+     written out, since those of widget_tasks are filled in by the code. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/widget_background"
+    android:orientation="vertical"
+    android:paddingStart="10dp"
+    android:paddingTop="8dp"
+    android:paddingEnd="12dp"
+    android:paddingBottom="8dp">
+
+    <TextView
+        style="@style/WidgetPreview.Header"
+        android:layout_width="match_parent"
+        android:layout_height="36dp"
+        android:paddingStart="6dp"
+        android:text="Website · 3" />
+
+    <LinearLayout style="@style/WidgetPreview.Task">
+
+        <ImageView style="@style/WidgetPreview.Check" />
+
+        <TextView
+            style="@style/WidgetPreview.TaskTitle"
+            android:text="Write the About page" />
+    </LinearLayout>
+
+    <LinearLayout style="@style/WidgetPreview.Task">
+
+        <ImageView style="@style/WidgetPreview.Check" />
+
+        <TextView
+            style="@style/WidgetPreview.TaskTitle"
+            android:text="Fix the contact form" />
+    </LinearLayout>
+
+    <LinearLayout style="@style/WidgetPreview.Task">
+
+        <ImageView style="@style/WidgetPreview.Check" />
+
+        <TextView
+            style="@style/WidgetPreview.TaskTitle"
+            android:text="Choose new photos" />
+    </LinearLayout>
+</LinearLayout>

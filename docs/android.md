@@ -101,8 +101,15 @@ has no APK: Android numbers versions with digits only.
 - **Background sync:** `SyncJob` (JobScheduler), about every 15 minutes with a network.
   Run it now with `adb shell cmd jobscheduler run -f space.solarnexus.taskmaster.debug 1`.
 - **Widgets:** Today and Tasks (a list picked when it is placed) in `Widgets.kt`, Calendar
-  (a day, three days or the month, picked when it is placed) in `CalendarWidgets.kt`. Hold the home screen, Widgets, Task Master. `adb shell dumpsys appwidget`
-  lists the placed ones.
+  (a day, three days or the month, picked when it is placed) in `CalendarWidgets.kt`. Hold
+  the home screen, Widgets, Task Master. To change what a placed one shows: hold it and tap
+  the pencil (Android 12 on; before, and which icon, depends on the launcher), or the app's Settings →
+  Widgets. `adb shell dumpsys appwidget` lists the placed ones.
+- **Widget previews:** what the picker shows is `layout/widget_preview_*.xml` with sample
+  data (`previewLayout`, Android 12 on) and a picture of it in `drawable-xxhdpi`
+  (`previewImage`, Android 10 and 11). When a widget's look changes, change its preview
+  layout and `values/widget_previews.xml`, then redo the picture (the layout drawn at 3x
+  in the light theme, 236 x 154 dp or 300 x 150 dp).
 - **Launcher shortcuts:** New task (`taskmaster://capture`) and Today; hold the app's icon.
 - **Share:** text, a link or up to 5 images from another app's share sheet.
 
