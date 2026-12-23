@@ -59,6 +59,7 @@ import { useStoreState, useTaskStore } from "../../store/context";
 import { DROP_OVER_CLASS, useTaskDropTarget } from "../shell/taskDrop";
 import { FOLD_CHILDREN_CLASS, FoldChevron } from "../sidebar/FoldChevron";
 import { activeClass, rowBaseClass } from "../sidebar/rows";
+import { SidebarCount } from "../sidebar/SidebarCount";
 import { shareToTeam } from "../team/ShareHost";
 import { newBoard } from "./NewBoardHost";
 import { useDuplicateBoard, useSaveAsTemplate } from "./useBoards";
@@ -358,9 +359,7 @@ function FolderRow({
               <Trash2 size={14} /> Delete folder
             </DropdownMenu.Item>
           </RowMenu>
-          <span className="w-5 text-right text-[12.5px] text-ink-3 tabular-nums">
-            {count > 0 ? count : ""}
-          </span>
+          <SidebarCount count={count} />
         </div>
       )}
       {open && (

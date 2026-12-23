@@ -3,6 +3,8 @@ import { GripVertical } from "lucide-react";
 import { SortableList } from "../../components/SortableList";
 import { Button, cx, FOCUS } from "../../components/ui";
 import {
+  PROJECT_COUNTS,
+  type ProjectCount,
   SIDEBAR_PAGES,
   SIDEBAR_SECTIONS,
   type SidebarListKey,
@@ -13,6 +15,13 @@ import { Section } from "./SettingsPage";
 const LABELS: Record<string, string> = Object.fromEntries(
   [...SIDEBAR_PAGES, ...SIDEBAR_SECTIONS].map((e) => [e.id, e.label]),
 );
+
+const COUNT_LABELS: Record<ProjectCount, string> = {
+  all: "All tasks",
+  open: "Open tasks",
+  todo: "To do only",
+  none: "No number",
+};
 
 /** One of the sidebar's lists: drag the grip to reorder, untick to hide. */
 function EntryList({ list, note }: { list: SidebarListKey; note?: Record<string, string> }) {
@@ -67,6 +76,8 @@ export function SidebarSettings() {
   const reset = useSidebarLayout((s) => s.reset);
   const timers = useSidebarLayout((s) => s.layout.timers);
   const setTimers = useSidebarLayout((s) => s.setTimers);
+  const projectCount = useSidebarLayout((s) => s.layout.projectCount);
+  const setProjectCount = useSidebarLayout((s) => s.setProjectCount);
   return (
     <>
       <Section
@@ -80,6 +91,29 @@ export function SidebarSettings() {
         hint="The folding sections under the pages. Drag them to reorder; untick one to hide it."
       >
         <EntryList list="sections" note={{ team: "(when you are in a team)" }} />
+      </Section>
+      <Section
+        title="Project numbers"
+        hint="What the number next to a project counts, sub-projects included. All: everything but cancelled tasks. Open: not done yet, whatever the column. To do: only tasks in a To do column, so not the backlog or what is in progress. Agents' own tasks are never counted."
+      >
+        <div
+          className="flex flex-wrap gap-x-4 gap-y-1.5"
+          role="radiogroup"
+          aria-label="Project numbers"
+        >
+          {PROJECT_COUNTS.map((c) => (
+            <label key={c} className="flex items-center gap-1.5">
+              <input
+                type="radio"
+                name="project-count"
+                checked={projectCount === c}
+                onChange={() => setProjectCount(c)}
+                className="accent-accent"
+              />
+              {COUNT_LABELS[c]}
+            </label>
+          ))}
+        </div>
       </Section>
       <Section title="Timers" hint="Where the running timers show in the sidebar.">
         <label className="flex items-center gap-2">

@@ -2,9 +2,10 @@
 // Two lists: the pages at the top (Inbox, Today, ...) and the sections below them
 // (Projects, Epics, ...). Pages are reordered by dragging them in the sidebar; both lists
 // are ordered and shown or hidden in Settings → Sidebar, which also says where the running
-// timers show.
+// timers show and which tasks the number next to a project counts.
 
 import { create } from "zustand";
+import type { StatusCategory } from "./types";
 
 export const SIDEBAR_PAGES = [
   { id: "inbox", label: "Inbox" },
@@ -40,6 +41,24 @@ export interface SidebarList<T extends string> {
 /** Running timers: under the New task button, or at the bottom above Settings. */
 export type TimerPlace = "top" | "bottom";
 
+/** The number next to a project: which of its tasks it counts, or no number at all. */
+export const PROJECT_COUNTS = ["all", "open", "todo", "none"] as const;
+export type ProjectCount = (typeof PROJECT_COUNTS)[number];
+
+/** Whether a task in a status of `category` is part of the number next to its project. */
+export function countsInProject(mode: ProjectCount, category: StatusCategory) {
+  switch (mode) {
+    case "all":
+      return category !== "cancelled";
+    case "open":
+      return category !== "done" && category !== "cancelled";
+    case "todo":
+      return category === "todo";
+    case "none":
+      return false;
+  }
+}
+
 interface SidebarLists {
   pages: SidebarList<SidebarPage>;
   sections: SidebarList<SidebarSection>;
@@ -47,6 +66,7 @@ interface SidebarLists {
 
 export interface SidebarLayout extends SidebarLists {
   timers: TimerPlace;
+  projectCount: ProjectCount;
 }
 
 export type SidebarListKey = keyof SidebarLists;
@@ -63,6 +83,7 @@ export function defaultLayout(): SidebarLayout {
     pages: { order: [...DEFAULTS.pages], hidden: [] },
     sections: { order: [...DEFAULTS.sections], hidden: [] },
     timers: "bottom",
+    projectCount: "open",
   };
 }
 
@@ -94,6 +115,7 @@ function normalizeList<T extends string>(
 export function loadLayout(): SidebarLayout {
   let saved: Partial<Record<SidebarListKey, { order?: unknown; hidden?: unknown }>> & {
     timers?: unknown;
+    projectCount?: unknown;
   } = {};
   try {
     saved = JSON.parse(localStorage.getItem(KEY) ?? "{}") ?? {};
@@ -104,6 +126,7 @@ export function loadLayout(): SidebarLayout {
     pages: normalizeList(DEFAULTS.pages, saved.pages),
     sections: normalizeList(DEFAULTS.sections, saved.sections),
     timers: saved.timers === "top" ? "top" : "bottom",
+    projectCount: PROJECT_COUNTS.find((c) => c === saved.projectCount) ?? "open",
   };
 }
 
@@ -136,6 +159,7 @@ interface SidebarLayoutStore {
   move(list: SidebarListKey, id: string, over: string): void;
   setHidden(list: SidebarListKey, id: string, hidden: boolean): void;
   setTimers(place: TimerPlace): void;
+  setProjectCount(count: ProjectCount): void;
   reset(): void;
 }
 
@@ -160,6 +184,9 @@ export const useSidebarLayout = create<SidebarLayoutStore>((set, get) => {
     },
     setTimers(timers) {
       update({ ...get().layout, timers });
+    },
+    setProjectCount(projectCount) {
+      update({ ...get().layout, projectCount });
     },
     reset() {
       try {

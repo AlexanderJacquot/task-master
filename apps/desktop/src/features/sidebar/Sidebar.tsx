@@ -61,6 +61,7 @@ import { isoDate } from "../../lib/dates";
 import { ACROSS_PROJECTS, epicFolders } from "../../lib/epics";
 import { useKeymap, withKeys } from "../../lib/keymap";
 import {
+  countsInProject,
   type SidebarPage,
   type SidebarSection,
   useSidebarLayout,
@@ -69,7 +70,7 @@ import {
 import { seenNotice } from "../../lib/team";
 import type { Epic, Project, Tag } from "../../lib/types";
 import { useUpdates } from "../../lib/updater";
-import { inView, isOpen, type ViewContext } from "../../lib/views";
+import { categoryOf, inView, isOpen, type ViewContext } from "../../lib/views";
 import { zoomOf } from "../../lib/zoom";
 import {
   createEpic,
@@ -99,6 +100,7 @@ import { useEpicDropTarget } from "./epicDrag";
 import { FOLD_CHILDREN_CLASS, FoldChevron } from "./FoldChevron";
 import { ProjectTree } from "./ProjectTree";
 import { activeClass, rowBaseClass, rowClass } from "./rows";
+import { SidebarCount } from "./SidebarCount";
 import {
   FoldAction,
   MenuAction,
@@ -201,14 +203,12 @@ function NavItem({
       search={{}}
       title={title}
       {...dropProps}
-      className={cx(rowClass, FOCUS, dropOver && DROP_OVER_CLASS)}
+      className={cx(rowClass, "pr-1", FOCUS, dropOver && DROP_OVER_CLASS)}
       activeProps={{ className: activeClass }}
     >
       {icon}
       <span className="min-w-0 flex-1 truncate">{children}</span>
-      {count !== undefined && count > 0 && (
-        <span className="text-[12.5px] text-ink-3 tabular-nums">{count}</span>
-      )}
+      <SidebarCount count={count} />
     </Link>
   );
 }
@@ -263,9 +263,7 @@ function TagRow({ tag, count }: { tag: Tag; count?: number }) {
       >
         <Hash size={14} className="shrink-0" />
         <span className="min-w-0 flex-1 truncate">{tag.name}</span>
-        {count !== undefined && count > 0 && (
-          <span className="text-[12.5px] text-ink-3 tabular-nums">{count}</span>
-        )}
+        <SidebarCount count={count} />
       </Link>
       <TagMenu
         tag={tag}
@@ -371,7 +369,7 @@ function NotesSection() {
         <FoldChevron open={open} />
         <NotebookPen size={17} className="shrink-0" />
         <span className="min-w-0 flex-1 truncate">Notes</span>
-        {count > 0 && <span className="text-[12.5px] text-ink-3 tabular-nums">{count}</span>}
+        <SidebarCount count={count} />
       </button>
       <IconButton
         label="New folder"
@@ -442,7 +440,7 @@ function BoardsSection() {
         <FoldChevron open={open} />
         <Presentation size={17} className="shrink-0" />
         <span className="min-w-0 flex-1 truncate">Boards</span>
-        {count > 0 && <span className="text-[12.5px] text-ink-3 tabular-nums">{count}</span>}
+        <SidebarCount count={count} />
       </button>
       <IconButton
         label="New board folder"
@@ -548,9 +546,7 @@ function Collapsible({
             <FoldChevron open={open} />
             {icon}
             <span className="flex-1 font-display tracking-wide clean:font-medium!">{title}</span>
-            {count !== undefined && count > 0 && (
-              <span className="text-[12.5px] text-ink-3 tabular-nums">{count}</span>
-            )}
+            <SidebarCount count={count} />
           </button>
           {onAdd && (
             <IconButton
@@ -632,7 +628,7 @@ function EpicFolder({
             >
               {project.name}
             </span>
-            {count > 0 && <span className="text-[12.5px] text-ink-3 tabular-nums">{count}</span>}
+            <SidebarCount count={count} />
           </button>
           <IconButton
             label={`New epic in ${project.name}`}
@@ -847,9 +843,7 @@ function ProjectRow({
         onRename={() => setRenaming(true)}
         onNewEpic={() => setAddingEpic(true)}
       />
-      <span className="w-5 text-right text-[12.5px] text-ink-3 tabular-nums">
-        {count > 0 ? count : ""}
-      </span>
+      <SidebarCount count={count} />
     </div>
   );
   if (!addingEpic) return row;
@@ -911,6 +905,7 @@ export function Sidebar({
     [statusList, projects, teamIds],
   );
 
+  const projectCounts = useSidebarLayout((s) => s.layout.projectCount);
   const counts = useMemo(() => {
     const all = Object.values(tasks);
     const open = (t: (typeof all)[number]) => isOpen(t, ctx);
@@ -920,7 +915,7 @@ export function Sidebar({
     for (const t of all) {
       // Agents' own tasks stay out of the user's counts (ADR 017).
       if (t.owner === "agent") continue;
-      if (t.project_id && open(t))
+      if (t.project_id && countsInProject(projectCounts, categoryOf(t, ctx)))
         perProject.set(t.project_id, (perProject.get(t.project_id) ?? 0) + 1);
       if (t.epic_id && ctx.statuses[t.status_id]?.category !== "cancelled") {
         const e = perEpic.get(t.epic_id) ?? { done: 0, total: 0 };
@@ -937,7 +932,7 @@ export function Sidebar({
       perEpic,
       perTag,
     };
-  }, [tasks, ctx]);
+  }, [tasks, ctx, projectCounts]);
 
   // Personal and team projects in their own sections (ADR 033).
   const [areas, teamAreas] = useMemo(() => {
