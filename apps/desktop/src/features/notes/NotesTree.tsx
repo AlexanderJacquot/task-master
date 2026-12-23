@@ -551,7 +551,6 @@ export function NotesTree({
     );
     return folderOptions(mine);
   }, [folders, teamIds, space]);
-  const empty = !tree.loose.length && !tree.folders.length;
 
   // Drag a note onto a folder (to its end), next to another note, or onto the top level.
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 5 } }));
@@ -634,11 +633,6 @@ export function NotesTree({
           </div>
         )}
       </ZoomDragOverlay>
-      {empty && !addingFolder && (
-        <p className="px-2.5 py-1 text-[12.5px] text-ink-3">
-          Markdown pages that can link your tasks. Use + to write one.
-        </p>
-      )}
       {addingFolder ? (
         <InlineInput
           initial=""

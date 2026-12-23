@@ -4,6 +4,10 @@ Running log for task-master. Read at the start of every session; update at the e
 
 ## Current milestone
 
+**No hint in an empty Notes section** (2026-12-23, branch `fix/notes-empty-hint`, off `main` at
+`85aa523`; task `01a2a031-da29`): the sidebar's Notes and Team notes no longer show "Markdown
+pages that can link your tasks..." when empty, as Boards already did. Desktop only.
+
 **Release 0.42.0** (2026-12-22, on `main`, tag `v0.42.0`; notes `docs/releases/0.42.0.md`):
 PRs #28 to #34 merged. **Schema 30** (migration `0030_project_statuses.sql`): update the sync
 server together with the desktops. The epics ADR became 054, since the Android app has 053.
