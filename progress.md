@@ -36,6 +36,37 @@ swipes from wheel events and `useSwipeNavigation` (`Layout`, macOS only) calls
 - Tests: `swipe.test.ts`, `useSwipeNavigation.test.tsx`. Checked with synthetic trackpad events
   in a debug build and, on the showcase in a WKWebView, on lists, a project board, the roadmap,
   a whiteboard and Lineage; clippy, `cargo test --workspace`, Biome, tsc, `pnpm test`.
+**Your own server and a team's at the same time** (2026-12-23, branch `feat/own-and-team-server`,
+on top of `feat/team-management`; task `01a2a040`, ADR 055 M1 to M3). No schema change, no server
+change. M4 (a team page on the phones) is not started: it comes in a later release.
+- **Engine** (`crates/client/src/engine.rs`): one `Engine` per connection, told its space by
+  `Host::space`. It now opens, closes and restarts the team space itself; the shells only supply
+  `open_team` and `close_team`. The phones run two engines on their one account, and
+  `SyncStatus` merges them for their screens.
+- **Desktop**: `AppState.sync` and `team_sync`; `config.team_sync` with its token in the keychain
+  (`team.token`); `AppConfig::split_accounts` gives a member's one account to both, once.
+  `sync_*` and `revoke_share_link` take a `space`, `SyncChanged` names it.
+- **Unsent team edits** are saved to `backups/team-unsent-<ms>.sqlite` with their attachments
+  before the copy goes (`Store::backup_unsent`), phones too. `SyncStatus.notice` says where.
+- **Found on the way**: `/info` names no member when no token is sent, so with the team's round on
+  its own, a locked keychain would have deleted the team's copy. A missing token, or a refusal
+  `/info` does not confirm, now keeps it. `sync_status` no longer waits on the network: the
+  app's first screen did.
+- `scripts/team-sim/run.sh own` runs a server of Carol's own.
+- Checked: fmt, clippy, `cargo test --workspace`, Biome, tsc, `pnpm test`. Tried in the sim apps:
+  the split on first start (tokens in the keychain); Carol joining by link while syncing with her
+  own server, with no space of hers made on the team's; the team's server stopped while Sync
+  went on; disconnecting with an unsent edit; Alice disconnecting her own tasks, then "Use your
+  team's server" and Merge.
+- Also tried: leaving a team whose server had one's own tasks too (both accounts and the team's
+  copy go, the tasks stay). Fixed after the last build of the sim apps, so checked by tests
+  only: the token field in Settings → Team when the sign-in is missing, a notice that outlives
+  "Disconnect from it", and some wording.
+- Not tried on screen: being removed and "Open the team here" (automated tests); a share link
+  with two servers (tests cover the merged list, not making one); signing in to a team with
+  OpenID and a server on another database version (no test for the team's connection).
+- The phone apps were not built; no exported type of `crates/mobile` changed.
+
 **Team management: roles and invites** (2026-12-23, branch `feat/team-management`, on top of
 `feat/capture-in-project`; task `01a24131`, ADR 048). **Schema 31** (migration
 `0031_member_role.sql`, `members.role`): update the sync server together with the desktops.

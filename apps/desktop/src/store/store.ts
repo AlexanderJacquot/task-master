@@ -551,7 +551,7 @@ export function createTaskStore(api: Api): TaskStore {
               })
             : Promise.resolve(null),
           api.sync
-            ? api.sync.status().then(
+            ? api.sync.status("team").then(
                 (s) => s.team ?? null,
                 () => null,
               )

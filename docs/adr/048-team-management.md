@@ -213,10 +213,8 @@ What changed on the way:
   the sidebar, board and list views, the team page and the capture pickers. The Lineage and
   Roadmap screens still let a viewer start a drag on a team row; the core refuses it, the
   row goes back and the reason shows.
-- **One server per device**, as before (ADR 055, accepted, will allow one's own server and a team's
-  together): someone whose app syncs with their own server
-  disconnects from it before pasting an invite. Settings → Team offers it and the `/join/` page
-  says so.
+- **One server per device** at first: someone with their own server had to disconnect from it
+  before pasting an invite. ADR 055 lifted this: the team has its own connection.
 - **Everything of the team is in Settings → Team**, not Settings → Sync: the invite link, the
   team server's address and sign-in, one's picture (ADR 047), this device, leaving. Settings →
   Sync is for a server of one's own, and points to Team when a team's server does the syncing.

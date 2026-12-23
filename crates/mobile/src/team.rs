@@ -1,6 +1,6 @@
 //! The team space on the phone (ADR 033, ADR 040): a second database beside the personal
-//! one, opened when the server says this phone's token belongs to a member, synced after
-//! each personal round, and closed (its copy deleted) when the membership ends.
+//! one, opened when the server says this phone's token belongs to a member, synced by its own
+//! engine (ADR 055), and closed (its copy deleted) when the membership ends.
 //!
 //! Every read and write goes through the core's [`Spaces`]: reads see both spaces as one,
 //! the way the desktop merges them, and a write lands in the space that owns its rows.
@@ -10,14 +10,12 @@ use std::ops::Deref;
 use std::path::PathBuf;
 use std::sync::Weak;
 
-use taskmaster_client::engine::{TeamRound, team_round};
-use taskmaster_client::{Client, Files};
 use taskmaster_core::{
     ATTACHMENTS_DIR, Changes, Command, Id, Member, Snapshot, Space, Spaces, SpacesHistory, Status,
-    Store, Task, TeamInfo, workflow_of,
+    Store, Task, TeamInfo, now_ms, workflow_of,
 };
 
-use crate::{AppError, AppResult, DATABASE, Inner, lock};
+use crate::{AppError, AppResult, BACKUPS, DATABASE, Inner, lock};
 
 /// The team space's folder inside the app's, holding its database and attachments.
 const TEAM_DIR: &str = "team";
@@ -174,39 +172,12 @@ impl Inner {
             .ok()
             .and_then(|bytes| serde_json::from_slice::<TeamInfo>(&bytes).ok())
             .filter(|t| t.me.is_some());
-        if let Some(info) = saved
-            && let Err(e) = self.open_team(info)
-        {
-            eprintln!("cannot open the team space: {e}");
-        }
-    }
-
-    /// Opens the team space when the server runs one this phone's token is a member of,
-    /// and closes it when it does not. Returns whether there is a team to sync.
-    pub(crate) fn follow_team(&self, info: Option<&TeamInfo>) -> Result<bool, String> {
-        let Some(info) = info.filter(|t| t.me.is_some()) else {
-            self.close_team();
-            return Ok(false);
-        };
-        let me = info.me.as_ref().map(|m| m.id.as_str());
-        let same_member = lock(&self.team)
-            .as_ref()
-            .is_some_and(|store| store.author() == me);
-        if same_member {
-            // The team may have been renamed: keep what the server says.
-            let known = lock(&self.team_info).replace(info.clone());
-            self.engine.set_team(Some(info.clone()));
-            if known.as_ref() != Some(info) {
-                // Their role too (ADR 048), for the next start offline.
-                self.save_team_info(info).map_err(|e| e.to_string())?;
+        if let Some(info) = saved {
+            match self.open_team(&info) {
+                Ok(()) => self.team_engine.set_team(Some(info)),
+                Err(e) => eprintln!("cannot open the team space: {e}"),
             }
-            return Ok(true);
         }
-        // Another member's token now: their copy is not this one's.
-        self.close_team();
-        self.open_team(info.clone())
-            .map_err(|e| format!("cannot open the team space: {e}"))?;
-        Ok(true)
     }
 
     /// Keeps what the server said of the team and this member, for a start offline.
@@ -219,28 +190,37 @@ impl Inner {
         std::fs::rename(&tmp, dir.join(TEAM_MEMBER)).map_err(|e| AppError::internal(e.to_string()))
     }
 
-    fn open_team(&self, info: TeamInfo) -> AppResult<()> {
+    /// Opens this phone's copy of the team space as the member `info` names; when it is
+    /// open already, only what the server says of them is kept.
+    pub(crate) fn open_team(&self, info: &TeamInfo) -> AppResult<()> {
         let Some(me) = info.me.clone() else {
             return Ok(());
         };
+        if lock(&self.team).is_some() {
+            // The team may have been renamed, their role changed (ADR 048).
+            let known = lock(&self.team_info).replace(info.clone());
+            if known.as_ref() != Some(info) {
+                self.save_team_info(info)?;
+            }
+            return Ok(());
+        }
         let dir = self.team_dir();
         std::fs::create_dir_all(&dir).map_err(|e| AppError::internal(e.to_string()))?;
         let mut store = Store::open(dir.join(DATABASE))?.with_files(dir.join(ATTACHMENTS_DIR));
-        self.save_team_info(&info)?;
+        self.save_team_info(info)?;
         store.set_author(Some(me.id));
         // Repairs are the personal space's job; the team space takes what the server has.
         store.set_repairs(false);
         let changes = store.subscribe();
         *lock(&self.team) = Some(store);
         *lock(&self.team_info) = Some(info.clone());
-        self.engine.set_team(Some(info));
         let weak: Weak<Inner> = self.this.clone();
         std::thread::Builder::new()
             .name("team-events".into())
             .spawn(move || {
                 for _changed in changes {
                     let Some(inner) = weak.upgrade() else { return };
-                    inner.engine.local_change();
+                    inner.team_engine.local_change();
                     if let Some(listener) = inner.listener() {
                         listener.data_changed();
                     }
@@ -254,18 +234,24 @@ impl Inner {
     }
 
     /// Closes the team space and deletes this phone's copy: the server keeps the team's
-    /// data, and joining again pulls it back. The undo history forgets its part.
-    pub(crate) fn close_team(&self) {
-        let closed = {
+    /// data, and joining again pulls it back. Edits it never got are first saved to
+    /// `backups/`, whose file is returned; when that fails, the space stays open. The undo
+    /// history forgets its part.
+    pub(crate) fn close_team(&self) -> AppResult<Option<String>> {
+        let (closed, kept) = {
             let mut history = lock(&self.history);
             let mut team = lock(&self.team);
+            let backup = self.backup_path("team-unsent");
+            let kept = match team.as_ref() {
+                Some(store) => store.backup_unsent(&backup)?,
+                None => false,
+            };
             history.forget_team();
-            team.take()
+            (team.take(), kept.then(|| backup.display().to_string()))
         };
         *lock(&self.team_info) = None;
-        self.engine.set_team(None);
         if closed.is_none() {
-            return;
+            return Ok(None);
         }
         drop(closed); // closes the database before its folder goes
         let dir = self.team_dir();
@@ -277,45 +263,14 @@ impl Inner {
         if let Some(listener) = self.listener() {
             listener.data_changed();
         }
+        Ok(kept)
     }
 
-    /// One round for the team space, after the personal one. A refused token (the member
-    /// was removed) closes the team space.
-    pub(crate) fn sync_team(&self, client: &Client) -> Result<(), String> {
-        let info = client.info().map_err(|e| e.to_string())?;
-        if !self.follow_team(info.team.as_ref())? {
-            return Ok(());
-        }
-        self.team_round(client)
-    }
-
-    /// The team space's ops alone, when its server announced new ones (ADR 043): what
-    /// [`Self::sync_team`] does once the team space is open, without asking the server
-    /// about the team first.
-    pub(crate) fn team_round(&self, client: &Client) -> Result<(), String> {
-        if lock(&self.team).is_none() {
-            return Ok(());
-        }
-        match team_round(client, &self.team, Files::OnDemand)? {
-            TeamRound::Done => Ok(()),
-            TeamRound::Left => {
-                self.close_team();
-                Ok(())
-            }
-            TeamRound::Demoted(info) => {
-                // Edits the server takes from no viewer (ADR 048) would stop every later
-                // round: start this copy over from the server's.
-                self.close_team();
-                self.open_team(info)
-                    .map_err(|e| format!("cannot open the team space: {e}"))?;
-                team_round(client, &self.team, Files::OnDemand)?;
-                Err(
-                    "team: you are now a viewer, so changes this phone had not sent yet were \
-                     left out"
-                        .into(),
-                )
-            }
-        }
+    /// A new file in `backups/`.
+    pub(crate) fn backup_path(&self, label: &str) -> PathBuf {
+        self.dir
+            .join(BACKUPS)
+            .join(format!("{label}-{}.sqlite", now_ms()))
     }
 
     /// The attachment folder of a space (the team's for team rows).
@@ -325,22 +280,5 @@ impl Inner {
         } else {
             lock(&self.store).files().ok().cloned()
         }
-    }
-
-    /// The team space's sync cursor, when one is open.
-    pub(crate) fn team_sync_cursor(&self) -> Option<i64> {
-        lock(&self.team)
-            .as_ref()
-            .map(|t| t.sync_cursor().unwrap_or(0))
-    }
-
-    /// Local team changes not on the server yet.
-    pub(crate) fn team_pending(&self) -> u32 {
-        lock(&self.team).as_ref().map_or(0, |store| {
-            store
-                .outbox(1000)
-                .map(|p| u32::try_from(p.ops.len()).unwrap_or(u32::MAX))
-                .unwrap_or(0)
-        })
     }
 }

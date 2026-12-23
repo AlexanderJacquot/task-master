@@ -56,7 +56,7 @@ pub struct CaptureOpened;
 struct AppState {
     /// The personal space: today's database.
     store: Mutex<Store>,
-    /// The team space, while the sync server runs one (ADR 033). Locked after `store`.
+    /// The team space, while this device is on a team (ADR 033). Locked after `store`.
     team: Mutex<Option<Store>>,
     /// Undo across both spaces. Locked before `store`.
     history: Mutex<SpacesHistory>,
@@ -72,7 +72,9 @@ struct AppState {
     backup: Mutex<BackupStatus>,
     calendar: calendar_sync::CalendarRuntime,
     jira: jira_sync::JiraRuntime,
+    /// The personal space's connection and the team's (ADR 055).
     sync: server_sync::SyncRuntime,
+    team_sync: server_sync::SyncRuntime,
     live: live::LiveRuntime,
 }
 
@@ -758,8 +760,8 @@ fn set_schedule(
             .save(&state.config_path)
             .map_err(|e| internal(format!("cannot save settings: {e}")))?;
     }
-    // Wakes the sync loop so it re-reads its interval.
-    state.sync.kick();
+    // Wakes the sync loops so they re-read their interval.
+    server_sync::kick(&state);
     config_view(&state)
 }
 
@@ -1193,7 +1195,7 @@ pub fn run() {
                 && matches!(event, tauri::WindowEvent::Focused(true))
                 && let Some(state) = window.app_handle().try_state::<AppState>()
             {
-                state.sync.kick();
+                server_sync::kick(&state);
                 state.calendar.kick();
             }
         })
@@ -1240,6 +1242,7 @@ pub fn run() {
             let (calendar, kicks) = calendar_sync::CalendarRuntime::new();
             let (jira, jira_kicks) = jira_sync::JiraRuntime::new();
             let (sync, sync_kicks) = server_sync::SyncRuntime::new();
+            let (team_sync, team_kicks) = server_sync::SyncRuntime::new();
             std::thread::Builder::new()
                 .name("store-events".into())
                 .spawn(move || {
@@ -1273,6 +1276,7 @@ pub fn run() {
                 calendar,
                 jira,
                 sync,
+                team_sync,
                 live: live::LiveRuntime::default(),
             });
 
@@ -1310,19 +1314,21 @@ pub fn run() {
                     }
                 })?;
 
-            // Server sync (ADR 015): idle until a server is joined in settings.
-            let handle = app.handle().clone();
-            std::thread::Builder::new()
-                .name("server-sync".into())
-                .spawn(move || server_sync::run(handle, sync_kicks))?;
-            let handle = app.handle().clone();
-            std::thread::Builder::new()
-                .name("server-events".into())
-                .spawn(move || server_sync::watch(handle))?;
-            let handle = app.handle().clone();
-            std::thread::Builder::new()
-                .name("team-events-stream".into())
-                .spawn(move || server_sync::watch_team(handle))?;
+            // Server sync (ADR 015, ADR 055), one connection per space: each idle until it
+            // is set up in settings.
+            for (space, kicks, round, stream) in [
+                (Space::Personal, sync_kicks, "server-sync", "server-events"),
+                (Space::Team, team_kicks, "team-sync", "team-events-stream"),
+            ] {
+                let handle = app.handle().clone();
+                std::thread::Builder::new()
+                    .name(round.into())
+                    .spawn(move || server_sync::run(handle, space, kicks))?;
+                let handle = app.handle().clone();
+                std::thread::Builder::new()
+                    .name(stream.into())
+                    .spawn(move || server_sync::watch(handle, space))?;
+            }
 
             // Calendar sync (ADR 014): idle until a Google account is connected.
             let handle = app.handle().clone();

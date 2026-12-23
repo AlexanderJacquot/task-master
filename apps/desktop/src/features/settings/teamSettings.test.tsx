@@ -98,7 +98,7 @@ const NOWHERE: SyncStatus = {
   clock_warning: false,
   pending: 0,
 };
-/** Signed in to the team's server with an invite, not syncing yet. */
+/** Signed in to the team's server with an invite: its first round is about to start. */
 const INVITED: SyncStatus = {
   ...NOWHERE,
   configured: true,
@@ -106,27 +106,28 @@ const INVITED: SyncStatus = {
   device_name: "Laptop",
   auth: "token",
   signed_in: true,
-  server_empty: true,
+  joined: true,
   server_team: "Platform",
 };
 
 interface Setup {
-  /** The connection before anything is done. */
+  /** The team's connection before anything is done. */
   start?: SyncStatus;
+  /** The one of their own tasks; none by default. */
+  own?: Partial<SyncStatus>;
   tab?: "team" | "sync";
   team?: Partial<TeamAdminApi>;
   /** Bob's role. */
   bob?: MemberRole;
 }
 
-async function renderAs(role: MemberRole | null, { start, tab, team: more, bob }: Setup = {}) {
+async function renderAs(role: MemberRole | null, { start, own, tab, team: more, bob }: Setup = {}) {
   const { api: fake, calls } = fakeTeam();
   const team = { ...fake, ...more };
   let status: SyncStatus = start ?? {
     ...NOWHERE,
     ...(role && {
       ...INVITED,
-      joined: true,
       last_sync_at: NOW,
       team: { name: "Platform", me: { id: "a", name: "Ada", role } },
     }),
@@ -157,23 +158,18 @@ async function renderAs(role: MemberRole | null, { start, tab, team: more, bob }
     parseCapture: async (text: string) => fakeParse(text),
     onChanged: async () => () => {},
     sync: {
-      status: async () => status,
-      connect: async (url: string) => {
-        calls.push(`connect ${url}`);
-        status = { ...INVITED, url, signed_in: false, server_empty: null };
+      status: async (space: string) => (space === "team" ? status : { ...NOWHERE, ...own }),
+      connect: async (space: string, url: string) => {
+        calls.push(`connect ${space} ${url}`);
+        status = { ...INVITED, url, signed_in: false, joined: false };
         return status;
       },
-      join: async (mode: string) => {
-        calls.push(`join ${mode}`);
-        status = { ...INVITED, joined: true };
-        return status;
-      },
-      disconnect: async () => {
-        calls.push("disconnect");
+      disconnect: async (space: string) => {
+        calls.push(`disconnect ${space}`);
         status = NOWHERE;
         return status;
       },
-      shareLinks: async () => [],
+      shareLinks: async () => ({ links: [], errors: [] }),
       setMemberPicture: async () => person("a", "Ada", role ?? "member"),
       onChanged: async () => () => {},
       team,
@@ -252,9 +248,10 @@ describe("team settings", () => {
     expect(link.value).toContain("/join/#tmi_dev");
   });
 
-  it("joins with an invite link in one go when the server holds nothing of theirs", async () => {
+  it("joins with an invite link in one go, whatever their own tasks sync with", async () => {
     const joins: string[] = [];
     const calls = await renderAs(null, {
+      own: { configured: true, url: "https://home.example", joined: true, last_sync_at: NOW },
       team: {
         previewInvite: async (link) => {
           if (!link.includes("#tmi_")) throw new Error("this is not an invite link");
@@ -289,21 +286,13 @@ describe("team settings", () => {
     expect(form.textContent).toContain("Ada invites you to Platform as Cy");
     expect(form.textContent).toContain("reads everything and comments");
     expect(form.textContent).toContain("you stay until you leave");
-    expect(form.textContent).toContain("in a space the team does not see");
+    expect(form.textContent).toContain("none of them go to the team or its server");
     expect(joins).toEqual([]);
     fireEvent.change(screen.getByLabelText("This device"), { target: { value: "Cy's Mac" } });
     fireEvent.click(screen.getByRole("button", { name: "Join" }));
     expect(await screen.findByText(/first sync starts/)).toBeTruthy();
     expect(joins).toEqual([`${link} Cy's Mac`]);
-    expect(calls).toEqual(["join merge"]);
-  });
-
-  it("asks how to start when the server has tasks of theirs already", async () => {
-    const calls = await renderAs(null, { start: { ...INVITED, server_empty: false } });
-    expect(await screen.findByText(/already has tasks of yours/)).toBeTruthy();
     expect(calls).toEqual([]);
-    fireEvent.click(screen.getByRole("button", { name: /^Merge/ }));
-    await waitFor(() => expect(calls).toEqual(["join merge"]));
   });
 
   it("takes the team server's address, then a token", async () => {
@@ -313,20 +302,39 @@ describe("team settings", () => {
     fireEvent.click(screen.getByRole("button", { name: "Connect" }));
     expect(await screen.findByLabelText("Token")).toBeTruthy();
     expect(screen.getByText("Platform")).toBeTruthy();
-    expect(calls).toEqual(["connect https://t.example"]);
+    expect(calls).toEqual(["connect team https://t.example"]);
   });
 
-  it("frees an app that syncs with its own server, so the invite can be pasted", async () => {
-    const start = { ...INVITED, url: "https://mine.example", joined: true, last_sync_at: NOW };
-    const calls = await renderAs(null, { start: { ...start, server_team: undefined } });
-    expect(await screen.findByText(/one server at a time/)).toBeTruthy();
+  it("says when this device is off the team, and where unsent changes were kept", async () => {
+    const notice = "You are no longer on the team: a copy is in /data/backups/team-unsent-1.sqlite";
+    const calls = await renderAs(null, {
+      start: { ...INVITED, last_sync_at: NOW, last_error: notice, notice },
+    });
+    expect(await screen.findByText(/you left it or were removed/)).toBeTruthy();
+    expect(screen.getAllByText(/team-unsent-1/)).toHaveLength(1);
     fireEvent.click(screen.getByRole("button", { name: "Disconnect from it" }));
     expect(await screen.findByLabelText("Invite link")).toBeTruthy();
-    expect(calls).toEqual(["disconnect"]);
+    expect(calls).toEqual(["disconnect team"]);
+  });
+
+  it("lets this device sign in again when its token is gone", async () => {
+    const team = { name: "Platform", me: { id: "a", name: "Ada", role: "member" as const } };
+    await renderAs("member", { start: { ...INVITED, signed_in: false, team } });
+    expect(await screen.findByLabelText("Token")).toBeTruthy();
     cleanup();
-    // Removed from the team since: said as such.
-    await renderAs(null, { start });
-    expect(await screen.findByText(/you left it, were removed/)).toBeTruthy();
+    await renderAs("member");
+    expect(screen.queryByLabelText("Token")).toBeNull();
+  });
+
+  it("warns before leaving when their own tasks sync with the same server", async () => {
+    const own = { configured: true, url: "https://t.example", joined: true };
+    await renderAs("member", { bob: "admin", own });
+    fireEvent.click(await screen.findByRole("button", { name: "Leave the team…" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("will no longer");
+    cleanup();
+    await renderAs("member", { bob: "admin", own: { ...own, url: "https://home.example" } });
+    fireEvent.click(await screen.findByRole("button", { name: "Leave the team…" }));
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 
   it("lets anyone leave, after asking, and shows their picture", async () => {
@@ -357,13 +365,11 @@ describe("team settings", () => {
   });
 
   it("leaves the team's address and picture out of Settings → Sync", async () => {
-    await renderAs("member", { tab: "sync" });
-    expect(await screen.findByText(/syncs through your team's server/)).toBeTruthy();
+    const own = { configured: true, url: "https://home.example", auth: "token" as const };
+    await renderAs("member", { tab: "sync", own: { ...own, signed_in: true, joined: true } });
+    expect(await screen.findByText("https://home.example")).toBeTruthy();
     expect(screen.queryByText("https://t.example")).toBeNull();
     expect(screen.queryByRole("button", { name: /picture/ })).toBeNull();
-    expect(screen.queryByRole("button", { name: /Disconnect/ })).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Open Team" }));
-    expect(await screen.findByRole("heading", { name: "Platform" })).toBeTruthy();
-    expect(screen.getByText("https://t.example")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Disconnect" })).toBeTruthy();
   });
 });

@@ -265,20 +265,26 @@ impl FileStore {
     /// Copies the files `target` lacks into it (a backup or export folder). Returns how
     /// many were copied.
     pub fn copy_missing_to(&self, target: impl AsRef<Path>) -> Result<u32> {
-        let target = target.as_ref();
         let mut copied = 0;
         for hash in self.hashes()? {
-            let dest = target.join(&hash);
-            if dest.is_file() {
-                continue;
-            }
-            std::fs::create_dir_all(target)?;
-            let tmp = target.join(format!(".incoming-{hash}"));
-            std::fs::copy(self.dir.join(&hash), &tmp)?;
-            std::fs::rename(&tmp, &dest)?;
-            copied += 1;
+            copied += u32::from(self.copy_to(&hash, &target)?);
         }
         Ok(copied)
+    }
+
+    /// Copies one file into the folder `target`. False when it is there already.
+    pub fn copy_to(&self, hash: &str, target: impl AsRef<Path>) -> Result<bool> {
+        let source = self.path(hash)?;
+        let target = target.as_ref();
+        let dest = target.join(hash);
+        if dest.is_file() {
+            return Ok(false);
+        }
+        std::fs::create_dir_all(target)?;
+        let tmp = target.join(format!(".incoming-{hash}"));
+        std::fs::copy(source, &tmp)?;
+        std::fs::rename(&tmp, &dest)?;
+        Ok(true)
     }
 
     /// Takes in the files of another store folder (an export), checking each one's

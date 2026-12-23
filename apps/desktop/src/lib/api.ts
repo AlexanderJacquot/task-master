@@ -40,7 +40,7 @@ import type {
   Notice,
   PlanUsage,
   ProjectFolder,
-  ShareLink,
+  ShareLinks,
   Snapshot,
   Space,
   StoredUpload,
@@ -220,26 +220,36 @@ export const tauriAgents: AgentsApi = {
   onActivity: (handler) => events.agentActivity.listen((event) => handler(event.payload)),
 };
 
-/** Sync with a task-master server: connect, sign in, join, status. */
+/**
+ * Sync with task-master servers: connect, sign in, join, status. There are two connections
+ * (ADR 055), told apart by the space they sync: one's own tasks, and the team's.
+ */
 export interface SyncApi {
-  status(): Promise<SyncStatus>;
-  /** Reads the server's `/info` and saves its address. */
-  connect(url: string): Promise<SyncStatus>;
+  /** As this device knows it, without waiting for the server: `onChanged` tells more. */
+  status(space: Space): Promise<SyncStatus>;
+  /**
+   * Reads the server's `/info` and saves its address. Signed in at once where the other
+   * connection already is.
+   */
+  connect(space: Space, url: string): Promise<SyncStatus>;
   /** Saves (after checking) a token made on the server. */
-  setToken(token: string): Promise<SyncStatus>;
+  setToken(space: Space, token: string): Promise<SyncStatus>;
   /** Signs in with the server's OpenID provider in the browser (up to 5 minutes). */
-  signIn(): Promise<SyncStatus>;
-  /** Starts syncing: merge this device's data with the server's, or replace it. */
+  signIn(space: Space): Promise<SyncStatus>;
+  /**
+   * Starts syncing one's own tasks: merge this device's data with the server's, or replace
+   * it. A team has nothing to choose: it syncs once signed in.
+   */
   join(mode: JoinMode): Promise<SyncStatus>;
-  syncNow(): Promise<SyncStatus>;
-  disconnect(): Promise<SyncStatus>;
-  /** Called when a round starts and ends, and when the account changes. */
-  onChanged(handler: (status: SyncStatus) => void): Promise<() => void>;
-  /** Board share links on the server (ADR 046): of one board, or of every board. */
-  shareLinks(boardId: string | null): Promise<ShareLink[]>;
+  syncNow(space: Space): Promise<SyncStatus>;
+  disconnect(space: Space): Promise<SyncStatus>;
+  /** Called when a round starts and ends, and when an account changes. */
+  onChanged(handler: (space: Space, status: SyncStatus) => void): Promise<() => void>;
+  /** Board share links (ADR 046): of one board, or of every board on both servers. */
+  shareLinks(boardId: string | null): Promise<ShareLinks>;
   /** Makes a link; its token and URL come back this once. */
   createShareLink(link: NewShareLink): Promise<IssuedShareLink>;
-  revokeShareLink(id: string): Promise<null>;
+  revokeShareLink(space: Space, id: string): Promise<null>;
   /**
    * Sets the signed-in member's picture (ADR 047): the image's bytes, or `null` to remove
    * it. The server writes the member; the team round that follows brings it here.
@@ -253,9 +263,12 @@ export interface SyncApi {
 export interface TeamAdminApi {
   /** What an invite link offers; uses nothing up. */
   previewInvite(link: string): Promise<InviteOffer>;
-  /** Joins with it: this device is signed in, and starts syncing as after `setToken`. */
+  /** Joins with it: this device is signed in and the team's space syncs. */
   joinTeam(link: string, deviceName: string): Promise<SyncStatus>;
-  /** Leaves the team on every device of this person, and stops syncing this one. */
+  /**
+   * Leaves the team on every device of this person. One's own tasks stop syncing too when
+   * they used the same server.
+   */
   leaveTeam(): Promise<SyncStatus>;
   /** A link that signs in another device of this person, once, within the hour. */
   inviteOwnDevice(): Promise<IssuedTeamInvite>;
@@ -272,17 +285,18 @@ export interface TeamAdminApi {
 }
 
 export const tauriSync: SyncApi = {
-  status: () => commands.syncStatus(),
-  connect: (url) => unwrap(commands.syncConnect(url)),
-  setToken: (token) => unwrap(commands.syncSetToken(token)),
-  signIn: () => unwrap(commands.syncSignIn()),
+  status: (space) => commands.syncStatus(space),
+  connect: (space, url) => unwrap(commands.syncConnect(space, url)),
+  setToken: (space, token) => unwrap(commands.syncSetToken(space, token)),
+  signIn: (space) => unwrap(commands.syncSignIn(space)),
   join: (mode) => unwrap(commands.syncJoin(mode)),
-  syncNow: () => commands.syncNow(),
-  disconnect: () => unwrap(commands.syncDisconnect()),
-  onChanged: (handler) => events.syncChanged.listen((event) => handler(event.payload)),
+  syncNow: (space) => commands.syncNow(space),
+  disconnect: (space) => unwrap(commands.syncDisconnect(space)),
+  onChanged: (handler) =>
+    events.syncChanged.listen(({ payload }) => handler(payload.space, payload.status)),
   shareLinks: (boardId) => unwrap(commands.shareLinks(boardId)),
   createShareLink: (link) => unwrap(commands.createShareLink(link)),
-  revokeShareLink: (id) => unwrap(commands.revokeShareLink(id)),
+  revokeShareLink: (space, id) => unwrap(commands.revokeShareLink(space, id)),
   setMemberPicture: (bytes) => unwrap(commands.setMemberPicture(bytes ? Array.from(bytes) : null)),
   team: {
     previewInvite: (link) => unwrap(commands.previewInvite(link)),

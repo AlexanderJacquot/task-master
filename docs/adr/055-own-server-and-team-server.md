@@ -1,6 +1,8 @@
 # ADR 055: Your own server and a team's at the same time
 
-Status: accepted (2026-12-23), not built yet. Changes ADR 033 ("the desktop follows its server", "work and
+Status: accepted (2026-12-23); M1 to M3 (the desktop) built on branch
+`feat/own-and-team-server`, M4 (the phones) not yet. "As built" at the end says where the build
+differs. Changes ADR 033 ("the desktop follows its server", "work and
 personal run on separate machines") and lifts "one server per device" of ADR 048. Extends
 ADR 015.
 
@@ -184,3 +186,25 @@ Asked as open questions; the user took each default (2026-12-23).
 3. **M3 Desktop**: the two settings pages, joining without disconnecting, "Use your team's
    server", moving home. `scripts/team-sim` gains a second, personal server for Carol.
 4. **M4 Phones**: a team page with its own sign-in, on both (docs/phone-features.md).
+
+## As built (M1 to M3)
+
+- **What closes the team space is the server's word only.** `/info` names no member when the
+  request has no token, so a device whose token is missing (a locked keychain) reports that and
+  keeps its copy; before, the personal round failing first hid this. A 401 or 403 on a team
+  route closes it only when `/info` agrees: a proxy in front of the server can answer the same.
+- **`after_round` became `synced`**, called after a round of its own space: the phone refreshes
+  its calendar there, and the desktop finishes the split of the accounts. The team's side of a
+  round (open, close, start over for a new viewer) moved from the two shells into the engine.
+- **`SyncStatus.notice`** (new) keeps where unsent team edits were saved, past the next round.
+  The backup is `backups/team-unsent-<ms>.sqlite`, with the files those edits attached. When it
+  cannot be written, the copy stays.
+- **`sync_status` answers without the network** and lets `SyncChanged` tell what the server says:
+  the app's first screen waits for it, and a team server that is down must not hold it up.
+- **No token is typed twice**: connecting to the address the other connection uses takes its
+  token ("Use your team's server", and "Open the team here" the other way round).
+- **`share_links` returns** the links with the connection that reaches each, and which servers
+  did not answer.
+- **Leaving** drops the personal connection when it has the same token, or when the server
+  refuses its other one.
+- **Phones** run two engines on their one account; `team-account.json` comes with M4.

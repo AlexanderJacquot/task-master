@@ -947,6 +947,7 @@ fn calendar_handoff_waits_for_the_active_google_round() {
 // ---------------------------------------------------------------------------------------
 // The sync engine shared by the desktop and the phone (taskmaster_client::engine)
 
+use taskmaster_client::Replica;
 use taskmaster_client::engine::{Engine, Host, JoinMode, SyncAccount, SyncStatus};
 
 /// A shell reduced to what the engine asks of it.
@@ -971,7 +972,7 @@ impl TestHost {
 }
 
 impl Host for TestHost {
-    fn store(&self) -> &Mutex<Store> {
+    fn store(&self) -> &dyn Replica {
         &self.store
     }
     fn account(&self) -> Option<SyncAccount> {

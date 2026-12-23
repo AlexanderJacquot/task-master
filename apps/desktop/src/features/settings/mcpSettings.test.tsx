@@ -15,7 +15,9 @@ const MAC = "/Applications/Task Master.app/Contents/MacOS/task-master-mcp";
 
 function show(agents: ReturnType<typeof fakeAgents>, syncUrl?: string) {
   const sync = syncUrl
-    ? ({ status: async () => ({ configured: true, url: syncUrl }) as SyncStatus } as SyncApi)
+    ? ({
+        status: async () => ({ configured: true, url: syncUrl }) as SyncStatus,
+      } as unknown as SyncApi)
     : undefined;
   const api = { agents: agents.api, sync } as Api;
   render(

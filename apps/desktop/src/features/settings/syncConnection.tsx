@@ -1,12 +1,12 @@
-// How this app connects to its sync server, shared by Settings → Sync (your own server) and
-// Settings → Team (a team's, ADR 048): the status with what changes it, and the steps both
-// show. The app syncs with one server at a time, so one of the two pages has the connection.
+// A connection of this app to a sync server, shared by Settings → Sync (one's own tasks) and
+// Settings → Team (the team's space, ADR 055): the status with what changes it, and the steps
+// both show. The two are apart: each page has its own, and either may be missing.
 
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { Button, cx, INPUT } from "../../components/ui";
 import type { SyncApi } from "../../lib/api";
 import { formatAgo } from "../../lib/dates";
-import type { JoinMode, SyncStatus } from "../../lib/types";
+import type { JoinMode, Space, SyncStatus } from "../../lib/types";
 
 export function message(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
@@ -14,6 +14,8 @@ export function message(err: unknown): string {
 
 export interface Connection {
   api: SyncApi;
+  /** The space it syncs. */
+  space: Space;
   status: SyncStatus | null;
   setStatus(status: SyncStatus): void;
   /** What is running, by its label. */
@@ -22,8 +24,8 @@ export interface Connection {
   run(label: string, work: () => Promise<SyncStatus>): Promise<void>;
 }
 
-/** The connection as it is and changes; null where the app does not sync at all. */
-export function useConnection(api: SyncApi | undefined): Connection | null {
+/** A space's connection as it is and changes; null where the app does not sync at all. */
+export function useConnection(api: SyncApi | undefined, space: Space): Connection | null {
   const [status, setStatus] = useState<SyncStatus | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -33,16 +35,16 @@ export function useConnection(api: SyncApi | undefined): Connection | null {
   useEffect(() => {
     if (!api) return;
     let live = true;
-    api.status().then(
+    api.status(space).then(
       (s) => live && setStatus(s),
       (e) => live && setError(message(e)),
     );
-    const off = api.onChanged((s) => live && setStatus(s));
+    const off = api.onChanged((of, s) => live && of === space && setStatus(s));
     return () => {
       live = false;
       void off.then((stop) => stop());
     };
-  }, [api]);
+  }, [api, space]);
 
   if (!api) return null;
   const run = async (label: string, work: () => Promise<SyncStatus>) => {
@@ -59,26 +61,16 @@ export function useConnection(api: SyncApi | undefined): Connection | null {
       if (current()) setBusy(null);
     }
   };
-  return { api, status, setStatus, busy, error, run };
+  return { api, space, status, setStatus, busy, error, run };
 }
 
-/**
- * Whether the server is a team's and this device is on it or on its way in: Settings → Team
- * then has the connection. A device that synced and is no member (removed, or signed in with
- * a token of the server's own) is not.
- */
-export function throughTeam(status: SyncStatus | null): boolean {
-  if (!status?.configured) return false;
-  if (status.team?.me) return true;
-  return !!status.server_team && !(status.joined && status.last_sync_at);
-}
-
+/** Whether signing in comes next; not before the server said what it asks for. */
 export function needsCredentials(status: SyncStatus): boolean {
-  return status.auth !== "none" && !status.signed_in;
+  return status.auth !== null && status.auth !== "none" && !status.signed_in;
 }
 
 export function ServerAddress({
-  connection: { api, busy, run },
+  connection: { api, space, busy, run },
   label,
 }: {
   connection: Connection;
@@ -90,7 +82,7 @@ export function ServerAddress({
       className="flex items-center gap-2"
       onSubmit={(e) => {
         e.preventDefault();
-        void run("connect", () => api.connect(url));
+        void run("connect", () => api.connect(space, url));
       }}
     >
       <label className="flex items-center gap-2 text-xs">
@@ -111,14 +103,14 @@ export function ServerAddress({
 
 /** Signing in to the saved server: in the browser when it can, or with a token. */
 export function Credentials({
-  connection: { api, status, busy, run },
+  connection: { api, space, status, busy, run },
   hint,
 }: {
   connection: Connection;
   hint: ReactNode;
 }) {
   const [token, setToken] = useState("");
-  const signIn = () => void run("sign-in", () => api.signIn());
+  const signIn = () => void run("sign-in", () => api.signIn(space));
   const oidc = status?.auth === "oidc";
   return (
     <>
@@ -143,7 +135,7 @@ export function Credentials({
         className="flex items-center gap-2"
         onSubmit={(e) => {
           e.preventDefault();
-          void run("token", () => api.setToken(token)).then(() => setToken(""));
+          void run("token", () => api.setToken(space, token)).then(() => setToken(""));
         }}
       >
         <label className="flex items-center gap-2 text-xs">
@@ -165,13 +157,13 @@ export function Credentials({
   );
 }
 
-/** Signed in: how this device's tasks and the server's come together. */
+/** Signed in: how this device's own tasks and the server's come together. */
 export function StartSyncing({
   connection: { api, status, busy, run },
   team,
 }: {
   connection: Connection;
-  /** The team it goes through: the server then holds this person's own space, not "tasks". */
+  /** The server is this team's: it then holds a space of this person's, not "tasks". */
   team?: string;
 }) {
   const [confirmReplace, setConfirmReplace] = useState(false);
@@ -181,8 +173,8 @@ export function StartSyncing({
   };
   const lead = team && (
     <p className="text-sm text-ink-2">
-      You are in <span className="text-ink">{team}</span>. Your own tasks sync with this server too,
-      in a space the team does not see.
+      This is the server of <span className="text-ink">{team}</span>. Your own tasks go in a space
+      there that the team does not see, but whoever runs the server can read them.
     </p>
   );
   if (status?.server_empty) {
@@ -261,7 +253,7 @@ export function SyncState({ status }: { status: SyncStatus }) {
           </span>
         )}
       </p>
-      {status.last_error && (
+      {status.last_error && status.last_error !== status.notice && (
         <p role="alert" className="text-sm text-danger">
           Last sync failed: {status.last_error}
         </p>
@@ -276,17 +268,21 @@ export function SyncState({ status }: { status: SyncStatus }) {
   );
 }
 
-export function SyncNow({ connection: { api, status, busy, run } }: { connection: Connection }) {
+export function SyncNow({
+  connection: { api, space, status, busy, run },
+}: {
+  connection: Connection;
+}) {
   const syncing = busy === "sync" || !!status?.syncing;
   return (
-    <Button size="sm" busy={syncing} onClick={() => void run("sync", () => api.syncNow())}>
+    <Button size="sm" busy={syncing} onClick={() => void run("sync", () => api.syncNow(space))}>
       {syncing ? "Syncing…" : "Sync now"}
     </Button>
   );
 }
 
 export function Disconnect({
-  connection: { api, busy, run },
+  connection: { api, space, busy, run },
   label,
 }: {
   connection: Connection;
@@ -297,25 +293,29 @@ export function Disconnect({
       size="sm"
       variant="ghost"
       disabled={!!busy}
-      onClick={() => void run("disconnect", () => api.disconnect())}
+      onClick={() => void run("disconnect", () => api.disconnect(space))}
     >
       {label}
     </Button>
   );
 }
 
-/** What went wrong, or that the server is being asked. */
-export function Outcome({ connection: { busy, error } }: { connection: Connection }) {
+/** What went wrong or is worth knowing, or that the server is being asked. */
+export function Outcome({ connection: { status, busy, error } }: { connection: Connection }) {
+  // Once syncing, `SyncState` tells how that goes.
+  const failed = error ?? (status?.configured && !status.joined ? status.last_error : null);
+  const asking = !!status?.configured && !status.joined && status.auth === null;
   return (
     <>
-      {busy === "connect" && (
+      {(busy === "connect" || (asking && !failed)) && (
         <p role="status" className="text-xs text-ink-3">
           Contacting the server…
         </p>
       )}
-      {error && (
+      {status?.notice && <p className="max-w-xl text-sm break-words text-high">{status.notice}</p>}
+      {failed && (
         <p role="alert" className="text-sm text-danger">
-          {error}
+          {failed}
         </p>
       )}
     </>

@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { NewShareLink_Deserialize as NewShareLink } from "../../bindings";
 import type { Api, SyncApi } from "../../lib/api";
-import type { ShareLink, SyncStatus } from "../../lib/types";
+import type { ShareLink, Space, SyncStatus } from "../../lib/types";
 import { StoreProvider } from "../../store/context";
 import { createTaskStore } from "../../store/store";
 import { fakeParse, snapshot } from "../../test/fixtures";
@@ -36,12 +36,13 @@ function status(joined: boolean): SyncStatus {
   };
 }
 
-function renderDialog(joined: boolean) {
+/** `on`: the space the board is in. The other space's connection is the opposite. */
+function renderDialog(joined: boolean, on: Space = "personal") {
   const notUsed = async (): Promise<never> => {
     throw new Error("not used");
   };
   const sync: SyncApi = {
-    status: async () => status(joined),
+    status: async (space) => status(space === on ? joined : !joined),
     connect: notUsed,
     setToken: notUsed,
     signIn: notUsed,
@@ -51,7 +52,8 @@ function renderDialog(joined: boolean) {
     onChanged: async () => () => {},
     shareLinks: async (boardId) => {
       calls.push(`links ${boardId}`);
-      return links.filter((l) => l.board_id === boardId);
+      const mine = links.filter((l) => l.board_id === boardId);
+      return { links: mine.map((link) => ({ space: on, link })), errors: [] };
     },
     createShareLink: async (link) => {
       sent.push(link);
@@ -68,8 +70,8 @@ function renderDialog(joined: boolean) {
       links = [row, ...links];
       return { link: row, token: `tms_${n}`, url: `https://tasks.example.org/b/#tms_${n}` };
     },
-    revokeShareLink: async (id) => {
-      calls.push(`revoke ${id}`);
+    revokeShareLink: async (space, id) => {
+      calls.push(`revoke ${space} ${id}`);
       links = links.filter((l) => l.id !== id);
       return null;
     },
@@ -86,8 +88,10 @@ function renderDialog(joined: boolean) {
     sync,
   };
   const onClose = vi.fn();
+  const store = createTaskStore(api);
+  if (on === "team") store.setState({ teamIds: { b1: true } });
   render(
-    <StoreProvider store={createTaskStore(api)} api={api}>
+    <StoreProvider store={store} api={api}>
       <ShareLinkDialog boardId="b1" title="Plan" onClose={onClose} />
     </StoreProvider>,
   );
@@ -121,6 +125,19 @@ describe("share by link", () => {
     expect(await screen.findByText(/expires in 24 h/)).toBeTruthy();
   });
 
+  it("uses the team's server for a team board, whatever one's own tasks do", async () => {
+    renderDialog(true, "team");
+    expect(await screen.findByText("None yet.")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Make link" }));
+    await screen.findByText(/expires in/);
+    fireEvent.click(screen.getByRole("button", { name: "Revoke…" }));
+    fireEvent.click(screen.getByRole("button", { name: "Revoke" }));
+    await waitFor(() => expect(calls).toContain("revoke team l1"));
+    cleanup();
+    renderDialog(false, "team");
+    expect(await screen.findByText(/made on the team's server/)).toBeTruthy();
+  });
+
   it("revokes one of the board's links after asking", async () => {
     links = [
       {
@@ -138,7 +155,7 @@ describe("share by link", () => {
     fireEvent.click(screen.getByRole("button", { name: "Revoke…" }));
     fireEvent.click(screen.getByRole("button", { name: "Revoke" }));
     expect(await screen.findByText("None yet.")).toBeTruthy();
-    expect(calls).toContain("revoke old");
+    expect(calls).toContain("revoke personal old");
   });
 
   it("asks to connect a sync server first", async () => {
