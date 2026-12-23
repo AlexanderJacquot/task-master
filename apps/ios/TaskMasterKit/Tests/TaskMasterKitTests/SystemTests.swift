@@ -119,7 +119,9 @@ private func item(
 @Test func aBackgroundRoundWithoutAServerJustSaves() async throws {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent("tm-bg-\(UUID())")
     let session = try Session(directory: directory, deviceName: "Test phone")
-    let status = await session.refreshInBackground()
-    #expect(!status.joined)
-    #expect(status.lastError == nil)
+    await session.refreshInBackground()
+    for space in [SyncSpace.personal, .team] {
+        let status = session.core.syncStatus(space: space)
+        #expect(!status.joined && status.lastError == nil)
+    }
 }

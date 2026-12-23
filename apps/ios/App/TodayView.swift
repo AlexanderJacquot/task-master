@@ -5,13 +5,13 @@ import TaskMasterKit
 /// is overdue, then what was picked for or falls due today, done ones last.
 struct TodayView: View {
     let session: Session
-    let sync: SyncModel
+    let sync: SyncHub
     let showSync: () -> Void
     let openPlan: () -> Void
     @State private var list: TaskListModel
     @State private var plan: DayPlanModel
 
-    init(session: Session, sync: SyncModel, showSync: @escaping () -> Void, openPlan: @escaping () -> Void) {
+    init(session: Session, sync: SyncHub, showSync: @escaping () -> Void, openPlan: @escaping () -> Void) {
         self.session = session
         self.sync = sync
         self.showSync = showSync
@@ -76,7 +76,7 @@ struct TodayView: View {
             }
         }
         .refreshable {
-            await sync.syncNow()
+            await sync.syncAll()
             await plan.refreshCalendar()
         }
         .task { await plan.refreshCalendar() }
@@ -154,9 +154,9 @@ struct NowCard: View {
     }
 }
 
-/// How sync is doing, in the toolbar; opens the sync screen.
+/// How sync is doing, one's own and the team's, in the toolbar; opens the sync screen.
 struct SyncButton: View {
-    let sync: SyncModel
+    let sync: SyncHub
     let action: () -> Void
 
     var body: some View {
@@ -168,15 +168,21 @@ struct SyncButton: View {
     }
 
     private var icon: String {
-        if sync.status.update != nil { return "arrow.down.app" }
-        if sync.status.lastError != nil { return "exclamationmark.icloud" }
-        if !sync.status.joined { return "icloud.slash" }
-        return sync.status.syncing ? "arrow.triangle.2.circlepath.icloud" : "checkmark.icloud"
+        switch sync.health {
+        case .updateNeeded: "arrow.down.app"
+        case .failed: "exclamationmark.icloud"
+        case .off: "icloud.slash"
+        case .syncing: "arrow.triangle.2.circlepath.icloud"
+        case .upToDate: "checkmark.icloud"
+        }
     }
 
     private var color: Color {
-        if sync.status.lastError != nil || sync.status.update != nil { return Theme.danger }
-        return sync.status.joined ? Theme.done : Theme.ink2
+        switch sync.health {
+        case .updateNeeded, .failed: Theme.danger
+        case .off: Theme.ink2
+        case .syncing, .upToDate: Theme.done
+        }
     }
 }
 

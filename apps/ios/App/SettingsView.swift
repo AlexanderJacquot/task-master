@@ -1,15 +1,29 @@
 import SwiftUI
 import TaskMasterKit
 
-/// The app's settings: for now the dock, the buttons of the tab bar. Opened from Browse.
+/// The app's settings: sync, the team, and the dock (the buttons of the tab bar). Opened from
+/// Browse.
 struct SettingsView: View {
     let dock: DockModel
     let nav: NavigationModel
+    let sync: SyncHub
+    @State private var path: [ConnectionPage] = []
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $path) {
             List {
+                Section {
+                    // Buttons: this list is always being edited, where links do not open.
+                    ConnectionRow(title: "Sync", icon: "icloud", value: sync.own.summary) {
+                        path.append(.sync)
+                    }
+                    .accessibilityIdentifier("settingsSync")
+                    ConnectionRow(
+                        title: "Team", icon: "person.2", value: sync.team.summary
+                    ) { path.append(.team) }
+                    .accessibilityIdentifier("settingsTeam")
+                }
                 Section {
                     ForEach(dock.items, id: \.self) { item in
                         DockRow(item: item, nav: nav)
@@ -63,6 +77,7 @@ struct SettingsView: View {
                     Button("Done") { dismiss() }.fontWeight(.semibold)
                 }
             }
+            .connectionPages(sync)
         }
     }
 
@@ -80,6 +95,30 @@ struct SettingsView: View {
         .buttonStyle(.plain)
         .disabled(dock.isFull)
         .accessibilityLabel("Add \(item.title(nav)) to the dock")
+    }
+}
+
+/// A settings page as a row, with its state.
+private struct ConnectionRow: View {
+    let title: String
+    let icon: String
+    let value: String
+    let open: () -> Void
+
+    var body: some View {
+        Button(action: open) {
+            HStack(spacing: 12) {
+                Image(systemName: icon).foregroundStyle(Theme.ink2).frame(width: 24)
+                Text(title).foregroundStyle(Theme.ink)
+                Spacer(minLength: 12)
+                Text(value).foregroundStyle(Theme.ink2).lineLimit(1)
+                Image(systemName: "chevron.right")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(Theme.ink3)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 }
 
@@ -107,7 +146,7 @@ private struct DockRow: View {
 struct DockScreen: View {
     let item: DockItem
     let session: Session
-    let sync: SyncModel
+    let sync: SyncHub
     let nav: NavigationModel
     @Environment(\.dock) private var dock
 

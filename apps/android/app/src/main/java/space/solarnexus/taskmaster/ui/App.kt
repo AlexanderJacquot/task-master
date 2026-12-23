@@ -86,6 +86,9 @@ import uniffi.taskmaster_mobile.CapturePlace
 import uniffi.taskmaster_mobile.Navigation
 import uniffi.taskmaster_mobile.NewNoteInput
 import uniffi.taskmaster_mobile.Scope
+import uniffi.taskmaster_mobile.SyncHealth
+import uniffi.taskmaster_mobile.SyncSpace
+import uniffi.taskmaster_mobile.syncHealth
 
 private fun encode(s: String) = Uri.encode(s)
 
@@ -180,7 +183,8 @@ fun App(
     val entry by nav.currentBackStackEntryAsState()
     val route = entry?.destination?.route
     val dockAll by prefs.dock.collectAsState()
-    val status by session.syncStatus.collectAsState()
+    val own by session.ownSync.collectAsState()
+    val team by session.teamSync.collectAsState()
     // The first dock item opens at launch; a later change of the dock shows from the next.
     val start = remember { dockAll.first().route() }
 
@@ -237,7 +241,7 @@ fun App(
                     openPlace(DockItem.Plan.route())
                 }
                 is Link.SignedIn -> {
-                    nav.navigate("sync") { launchSingleTop = true }
+                    nav.navigate(if (SignInFlow.space == SyncSpace.TEAM) "team" else "sync") { launchSingleTop = true }
                     runCatching { SignInFlow.finish(session, l.url) }
                         .onSuccess { snackbar.showSnackbar("Signed in") }
                         .onFailure { snackbar.showSnackbar(describe(it)) }
@@ -288,7 +292,7 @@ fun App(
                             enabled = can?.canUndo ?: true,
                         ) { Icon(Icons.AutoMirrored.Filled.Undo, "Undo") }
                         if (route != "sync") {
-                            IconButton(onClick = { nav.navigate("sync") }) { SyncIcon(status) }
+                            IconButton(onClick = { nav.navigate("sync") }) { SyncIcon(syncHealth(own, team)) }
                         }
                         var menu by remember { mutableStateOf(false) }
                         Box {
@@ -365,15 +369,15 @@ fun App(
     }
 }
 
-/** The sync button's icon: its state at a glance. */
+/** The sync button's icon: one's own tasks and the team's at a glance. */
 @Composable
-private fun SyncIcon(status: uniffi.taskmaster_mobile.SyncStatus) {
-    when {
-        status.syncing -> CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-        status.update != null -> Icon(Icons.Default.SyncProblem, "Sync: an update is needed", tint = Theme.colors.high)
-        status.joined && status.lastError != null -> Icon(Icons.Default.CloudOff, "Sync failed", tint = Theme.colors.danger)
-        status.joined -> Icon(Icons.Default.CloudDone, "Sync: up to date")
-        else -> Icon(Icons.Default.Cloud, "Sync: not set up")
+private fun SyncIcon(health: SyncHealth) {
+    when (health) {
+        SyncHealth.SYNCING -> CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+        SyncHealth.UPDATE_NEEDED -> Icon(Icons.Default.SyncProblem, "Sync: an update is needed", tint = Theme.colors.high)
+        SyncHealth.FAILED -> Icon(Icons.Default.CloudOff, "Sync failed", tint = Theme.colors.danger)
+        SyncHealth.UP_TO_DATE -> Icon(Icons.Default.CloudDone, "Sync: up to date")
+        SyncHealth.OFF -> Icon(Icons.Default.Cloud, "Sync: not set up")
     }
 }
 
@@ -403,6 +407,7 @@ private fun titleFor(
         route.startsWith("notes") -> title ?: "Notes"
         route == "settings" -> "Settings"
         route == "sync" -> "Sync"
+        route == "team" -> "Team"
         route == "newproject" -> "New project"
         else -> DockItem.parse(route)?.title(null) ?: ""
     }
@@ -485,7 +490,10 @@ private fun Routes(
                 nav.navigate(scopeRoute(Scope.Project(id), name))
             })
         }
-        composable("sync") { SyncScreen() }
-        composable("settings") { SettingsScreen(openSync = { nav.navigate("sync") }) }
+        composable("sync") { SyncScreen(openTeam = { nav.navigate("team") }) }
+        composable("team") { TeamScreen() }
+        composable("settings") {
+            SettingsScreen(openSync = { nav.navigate("sync") }, openTeam = { nav.navigate("team") })
+        }
     }
 }

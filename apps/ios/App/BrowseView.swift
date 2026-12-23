@@ -7,14 +7,14 @@ import TaskMasterKit
 struct BrowseView: View {
     let session: Session
     let nav: NavigationModel
-    let sync: SyncModel
+    let sync: SyncHub
     let showSync: () -> Void
     @State private var notes: NotesModel
     @State private var creatingProject = false
     @Environment(\.push) private var push
     @Environment(\.dock) private var dock
 
-    init(session: Session, nav: NavigationModel, sync: SyncModel, showSync: @escaping () -> Void) {
+    init(session: Session, nav: NavigationModel, sync: SyncHub, showSync: @escaping () -> Void) {
         self.session = session
         self.nav = nav
         self.sync = sync
@@ -37,7 +37,7 @@ struct BrowseView: View {
                     .accessibilityIdentifier("settings")
             }
         }
-        .refreshable { await sync.syncNow() }
+        .refreshable { await sync.syncAll() }
         .sheet(isPresented: $creatingProject) {
             NewProjectView(nav: nav) { id in
                 let name = nav.projects.first { $0.id == id }?.name ?? "Project"

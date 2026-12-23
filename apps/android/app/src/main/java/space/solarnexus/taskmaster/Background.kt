@@ -60,7 +60,7 @@ class SyncJob : JobService() {
             session.scope.launch {
                 try {
                     inBackground {
-                        quietly { it.core.syncNow() }
+                        quietly { it.core.syncAll() }
                         Reminders.schedule(this@SyncJob, it)
                         Widgets.update(this@SyncJob, it)
                     }

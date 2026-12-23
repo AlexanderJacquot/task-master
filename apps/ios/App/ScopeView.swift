@@ -6,7 +6,7 @@ import TaskMasterKit
 /// leave out completed tasks until the toolbar's eye shows them (kept on the phone).
 struct ScopeView: View {
     let session: Session
-    let sync: SyncModel
+    let sync: SyncHub
     let scope: Scope
     let title: String
     @State private var list: TaskListModel
@@ -15,7 +15,7 @@ struct ScopeView: View {
     @State private var asBoard = false
     @AppStorage(TaskListModel.showClosedKey) private var showClosed = false
 
-    init(session: Session, sync: SyncModel, scope: Scope, title: String) {
+    init(session: Session, sync: SyncHub, scope: Scope, title: String) {
         self.session = session
         self.sync = sync
         self.scope = scope
@@ -81,7 +81,7 @@ struct ScopeView: View {
         }
         // Another tab's list may have changed it too.
         .onChange(of: showClosed) { _, show in withAnimation { list.hidesClosed = !show } }
-        .refreshable { await sync.syncNow() }
+        .refreshable { await sync.syncAll() }
     }
 
     /// The project shown, when the scope is one.

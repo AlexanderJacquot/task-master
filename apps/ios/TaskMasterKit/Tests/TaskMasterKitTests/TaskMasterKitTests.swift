@@ -95,3 +95,24 @@ private func makeSession(_ label: String = "kit") throws -> Session {
     await sync.setToken("tm_x")
     #expect(sync.error == "connect to a server first")
 }
+
+@MainActor
+@Test func theTeamPageIsAConnectionOfItsOwn() async throws {
+    let session = try makeSession()
+    let sync = SyncHub(session: session)
+    #expect(sync.health == .off)
+    #expect(sync.team.connection.step == .address)
+    #expect(sync.team.membership == nil && sync.team.name == nil)
+
+    // A server's address is not an invite link; the page of one's own tasks says nothing.
+    await sync.team.look("https://tasks.example.org")
+    #expect(sync.team.offer == nil)
+    #expect(sync.team.connection.error?.contains("not an invite link") == true)
+    #expect(sync.own.error == nil)
+    await sync.team.look("http://127.0.0.1:9/join/#tmi_00")
+    #expect(sync.team.offer == nil && sync.team.connection.error != nil)
+    await sync.team.leave()
+    #expect(sync.team.connection.error == "this phone is not on a team")
+    #expect(!sync.team.connection.busy)
+    #expect(!sync.sameServer)
+}

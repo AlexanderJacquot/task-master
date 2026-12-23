@@ -16,7 +16,7 @@ use taskmaster_core::{
 use taskmaster_mobile::SyncSpace::Personal;
 use taskmaster_mobile::{
     CaptureOrigin, Core, Day, JoinMode, ListRow, NewTaskInput, Scope, Stage, SyncSpace, SyncStatus,
-    TaskEdit, TaskRow, TeamRole,
+    SyncStep, TaskEdit, TaskRow, TeamRole,
 };
 use taskmaster_server::auth::{Scope as TokenScope, Tokens};
 use taskmaster_server::config::Config;
@@ -982,7 +982,7 @@ fn being_removed_says_where_unsent_edits_went() {
     t.state.tokens.remove_user(&cy.id).unwrap();
 
     let gone = |s: SyncStatus| {
-        assert!(s.joined && s.team_name.is_none(), "{s:?}");
+        assert_eq!(s.step, SyncStep::NotOnTeam, "{s:?}");
         assert_eq!(s.last_error, None, "said once, as the notice");
         s.notice.unwrap()
     };

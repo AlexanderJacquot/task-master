@@ -70,7 +70,7 @@ extension EnvironmentValues {
 
 extension View {
     /// The destinations every screen in a stack can push.
-    func routes(session: Session, sync: SyncModel, nav: NavigationModel) -> some View {
+    func routes(session: Session, sync: SyncHub, nav: NavigationModel) -> some View {
         navigationDestination(for: Route.self) { route in
             switch route {
             case .scope(let scope, let title):

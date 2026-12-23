@@ -92,9 +92,9 @@ class AppActions(
         }
     }
 
-    /** Pull to refresh: a sync round now, and the calendar. */
+    /** Pull to refresh: a sync round of each space now, and the calendar. */
     suspend fun refresh() {
-        runCatching { session.io { syncNow() } }.onSuccess(session::took)
+        quietly { session.io { syncAll() } }
         quietly { session.io { refreshCalendar() } }
     }
 

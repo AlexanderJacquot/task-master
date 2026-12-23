@@ -14,6 +14,7 @@ import uniffi.taskmaster_mobile.AppException
 import uniffi.taskmaster_mobile.Core
 import uniffi.taskmaster_mobile.Day
 import uniffi.taskmaster_mobile.Listener
+import uniffi.taskmaster_mobile.SyncSpace
 import uniffi.taskmaster_mobile.SyncStatus
 import java.io.File
 import java.time.LocalDate
@@ -22,7 +23,7 @@ import java.time.ZonedDateTime
 
 /**
  * The app's one connection to the Rust core (crates/mobile): the database, sync, and the
- * news that something changed. Screens read [dataVersion] and [syncStatus] and call the
+ * news that something changed. Screens read [dataVersion], [ownSync] and [teamSync] and call the
  * core off the main thread through [io].
  */
 class Session(val core: Core) {
@@ -31,10 +32,15 @@ class Session(val core: Core) {
     /** Grows after every change to the data, from this phone or from sync. */
     val dataVersion: StateFlow<Long> = _dataVersion.asStateFlow()
 
-    private val _syncStatus = MutableStateFlow(core.syncStatus())
+    private val statuses = SyncSpace.entries.associateWith { MutableStateFlow(core.syncStatus(it)) }
 
-    /** The last sync state the core announced. */
-    val syncStatus: StateFlow<SyncStatus> = _syncStatus.asStateFlow()
+    /** The last state the core announced of the connection one's own tasks sync over. */
+    val ownSync: StateFlow<SyncStatus> = sync(SyncSpace.PERSONAL)
+
+    /** The same of the team's connection (ADR 055). */
+    val teamSync: StateFlow<SyncStatus> = sync(SyncSpace.TEAM)
+
+    fun sync(space: SyncSpace): StateFlow<SyncStatus> = statuses.getValue(space).asStateFlow()
 
     /** Work that outlives a screen (sync calls, reminders). */
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -45,9 +51,10 @@ class Session(val core: Core) {
             object : Listener {
                 override fun dataChanged() = _dataVersion.update { it + 1 }
 
-                override fun syncChanged(status: SyncStatus) {
-                    _syncStatus.value = status
-                }
+                override fun syncChanged(
+                    space: SyncSpace,
+                    status: SyncStatus,
+                ) = took(space, status)
             },
         )
     }
@@ -59,8 +66,11 @@ class Session(val core: Core) {
     suspend fun <T> io(body: Core.() -> T): T = withContext(Dispatchers.IO) { core.body() }
 
     /** Takes a sync status the core returned (connect, join), as the listener would. */
-    fun took(status: SyncStatus) {
-        _syncStatus.value = status
+    fun took(
+        space: SyncSpace,
+        status: SyncStatus,
+    ) {
+        statuses.getValue(space).value = status
     }
 
     /** The app is going to the background: leave the database file complete. */

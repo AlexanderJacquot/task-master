@@ -1,6 +1,7 @@
 package space.solarnexus.taskmaster
 
 import uniffi.taskmaster_mobile.SignIn
+import uniffi.taskmaster_mobile.SyncSpace
 
 /**
  * The OpenID sign-in across the trip to the browser: the core starts it, the provider's page
@@ -14,9 +15,16 @@ object SignInFlow {
     @Volatile
     private var pending: SignIn? = null
 
-    /** Starts a sign-in (network); returns the page to open. */
-    suspend fun begin(session: Session): String {
-        val flow = session.io { signIn(REDIRECT) }
+    /** The connection being signed in: the screen to come back to. */
+    val space: SyncSpace
+        get() = pending?.space() ?: SyncSpace.PERSONAL
+
+    /** Starts a sign-in to the server of [space] (network); returns the page to open. */
+    suspend fun begin(
+        session: Session,
+        space: SyncSpace,
+    ): String {
+        val flow = session.io { signIn(space, REDIRECT) }
         pending?.close()
         pending = flow
         return flow.page()
@@ -28,9 +36,10 @@ object SignInFlow {
         url: String,
     ) {
         val flow = pending ?: error("this sign-in was started before the app restarted: sign in again")
+        val space = flow.space()
         val status = session.io { flow.finish(url) }
         pending = null
         flow.close()
-        session.took(status)
+        session.took(space, status)
     }
 }

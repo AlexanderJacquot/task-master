@@ -46,9 +46,51 @@ pub enum UpdateNeeded {
     Server,
 }
 
+/// What a connection's page offers next.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum SyncStep {
+    /// No server yet: ask for its address (or, for a team, an invite link).
+    Address,
+    /// The server has not said yet how one signs in (it was not reached since the start).
+    Asking,
+    /// It wants a token.
+    Token,
+    /// It wants a sign-in with its identity provider.
+    SignIn,
+    /// One's own tasks: choose how to start (merge, or replace this phone's data).
+    Start,
+    Syncing,
+    /// The team's: connected, but its server no longer counts this person in.
+    NotOnTeam,
+}
+
+fn step_of(space: SyncSpace, s: &engine::SyncStatus) -> SyncStep {
+    use taskmaster_core::AuthMode::{None as Open, Oidc, Token};
+    if !s.configured {
+        return SyncStep::Address;
+    }
+    match s.auth {
+        _ if s.signed_in => {}
+        Some(Token) => return SyncStep::Token,
+        Some(Oidc) => return SyncStep::SignIn,
+        None if !s.joined => return SyncStep::Asking,
+        Some(Open) | None => {}
+    }
+    if !s.joined {
+        return SyncStep::Start;
+    }
+    let left = s.team.is_none() && !s.syncing && s.last_sync_at.is_some();
+    if space == SyncSpace::Team && left {
+        SyncStep::NotOnTeam
+    } else {
+        SyncStep::Syncing
+    }
+}
+
 /// What the sync and team screens show of their connection.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct SyncStatus {
+    pub step: SyncStep,
     pub configured: bool,
     pub url: String,
     pub device_name: String,
@@ -82,7 +124,7 @@ pub struct SyncStatus {
 }
 
 impl SyncStatus {
-    fn new(s: engine::SyncStatus, app_schema: u32) -> Self {
+    fn new(space: SyncSpace, s: engine::SyncStatus, app_schema: u32) -> Self {
         let update = s.server_schema.map(|server| {
             if server > app_schema {
                 UpdateNeeded::App
@@ -91,6 +133,7 @@ impl SyncStatus {
             }
         });
         Self {
+            step: step_of(space, &s),
             configured: s.configured,
             url: s.url,
             device_name: s.device_name,
@@ -325,12 +368,13 @@ impl Inner {
 
     fn sync_status(&self, space: SyncSpace) -> SyncStatus {
         let status = on!(self, space, |engine, host| engine.status(host));
-        SyncStatus::new(status, self.app_schema)
+        SyncStatus::new(space, status, self.app_schema)
     }
 
     fn announce(&self, space: SyncSpace, status: &engine::SyncStatus) {
         if let Some(listener) = self.listener() {
-            listener.sync_changed(space, SyncStatus::new(status.clone(), self.app_schema));
+            let status = SyncStatus::new(space, status.clone(), self.app_schema);
+            listener.sync_changed(space, status);
         }
     }
 
@@ -355,12 +399,19 @@ impl Inner {
     }
 
     /// Ends an account step: its engine's answer, as the phone shows it.
-    fn stepped(&self, done: Result<engine::SyncStatus, EngineError>) -> AppResult<SyncStatus> {
-        Ok(SyncStatus::new(done?, self.app_schema))
+    fn stepped(
+        &self,
+        space: SyncSpace,
+        done: Result<engine::SyncStatus, EngineError>,
+    ) -> AppResult<SyncStatus> {
+        Ok(SyncStatus::new(space, done?, self.app_schema))
     }
 
     fn disconnect(&self, space: SyncSpace) -> AppResult<SyncStatus> {
-        let status = self.stepped(on!(self, space, |engine, host| engine.disconnect(host)))?;
+        let status = self.stepped(
+            space,
+            on!(self, space, |engine, host| engine.disconnect(host)),
+        )?;
         if space == SyncSpace::Personal {
             self.forget_calendar();
         }
@@ -373,9 +424,12 @@ impl Inner {
         server: &str,
         id_token: &str,
     ) -> AppResult<SyncStatus> {
-        self.stepped(on!(self, space, |engine, host| {
-            engine.finish_sign_in(host, server, id_token)
-        }))
+        self.stepped(
+            space,
+            on!(self, space, |engine, host| {
+                engine.finish_sign_in(host, server, id_token)
+            }),
+        )
     }
 
     pub(crate) fn sign_in_target(&self, space: SyncSpace) -> AppResult<(String, String, String)> {
@@ -400,23 +454,29 @@ impl Core {
     pub fn sync_refresh(&self, space: SyncSpace) -> SyncStatus {
         let inner = &*self.inner;
         let status = on!(inner, space, |engine, host| engine.refresh(host));
-        SyncStatus::new(status, inner.app_schema)
+        SyncStatus::new(space, status, inner.app_schema)
     }
 
     /// Saves the server's address after asking it how it authenticates. A server the other
     /// connection is signed in to needs no second token. Uses the network.
     pub fn sync_connect(&self, space: SyncSpace, url: String) -> AppResult<SyncStatus> {
         let inner = &*self.inner;
-        inner.stepped(on!(inner, space, |engine, host| engine.connect(host, &url)))
+        inner.stepped(
+            space,
+            on!(inner, space, |engine, host| engine.connect(host, &url)),
+        )
     }
 
     /// Saves a token made on the server, after checking it. A team syncs from there: it has
     /// nothing to merge. Uses the network.
     pub fn sync_set_token(&self, space: SyncSpace, token: String) -> AppResult<SyncStatus> {
         let inner = &*self.inner;
-        inner.stepped(on!(inner, space, |engine, host| {
-            engine.set_token(host, &token)
-        }))
+        inner.stepped(
+            space,
+            on!(inner, space, |engine, host| {
+                engine.set_token(host, &token)
+            }),
+        )
     }
 
     /// Starts syncing one's own tasks. Uses the network.
@@ -426,7 +486,10 @@ impl Core {
             JoinMode::Replace => engine::JoinMode::Replace,
         };
         let inner = &*self.inner;
-        inner.stepped(inner.engine.join(&Personal(inner), mode))
+        inner.stepped(
+            SyncSpace::Personal,
+            inner.engine.join(&Personal(inner), mode),
+        )
     }
 
     /// Asks the background loops for a round soon (the app came to the front).
@@ -440,7 +503,7 @@ impl Core {
     pub fn sync_now(&self, space: SyncSpace) -> SyncStatus {
         let inner = &*self.inner;
         let status = on!(inner, space, |engine, host| engine.sync_now(host));
-        SyncStatus::new(status, inner.app_schema)
+        SyncStatus::new(space, status, inner.app_schema)
     }
 
     /// Syncs both spaces now and returns when done (pull to refresh, background refresh), one
@@ -489,7 +552,8 @@ impl Core {
     /// tasks and the server they sync with, if any, are left alone. Uses the network.
     pub fn join_team(&self, link: String, device_name: String) -> AppResult<SyncStatus> {
         let inner = &*self.inner;
-        inner.stepped((inner.team_engine).join_team(&OnTeam(inner), &link, &device_name))
+        let joined = (inner.team_engine).join_team(&OnTeam(inner), &link, &device_name);
+        inner.stepped(SyncSpace::Team, joined)
     }
 
     /// Leaves the team: the server takes this member out, which signs out every device of
@@ -549,13 +613,14 @@ mod tests {
             joined,
             ..engine::SyncStatus::default()
         };
-        SyncStatus::new(status, 17)
+        SyncStatus::new(SyncSpace::Personal, status, 17)
     }
 
     #[test]
     fn the_older_side_is_the_one_to_update() {
         let update = |server| {
             SyncStatus::new(
+                SyncSpace::Personal,
                 engine::SyncStatus {
                     server_schema: server,
                     ..engine::SyncStatus::default()
@@ -598,13 +663,51 @@ mod tests {
     }
 
     #[test]
+    fn each_page_offers_its_next_step() {
+        use taskmaster_core::AuthMode as Auth;
+        let mut s = engine::SyncStatus::default();
+        let both = |s: &engine::SyncStatus| {
+            [SyncSpace::Personal, SyncSpace::Team].map(|space| step_of(space, s))
+        };
+        assert_eq!(both(&s), [SyncStep::Address; 2]);
+        s.configured = true;
+        assert_eq!(both(&s), [SyncStep::Asking; 2]);
+        s.auth = Some(Auth::Oidc);
+        assert_eq!(both(&s), [SyncStep::SignIn; 2]);
+        s.auth = Some(Auth::Token);
+        assert_eq!(both(&s), [SyncStep::Token; 2]);
+        s.signed_in = true;
+        assert_eq!(step_of(SyncSpace::Personal, &s), SyncStep::Start);
+        s.joined = true;
+        assert_eq!(
+            both(&s),
+            [SyncStep::Syncing; 2],
+            "the first round is to come"
+        );
+        s.last_sync_at = Some(1);
+        assert_eq!(both(&s), [SyncStep::Syncing, SyncStep::NotOnTeam]);
+        // Started again offline: nothing is known of the server, and nothing needed.
+        s.auth = None;
+        s.last_sync_at = None;
+        assert_eq!(both(&s), [SyncStep::Syncing; 2]);
+        // Its token went missing.
+        s.signed_in = false;
+        s.auth = Some(Auth::Token);
+        assert_eq!(both(&s), [SyncStep::Token; 2]);
+        // A server that asks for nothing.
+        s.auth = Some(Auth::None);
+        s.joined = false;
+        assert_eq!(step_of(SyncSpace::Personal, &s), SyncStep::Start);
+    }
+
+    #[test]
     fn a_notice_is_not_told_twice() {
         let told = engine::SyncStatus {
             last_error: Some("kept in backups/x".into()),
             notice: Some("kept in backups/x".into()),
             ..engine::SyncStatus::default()
         };
-        let shown = SyncStatus::new(told, 17);
+        let shown = SyncStatus::new(SyncSpace::Team, told, 17);
         assert!(shown.last_error.is_none() && shown.notice.is_some());
     }
 }

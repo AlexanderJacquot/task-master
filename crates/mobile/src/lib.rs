@@ -45,8 +45,8 @@ pub use notes::{
 };
 pub use plan::{BlockItem, Outcome, Reminder, ReminderKind};
 pub use sync::{
-    AuthMode, InviteOffer, JoinMode, SyncHealth, SyncSpace, SyncStatus, TeamMembership, TeamRole,
-    UpdateNeeded, sync_health,
+    AuthMode, InviteOffer, JoinMode, SyncHealth, SyncSpace, SyncStatus, SyncStep, TeamMembership,
+    TeamRole, UpdateNeeded, sync_health,
 };
 
 use accounts::Accounts;

@@ -9,7 +9,7 @@ public final class Session {
     private let clock: @Sendable () -> Date
     private let timeZone: @Sendable () -> TimeZone
     private var dataObservers: [UUID: @MainActor () -> Void] = [:]
-    private var syncObservers: [UUID: @MainActor (SyncStatus) -> Void] = [:]
+    private var syncObservers: [UUID: @MainActor (SyncSpace, SyncStatus) -> Void] = [:]
     private var bridge: Bridge?
 
     /// Opens (or creates) the database in `directory`.
@@ -44,12 +44,17 @@ public final class Session {
     }
 
     /// A sync round iOS granted while the app is in the background (background app
-    /// refresh): syncs, then leaves the database file complete. Returns the status.
-    public func refreshInBackground() async -> SyncStatus {
-        let core = self.core
-        let status = await Task.detached { core.syncNow() }.value
+    /// refresh): syncs one's own tasks and the team's, then leaves the database file complete.
+    public func refreshInBackground() async {
+        await syncAll()
         suspend()
-        return status
+    }
+
+    /// Syncs one's own tasks and the team's, and returns when done (pull to refresh). How each
+    /// went reaches the observers.
+    public func syncAll() async {
+        let core = self.core
+        await Task.detached { core.syncAll() }.value
     }
 
     /// The app is going to the background: leave the database file complete.
@@ -98,8 +103,9 @@ public final class Session {
         return Observation { [weak self] in self?.dataObservers[id] = nil }
     }
 
-    /// Calls `body` on the main actor when a sync round starts or ends, or the account changes.
-    public func onSyncChanged(_ body: @escaping @MainActor (SyncStatus) -> Void) -> Observation {
+    /// Calls `body` on the main actor when a sync round of a space starts or ends, or its
+    /// account changes.
+    public func onSyncChanged(_ body: @escaping @MainActor (SyncSpace, SyncStatus) -> Void) -> Observation {
         let id = UUID()
         syncObservers[id] = body
         return Observation { [weak self] in self?.syncObservers[id] = nil }
@@ -109,8 +115,8 @@ public final class Session {
         for body in dataObservers.values { body() }
     }
 
-    fileprivate func syncChanged(_ status: SyncStatus) {
-        for body in syncObservers.values { body(status) }
+    fileprivate func syncChanged(_ space: SyncSpace, _ status: SyncStatus) {
+        for body in syncObservers.values { body(space, status) }
     }
 
     /// Stops an observer when released.
@@ -136,8 +142,8 @@ private final class Bridge: Listener, @unchecked Sendable {
         Task { @MainActor [weak self] in self?.session?.dataChanged() }
     }
 
-    func syncChanged(status: SyncStatus) {
-        Task { @MainActor [weak self] in self?.session?.syncChanged(status) }
+    func syncChanged(space: SyncSpace, status: SyncStatus) {
+        Task { @MainActor [weak self] in self?.session?.syncChanged(space, status) }
     }
 }
 
