@@ -226,7 +226,8 @@ curl -H "Authorization: Bearer $TOKEN" "$URL/roadmap.png?view=<view id>" -o road
 | `today` | any | `YYYY-MM-DD` for the today line; the server's UTC date by default |
 | `scale` | PNG only | Pixels per SVG pixel, `1` to `3` (default `2`). A PNG is at most 8,192 px a side and 16 Mpx: a larger roadmap comes out at a smaller scale |
 
-Only scheduled epics (with a target date) and tasks (with a due date) are drawn. **Bar
+Milestones (ADR 056) are drawn on a line under the scale, those of the projects picked; the
+calendar's events never are. Only scheduled epics (with a target date) and tasks (with a due date) are drawn. **Bar
 starts come from saved views only**: the plain Roadmap page keeps the starts you drag on
 the desktop, never synced, so without `view` bars start by the default rules (a task's
 estimate at 8 hours a day, an epic's earliest task, else two working weeks before its

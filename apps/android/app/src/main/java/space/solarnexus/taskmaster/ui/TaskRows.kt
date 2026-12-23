@@ -120,10 +120,18 @@ fun TaskRowItem(
         }
         Column(Modifier.weight(1f).padding(vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Text(
-                task.title,
+                // A milestone (ADR 056) has a diamond first: hollow once it is reached.
+                buildAnnotatedString {
+                    if (task.milestone) {
+                        withStyle(SpanStyle(color = if (closed) c.ink3 else c.ink, textDecoration = TextDecoration.None)) {
+                            append(if (closed) "◇ " else "◆ ")
+                        }
+                    }
+                    withStyle(SpanStyle(textDecoration = if (closed) TextDecoration.LineThrough else null)) { append(task.title) }
+                },
                 style = MaterialTheme.typography.bodyLarge,
                 color = if (closed) c.ink2 else c.ink,
-                textDecoration = if (closed) TextDecoration.LineThrough else null,
+                modifier = if (task.milestone) Modifier.semantics { contentDescription = "Milestone: ${task.title}" } else Modifier,
             )
             if (caption != null) {
                 Text(caption, style = MaterialTheme.typography.bodySmall, color = c.ink2)

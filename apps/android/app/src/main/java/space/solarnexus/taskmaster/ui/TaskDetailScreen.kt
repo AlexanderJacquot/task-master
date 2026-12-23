@@ -225,6 +225,18 @@ private fun TaskDetailBody(
             Switch(checked = row.today, onCheckedChange = { on -> edit(if (on) "Picked for today" else "Taken off today", TaskEdit.Today(on)) })
         }
 
+        // A diamond on the desktop's roadmap, on its due date (ADR 056).
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("Milestone", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+            Switch(
+                checked = row.milestone,
+                onCheckedChange = { on -> edit(if (on) "Made it a milestone" else "No longer a milestone", TaskEdit.Milestone(on)) },
+            )
+        }
+
         // Description.
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             SectionLabel("Description", modifier = Modifier.weight(1f))

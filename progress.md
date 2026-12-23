@@ -4,6 +4,25 @@ Running log for task-master. Read at the start of every session; update at the e
 
 ## Current milestone
 
+**Milestones on the roadmap** (2026-12-23, branch `feat/milestones`, off `main` at `85aa523`;
+ADR 056). **Schema 31** (migration `0031_milestones.sql`, `tasks.milestone`): servers, desktops
+and phones must be updated together. `feat/team-management` has a 0031 of its own: whichever
+merges second renumbers, and a dev database opened by one branch must not be opened by the other.
+- **Core**: `Task.milestone`, `NewTask.milestone`, `TaskChange::Milestone`; `SharePlan` copies it;
+  the agent brief and MCP (`create_task`, `update_task`, listings) say it.
+- **Roadmap**: a "Milestones and events" line under the scale (milestones, and the connected
+  calendar's all-day events), diamonds on epic rows and in place of a milestone's bar, all of
+  which slide (drag, ←/→, Shift for a week) to change the due date; **Add milestone** in the
+  header; "Make it a milestone" in a row's menu. `features/roadmap/landmarks.ts` and
+  `LandmarkLane.tsx`. The rules are twice, in TypeScript and in `roadmap.rs`: the shared vectors
+  have cases for them.
+- **Task**: a yes/no in the panel and on the page; a diamond before the title in lists and on cards.
+- **Exported image** (page and server): the line and the diamonds, never calendar events.
+- **Phones**: the diamond in lists, the yes/no on the task page.
+- Tried in a browser on sample data (`showcase.html`): dragging on the line, on an epic's row and
+  on its timeline, opening, the form. That found a name shown on hover covering the next diamond
+  (fixed) and the epic's name cut to "L…" by the new button (the buttons now wrap below).
+
 **Release 0.42.0** (2026-12-22, on `main`, tag `v0.42.0`; notes `docs/releases/0.42.0.md`):
 PRs #28 to #34 merged. **Schema 30** (migration `0030_project_statuses.sql`): update the sync
 server together with the desktops. The epics ADR became 054, since the Android app has 053.

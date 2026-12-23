@@ -92,6 +92,7 @@ private func add(_ session: Session, _ title: String) throws -> String {
     model.setDueDate("2026-12-01")
     model.setToday(true)
     model.setEstimate(30)
+    model.setMilestone(true)
     model.reload()
     let detail = try #require(model.detail)
     #expect(detail.row.title == "Plan the vegetable garden")
@@ -100,6 +101,7 @@ private func add(_ session: Session, _ title: String) throws -> String {
     #expect(detail.row.dueDate == "2026-12-01")
     #expect(detail.row.today)
     #expect(detail.estimateMin == 30)
+    #expect(detail.row.milestone)
     #expect(model.activity.first?.kind == "update")
 
     model.setTitle("  ")

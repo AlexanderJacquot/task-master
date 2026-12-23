@@ -1,8 +1,7 @@
 # ADR 056: Milestones on the roadmap
 
-Status: proposed (2026-12-23). Not built: a demo with the same behavior, on sample data and in
-memory, is on the branch `feat/arcfolio-ideas` (`docs/arcfolio-ideas.md`). Extends ADR 031 and
-ADR 034.
+Status: accepted (2026-12-23), built on the branch `feat/milestones`. It began as a demo on the
+branch `feat/arcfolio-ideas` (`docs/arcfolio-ideas.md`). Extends ADR 031 and ADR 034.
 
 ## Context
 
@@ -26,7 +25,9 @@ progress, and in the Inbox when it has no project.
 - **Without a due date** the task keeps the flag and is not on the roadmap. The core does not
   refuse it: one device may clear the date while another sets the flag. The task's details say
   what is missing.
-- **Cancelled milestones and agents' tasks** are not drawn.
+- **It lasts a day**, its due date. Its estimate and an earlier start are ignored while it is one.
+- **Cancelled milestones** are not on the line, nor on an epic's row. On their own epic's timeline
+  they follow the completion filter, like any row. **Agents' tasks** are not on the roadmap at all.
 - **Sharing a project** (ADR 033) keeps the flag on its tasks.
 
 ### On the roadmap
@@ -38,10 +39,15 @@ progress, and in the Inbox when it has no project.
   out.
 - **Reached ones stay, hollow**, whatever the completion filter. One drawn as a row follows that
   filter, like any row.
-- **The project filter** applies to them as to any task, and **the range** grows to hold them.
+- **The project filter** applies to them as to any task, and **the range** grows to hold them. On
+  an epic's timeline, the line shows the other milestones of the epic's home project, or all of
+  them when it has none.
 - **Add milestone**, in the header: a name, a date, and a project or epic (the one on screen to
   begin with). It creates the task with its flag, in one undoable step.
-- **A click on a diamond** opens the task.
+- **Diamonds slide** (the user's request, 2026-12-23): on the line, on an epic's row and on an
+  epic's timeline alike. Dragging one, or ←/→ (a week with Shift), changes the task's due date.
+  Escape puts it back. Moving one on an epic's row leaves the epic's own dates alone.
+- **A click on a diamond** opens the task, and so does Enter.
 
 ### On the task
 
@@ -74,25 +80,15 @@ calendar's titles are not.
 - **A schema change, so everything updates together.** The server refuses a push from another
   schema version. Servers, desktops and both phone apps need the release, or stop sending their
   changes until they have it. An export file opens only in an app of the same version.
-- **The migration takes the next free number.** 0031 is taken on `feat/team-management`. Landing
-  in the same release as that one costs users one update instead of two.
+- **The migration is `0031_milestones.sql`, schema 31.** `feat/team-management` has a 0031 of its
+  own (`0031_member_role.sql`): whichever lands second takes the next number, and until then a
+  database opened by one branch must not be opened by the other. Landing both in one release costs
+  users one update instead of two.
 - **The IPC surface does not grow**; `bindings.ts` is regenerated.
 - **`SharePlan` must copy the flag** (`spaces.rs` builds each `NewTask` field by field): this
   needs a test.
 - A date that is not work, like "End of quarter", is still a task to tick off, and counts as one.
 - `docs/plan.md` §3 gains the field.
-
-## Building it
-
-Each step can be reviewed alone; the first three ship in one release.
-
-1. **Core**: migration, the field, sharing, with tests. MCP with it.
-2. **Desktop**: the line, the diamonds, Add milestone, the yes/no in the task's details; the
-   demo's in-memory store goes.
-3. **Phones**: the rebuilt core, the diamond and the yes/no.
-4. **Image**: the core's model and renderer, shared vectors, the server's endpoint.
-
-Until step 4 ships, an exported image lacks the line and the diamonds the page shows.
 
 ## Not in this ADR
 

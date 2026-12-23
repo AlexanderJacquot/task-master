@@ -61,6 +61,7 @@ public final class TaskDetailModel {
     public func setDueDate(_ date: String?) { edit([.dueDate(value: date)]) }
     public func setToday(_ on: Bool) { edit([.today(on: on)]) }
     public func setEstimate(_ minutes: Int64?) { edit([.estimate(minutes: minutes)]) }
+    public func setMilestone(_ on: Bool) { edit([.milestone(on: on)]) }
     public func setStatus(_ statusId: String) { edit([.status(id: statusId)]) }
     /// A team member, or nobody (team tasks only).
     public func setAssignee(_ memberId: String?) { edit([.assignee(memberId: memberId)]) }

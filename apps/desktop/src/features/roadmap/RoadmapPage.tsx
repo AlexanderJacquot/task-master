@@ -456,30 +456,33 @@ export function RoadmapPage({
       <header className={cx("border-b border-line", embedded ? "px-10 py-2" : "px-6 py-3")}>
         {!embedded && (
           <>
-            <div className="flex items-center gap-3">
-              <RoadmapIcon size={24} className="shrink-0 text-rubric" />
-              {level === "tasks" && !view && (
-                <Link
-                  to="/roadmap"
-                  search={{}}
-                  className={cx("shrink-0 font-display text-xl text-ink-3 hover:text-ink", FOCUS)}
-                >
-                  Roadmap /
-                </Link>
-              )}
-              {view ? (
-                <h1 className="min-w-0 font-display text-3xl text-ink">
-                  <EditableTitle
-                    value={view.name}
-                    placeholder="View name"
-                    onRename={(name) => void updateView(store, view.id, [{ name }])}
-                  />
-                </h1>
-              ) : (
-                <h1 className="min-w-0 truncate font-display text-3xl text-ink">
-                  {epic ? epic.name : "Roadmap"}
-                </h1>
-              )}
+            {/* The buttons go below a name they leave no room for. */}
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+              <div className="flex min-w-0 items-center gap-3">
+                <RoadmapIcon size={24} className="shrink-0 text-rubric" />
+                {level === "tasks" && !view && (
+                  <Link
+                    to="/roadmap"
+                    search={{}}
+                    className={cx("shrink-0 font-display text-xl text-ink-3 hover:text-ink", FOCUS)}
+                  >
+                    Roadmap /
+                  </Link>
+                )}
+                {view ? (
+                  <h1 className="min-w-0 font-display text-3xl text-ink">
+                    <EditableTitle
+                      value={view.name}
+                      placeholder="View name"
+                      onRename={(name) => void updateView(store, view.id, [{ name }])}
+                    />
+                  </h1>
+                ) : (
+                  <h1 className="min-w-0 truncate font-display text-3xl text-ink">
+                    {epic ? epic.name : "Roadmap"}
+                  </h1>
+                )}
+              </div>
               <div className="ml-auto flex shrink-0 items-center gap-2">{actionButtons}</div>
             </div>
             <p className="mt-2 text-sm text-ink-3">

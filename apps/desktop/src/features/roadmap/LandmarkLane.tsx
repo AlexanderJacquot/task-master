@@ -139,8 +139,15 @@ export function LandmarkLane({
                 overdue={mark.start < today}
                 label={label}
                 handlers={handlers}
-                // Over an event's box, which its name may reach.
-                className={cx("top-0.5 bottom-0.5", label && "bg-raised", near ? "z-[2]" : "z-[1]")}
+                className={cx(
+                  "top-0.5 bottom-0.5",
+                  // Over an event's box, which its name may reach.
+                  label && "bg-raised",
+                  near ? "z-[2]" : "z-[1]",
+                  // A name shown only while pointed at may cover the next diamond: the
+                  // pointer goes through it, so that one can still be taken.
+                  !labelled.has(mark.key) && "pointer-events-none [&_svg]:pointer-events-auto",
+                )}
                 style={{ left: x + width / 2 - 6.5 }}
               />
             </li>
