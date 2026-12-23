@@ -52,13 +52,13 @@ jobs:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       TAG: ${{ github.ref_name }}
       BODY: |
-        A project can have its own board steps. Epics have a page of their own, and a project has a Roadmap view. Undo, sync, the sync server and the app's stored secrets are safer after a deep audit. The iPhone app gains Tasks and Calendar widgets, and there is now an Android app.
+        Teams have admin, member and viewer roles and invite links. Your own sync server and a team's now work at the same time. Tasks can be milestones on the roadmap, new tasks go to the project on screen, and the phones' calendar widget shows a day, three days or a month.
 
-        Database schema 30 (0.41 was at 29): update your sync server together with your desktops and phones. On a team server, "Run Calendar on the server" no longer accepts members' tokens, and some older board share links must be created again: see the release notes first. Server image: ghcr.io/alexanderjacquot/task-master-server:v0.42.0.
+        Database schema 32 (0.42 was at 30): update your sync server together with your desktops and phones. Everyone already on a team becomes an admin: change roles in Settings → Team. Server image: ghcr.io/alexanderjacquot/task-master-server:v0.43.0.
 
         Intel Macs stay on 0.39.1: macOS is built for Apple silicon only.
 
-        Full release notes: https://github.com/AlexanderJacquot/task-master/blob/v0.42.0/docs/releases/0.42.0.md
+        Full release notes: https://github.com/AlexanderJacquot/task-master/blob/v0.43.0/docs/releases/0.43.0.md
 
         Installed apps (0.2.0 and later) pick this up from Settings → About.
         New install: Windows setup .exe, macOS .dmg (Apple silicon), Android .apk; Linux .deb/.rpm, or the .AppImage elsewhere.

@@ -5705,7 +5705,7 @@ checksum = "61c41af27dd6d1e27b1b16b489db798443478cef1f06a660c96db617ba5de3b1"
 
 [[package]]
 name = "taskmaster-client"
-version = "0.42.0"
+version = "0.43.0"
 dependencies = [
  "base64 0.23.1",
  "chrono",
@@ -5725,7 +5725,7 @@ dependencies = [
 
 [[package]]
 name = "taskmaster-core"
-version = "0.42.0"
+version = "0.43.0"
 dependencies = [
  "insta",
  "rusqlite",
@@ -5740,7 +5740,7 @@ dependencies = [
 
 [[package]]
 name = "taskmaster-desktop"
-version = "0.42.0"
+version = "0.43.0"
 dependencies = [
  "base64 0.23.1",
  "cpal",
@@ -5774,7 +5774,7 @@ dependencies = [
 
 [[package]]
 name = "taskmaster-macos-panel"
-version = "0.42.0"
+version = "0.43.0"
 dependencies = [
  "objc2",
  "objc2-app-kit",
@@ -5783,7 +5783,7 @@ dependencies = [
 
 [[package]]
 name = "taskmaster-mcp"
-version = "0.42.0"
+version = "0.43.0"
 dependencies = [
  "base64 0.23.1",
  "rmcp",
@@ -5797,7 +5797,7 @@ dependencies = [
 
 [[package]]
 name = "taskmaster-mobile"
-version = "0.42.0"
+version = "0.43.0"
 dependencies = [
  "axum",
  "serde",
@@ -5811,7 +5811,7 @@ dependencies = [
 
 [[package]]
 name = "taskmaster-outlook"
-version = "0.42.0"
+version = "0.43.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -5822,7 +5822,7 @@ dependencies = [
 
 [[package]]
 name = "taskmaster-server"
-version = "0.42.0"
+version = "0.43.0"
 dependencies = [
  "axum",
  "futures-util",

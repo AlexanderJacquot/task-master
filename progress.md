@@ -4,6 +4,17 @@ Running log for task-master. Read at the start of every session; update at the e
 
 ## Current milestone
 
+**Release 0.43.0** (2026-12-23, on `main`, tag `v0.43.0`; notes `docs/releases/0.43.0.md`):
+PRs #35 to #44 merged. **Schema 32** (`0031_member_role.sql`, then `0032_milestones.sql`): update
+the sync server together with the desktops and phones; everyone already on a team becomes an admin.
+- **Settled while merging**: the milestones migration went from 0031 to 0032. The sidebar's pills
+  (#38) and a viewer's hidden buttons (#39) are both kept, and the milestone switch in a task's
+  details is off for a viewer. The ideas demo (#42) now uses the real milestones.
+- First release whose workflow builds the Android APK and `android.json` itself (#35).
+- Checked on the merged tree: fmt, clippy, `cargo test --workspace`, bindings, Biome, tsc,
+  `pnpm test`, both web bundles, the iPhone kit tests and app build, the Android build and unit
+  tests. The merged app was not tried by hand.
+
 **No hint in an empty Notes section** (2026-12-23, branch `fix/notes-empty-hint`, off `main` at
 `85aa523`; task `01a2a031-da29`): the sidebar's Notes and Team notes no longer show "Markdown
 pages that can link your tasks..." when empty, as Boards already did. Desktop only.
