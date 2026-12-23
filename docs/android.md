@@ -32,6 +32,14 @@ bindings, which are reached by reflection): about 11.5 MB. Anything new that JNA
 bindings reach by name needs a keep rule; try `assembleRelease` on a device after such a
 change.
 
+## Installing a release
+
+Download `task-master-<version>.apk` from the
+[latest release](https://github.com/AlexanderJacquot/task-master/releases/latest) on the
+phone, allow installing from the browser, and open it. Later versions come through the
+app's own updater. Update the phone with the desktops and the sync server when a release
+changes the database schema: they sync only at the same one.
+
 ## Testing on a phone
 
 The pull request's `android` workflow keeps the APKs as the `task-master-android`
@@ -81,8 +89,12 @@ A release build reads
 
 When `versionCode` is above its own it offers the update, downloads the APK, checks the
 hash and hands it to Android's installer. `versionCode` is `major * 10000 + minor * 100 +
-patch` of the workspace version. Publishing the APK and `android.json` with each tag is
-not automated yet (ADR 053).
+patch` of the workspace version. A `v*` tag publishes both
+files: `release.yml` runs `android.yml`, checks the APK's certificate, version and build type
+(`scripts/android/check-release-apk.sh`), writes the manifest
+(`apps/desktop/scripts/android-json.mjs`; `notes` is the first paragraph of the release
+body) and publishes the release only once they are in it. A pre-release tag (`v1.0.0-beta`)
+has no APK: Android numbers versions with digits only.
 
 ## System parts
 
