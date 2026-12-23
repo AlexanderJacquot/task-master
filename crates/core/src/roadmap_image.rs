@@ -43,8 +43,25 @@ pub struct RoadmapImage {
     /// in the image are left out.
     #[serde(default)]
     pub links: Vec<ImageLink>,
+    /// Days that matter, on a line under the scale (ADR 056). No line without any.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub milestones: Vec<ImageMilestone>,
     #[serde(default)]
     pub theme: ImageTheme,
+}
+
+/// A diamond on its day.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct ImageMilestone {
+    pub title: String,
+    pub date: IsoDate,
+    /// Reached: drawn hollow.
+    #[serde(default)]
+    pub done: bool,
+    /// The row (its epic's) the diamond is drawn on too, when that row is in the image.
+    #[serde(default)]
+    pub row: Option<String>,
 }
 
 /// An epic's target date: a dashed line, tagged on the scale.
@@ -85,6 +102,9 @@ pub enum ImageRow {
         /// A done task, or an epic that is done or dropped.
         #[serde(default)]
         done: bool,
+        /// A milestone: a diamond on its last day instead of a bar.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        milestone: bool,
         /// An epic's share of done tasks, 0 to 1; `None` for a task.
         #[serde(default)]
         progress: Option<f64>,
@@ -121,6 +141,11 @@ pub const MAX_IMAGE_DAYS: i64 = 366 * 20;
 const PAD: f64 = 24.0;
 const ROW: f64 = 32.0;
 const SCALE: f64 = 44.0;
+/// The line of milestones under the scale.
+const LANE: f64 = 26.0;
+/// Half a diamond, and where its label starts from its middle.
+const DIAMOND: f64 = 6.0;
+const DIAMOND_LABEL: f64 = 11.0;
 const NAME_MIN: f64 = 160.0;
 const NAME_MAX: f64 = 340.0;
 /// The narrowest timeline, so a short plan still reads as one.
@@ -506,6 +531,7 @@ enum Line<'a> {
         start: i64,
         end: i64,
         done: bool,
+        milestone: bool,
         progress: Option<f64>,
         color: Option<&'a str>,
     },
@@ -548,12 +574,14 @@ fn bar_label(title: &str, progress: Option<f64>, bar_width: f64) -> Label {
 
 /// Renders the roadmap as SVG. Fails on a bad date, no rows, or more than the limits.
 pub fn render(image: &RoadmapImage) -> Result<RenderedImage> {
-    if image.rows.is_empty() {
-        return Err(Error::invalid("a roadmap image needs at least one bar"));
+    if image.rows.is_empty() && image.milestones.is_empty() {
+        return Err(Error::invalid(
+            "a roadmap image needs at least one bar or milestone",
+        ));
     }
-    if image.rows.len() > MAX_IMAGE_ROWS {
+    if image.rows.len() > MAX_IMAGE_ROWS || image.milestones.len() > MAX_IMAGE_ROWS {
         return Err(Error::invalid(format!(
-            "a roadmap image holds at most {MAX_IMAGE_ROWS} rows"
+            "a roadmap image holds at most {MAX_IMAGE_ROWS} rows, and as many milestones"
         )));
     }
     let today = day_of("today", &image.today)?;
@@ -588,10 +616,14 @@ pub fn render(image: &RoadmapImage) -> Result<RenderedImage> {
                 start,
                 end,
                 done,
+                milestone,
                 progress,
                 color: c,
             } => {
-                let (start, end) = span(start, end)?;
+                let (mut start, end) = span(start, end)?;
+                if *milestone {
+                    start = end;
+                }
                 bars.insert(id, (lines.len(), start, end));
                 lines.push(Line::Item {
                     title,
@@ -599,6 +631,7 @@ pub fn render(image: &RoadmapImage) -> Result<RenderedImage> {
                     start,
                     end,
                     done: *done,
+                    milestone: *milestone,
                     progress: progress.filter(|p| p.is_finite()),
                     color: color(c.as_deref()),
                 });
@@ -606,7 +639,14 @@ pub fn render(image: &RoadmapImage) -> Result<RenderedImage> {
         }
     }
 
-    // The days: every bar and the target date, some room, whole units of the scale.
+    let mut marks = image
+        .milestones
+        .iter()
+        .map(|m| Ok((day_of("milestone", &m.date)?, m)))
+        .collect::<Result<Vec<(i64, &ImageMilestone)>>>()?;
+    marks.sort_by_key(|(day, _)| *day);
+
+    // The days: every bar, milestone and the target date, some room, whole units of the scale.
     let mut first = i64::MAX;
     let mut last = i64::MIN;
     for line in &lines {
@@ -614,7 +654,7 @@ pub fn render(image: &RoadmapImage) -> Result<RenderedImage> {
         first = first.min(*start);
         last = last.max(*end);
     }
-    if let Some(d) = deadline {
+    for d in marks.iter().map(|(d, _)| *d).chain(deadline) {
         first = first.min(d);
         last = last.max(d);
     }
@@ -635,9 +675,18 @@ pub fn render(image: &RoadmapImage) -> Result<RenderedImage> {
                 title,
                 start,
                 end,
+                milestone,
                 progress,
                 ..
-            } => Some(bar_label(title, *progress, x(*end + 1) - x(*start))),
+            } => {
+                // Beside a diamond, always.
+                let room = if *milestone {
+                    0.0
+                } else {
+                    x(*end + 1) - x(*start)
+                };
+                Some(bar_label(title, *progress, room))
+            }
             Line::Group { .. } => None,
         })
         .collect();
@@ -645,11 +694,20 @@ pub fn render(image: &RoadmapImage) -> Result<RenderedImage> {
         .iter()
         .zip(&labels)
         .filter_map(|(line, label)| match (line, label) {
-            (Line::Item { end, .. }, Some(Label::Beside(text))) => {
-                Some(x(*end + 1) + 6.0 + text_width(text, LABEL_SIZE) + 8.0)
+            (Line::Item { end, milestone, .. }, Some(Label::Beside(text))) => {
+                let from = if *milestone {
+                    x(*end) + dw / 2.0 + DIAMOND_LABEL
+                } else {
+                    x(*end + 1) + 6.0
+                };
+                Some(from + text_width(text, LABEL_SIZE) + 8.0)
             }
             _ => None,
         })
+        .chain(marks.iter().map(|(day, m)| {
+            let text = fit(&m.title, LABEL_SIZE, SIDE_LABEL_MAX);
+            x(*day) + dw / 2.0 + DIAMOND_LABEL + text_width(&text, LABEL_SIZE) + 8.0
+        }))
         .fold(0.0_f64, f64::max);
     if reach > x(to + 1) {
         to = snap_end(from + (reach / dw).ceil() as i64 - 1, zoom, dw);
@@ -688,7 +746,9 @@ pub fn render(image: &RoadmapImage) -> Result<RenderedImage> {
     let subtitle = image.subtitle.trim();
     let head = if subtitle.is_empty() { 40.0 } else { 60.0 };
     let chart_width = name_width + timeline;
-    let chart_height = SCALE + ROW * lines.len() as f64;
+    // Where the rows start.
+    let body = SCALE + if marks.is_empty() { 0.0 } else { LANE };
+    let chart_height = body + ROW * lines.len() as f64;
     let width = (PAD * 2.0 + chart_width).ceil();
     let height = (PAD * 2.0 + head + chart_height).ceil();
     let tx = |day: i64| name_width + x(day);
@@ -701,6 +761,9 @@ pub fn render(image: &RoadmapImage) -> Result<RenderedImage> {
         h = n(height),
     );
     let mut description = format!("{} rows", lines.len());
+    if !marks.is_empty() {
+        let _ = write!(description, ", {} milestones", marks.len());
+    }
     if let Some(d) = &image.deadline
         && !d.label.trim().is_empty()
     {
@@ -780,10 +843,11 @@ pub fn render(image: &RoadmapImage) -> Result<RenderedImage> {
         for day in (from..=to).filter(|d| is_weekend(*d)) {
             let _ = write!(
                 s,
-                r#"<rect x="{}" y="{SCALE}" width="{}" height="{}"/>"#,
+                r#"<rect x="{}" y="{}" width="{}" height="{}"/>"#,
                 n(tx(day)),
+                n(body),
                 n(dw),
-                n(chart_height - SCALE)
+                n(chart_height - body)
             );
         }
         s.push_str("</g>");
@@ -846,6 +910,15 @@ pub fn render(image: &RoadmapImage) -> Result<RenderedImage> {
         p.ink3,
         esc(&fit(&image.name_header, LABEL_SIZE, name_width - 24.0))
     );
+    if !marks.is_empty() {
+        line(&mut s, 0.0, body, chart_width, body, p.line);
+        let _ = write!(
+            s,
+            r#"<text x="16" y="{}" font-size="12" fill="{}">Milestones</text>"#,
+            n(SCALE + LANE / 2.0 + 4.0),
+            p.ink3
+        );
+    }
 
     // Rows.
     let late_into: HashSet<usize> = image
@@ -859,7 +932,7 @@ pub fn render(image: &RoadmapImage) -> Result<RenderedImage> {
         .collect();
     let mut clip = 0;
     for (i, (row, label)) in lines.iter().zip(&labels).enumerate() {
-        let top = SCALE + ROW * i as f64;
+        let top = body + ROW * i as f64;
         let mid = top + ROW / 2.0;
         let text_y = mid + 4.5;
         if i + 1 < lines.len() {
@@ -909,6 +982,7 @@ pub fn render(image: &RoadmapImage) -> Result<RenderedImage> {
                 start,
                 end,
                 done,
+                milestone,
                 progress,
                 color: c,
             } => {
@@ -943,6 +1017,21 @@ pub fn render(image: &RoadmapImage) -> Result<RenderedImage> {
                     },
                     esc(&fit(title, NAME_SIZE, name_width - name_x - 10.0))
                 );
+
+                if *milestone {
+                    // Its diamond is drawn over the arrows.
+                    if let Some(Label::Beside(text)) = label {
+                        let _ = write!(
+                            s,
+                            r#"<text x="{}" y="{}" font-size="12" fill="{}">{}</text>"#,
+                            n(tx(*end) + dw / 2.0 + DIAMOND_LABEL),
+                            n(mid + 4.0),
+                            p.ink2,
+                            esc(text)
+                        );
+                    }
+                    continue;
+                }
 
                 // The bar, flagged as on the page: overdue, past the target date, late.
                 let left = tx(*start);
@@ -1052,18 +1141,37 @@ pub fn render(image: &RoadmapImage) -> Result<RenderedImage> {
             continue;
         };
         let late = to_start <= from_end;
-        let x2 = tx(to_start);
+        // A diamond may be wider than its day.
+        let is_mark = |row: usize| {
+            matches!(
+                lines[row],
+                Line::Item {
+                    milestone: true,
+                    ..
+                }
+            )
+        };
+        let mut x2 = tx(to_start);
+        if is_mark(b) {
+            x2 = x2.min(x2 + dw / 2.0 - DIAMOND - 1.0);
+        }
         // From the bar's end, or past its label when the label is beside it and the arrow
         // would otherwise run through it.
         let mut x1 = tx(from_end + 1);
+        let mut text_at = x1 + 6.0;
+        if is_mark(a) {
+            let middle = tx(from_end) + dw / 2.0;
+            x1 = x1.max(middle + DIAMOND + 1.0);
+            text_at = middle + DIAMOND_LABEL;
+        }
         if let Some(Some(Label::Beside(text))) = labels.get(a) {
-            let past = x1 + 6.0 + text_width(text, LABEL_SIZE) + 4.0;
+            let past = text_at + text_width(text, LABEL_SIZE) + 4.0;
             if x2 > past + 8.0 {
                 x1 = past;
             }
         }
-        let y1 = SCALE + ROW * a as f64 + ROW / 2.0;
-        let y2 = SCALE + ROW * b as f64 + ROW / 2.0;
+        let y1 = body + ROW * a as f64 + ROW / 2.0;
+        let y2 = body + ROW * b as f64 + ROW / 2.0;
         let bend = (x2 - x1).abs().max(32.0) / 2.0;
         let _ = write!(
             s,
@@ -1087,6 +1195,75 @@ pub fn render(image: &RoadmapImage) -> Result<RenderedImage> {
         );
     }
     s.push_str("</g>");
+
+    // Diamonds: over a bar or an arrow, with a rim of the panel's color; hollow once reached.
+    let diamond = |s: &mut String, day: i64, cy: f64, done: bool| {
+        let cx = tx(day) + dw / 2.0;
+        let ink = if !done && day < today {
+            p.danger
+        } else {
+            p.rubric
+        };
+        let path = |r: f64| {
+            format!(
+                "M{} {}L{} {}L{} {}L{} {}Z",
+                n(cx),
+                n(cy - r),
+                n(cx + r),
+                n(cy),
+                n(cx),
+                n(cy + r),
+                n(cx - r),
+                n(cy)
+            )
+        };
+        let _ = write!(
+            s,
+            r#"<path d="{}" fill="{}"/><path d="{}" fill="{}" stroke="{ink}" stroke-width="1.5"/>"#,
+            path(DIAMOND + 2.5),
+            p.raised,
+            path(DIAMOND - 0.5),
+            if done { p.raised } else { ink },
+        );
+    };
+    let row_mid = |i: usize| body + ROW * i as f64 + ROW / 2.0;
+    for (i, row) in lines.iter().enumerate() {
+        if let Line::Item {
+            milestone: true,
+            end,
+            done,
+            ..
+        } = row
+        {
+            diamond(&mut s, *end, row_mid(i), *done);
+        }
+    }
+    // On the line every diamond shows; a name only where it runs into no other milestone.
+    let mut taken = f64::MIN;
+    for (i, (day, mark)) in marks.iter().enumerate() {
+        diamond(&mut s, *day, SCALE + LANE / 2.0, mark.done);
+        if let Some((row, ..)) = mark.row.as_deref().and_then(|id| bars.get(id)) {
+            diamond(&mut s, *day, row_mid(*row), mark.done);
+        }
+        let middle = tx(*day) + dw / 2.0;
+        let text = fit(&mark.title, LABEL_SIZE, SIDE_LABEL_MAX);
+        let end = middle + DIAMOND_LABEL + text_width(&text, LABEL_SIZE);
+        let next = marks
+            .get(i + 1)
+            .map_or(f64::MAX, |(d, _)| tx(*d) + dw / 2.0 - DIAMOND - 4.0);
+        if middle - DIAMOND < taken || end > next {
+            continue;
+        }
+        taken = end;
+        let _ = write!(
+            s,
+            r#"<text x="{}" y="{}" font-size="12" fill="{}">{}</text>"#,
+            n(middle + DIAMOND_LABEL),
+            n(SCALE + LANE / 2.0 + 4.0),
+            p.ink2,
+            esc(&text)
+        );
+    }
 
     // Today and the target date, with a tag each on the scale.
     let mut tags: Vec<(f64, String, &str)> = Vec::new();
@@ -1157,6 +1334,7 @@ mod tests {
             start: start.into(),
             end: end.into(),
             done: false,
+            milestone: false,
             progress: None,
             color: None,
         }
@@ -1172,6 +1350,7 @@ mod tests {
             deadline: None,
             rows,
             links: vec![],
+            milestones: vec![],
             theme: ImageTheme::Clean,
         }
     }
@@ -1346,6 +1525,74 @@ mod tests {
         assert_eq!(theme, ImageTheme::CleanDark);
     }
 
+    fn milestone(title: &str, date: &str, row: Option<&str>) -> ImageMilestone {
+        ImageMilestone {
+            title: title.into(),
+            date: date.into(),
+            done: false,
+            row: row.map(Into::into),
+        }
+    }
+
+    #[test]
+    fn milestones_have_a_line_and_a_diamond_on_their_row() {
+        let plain = image(vec![item("a", "Plan", "2026-11-23", "2026-12-18")]);
+        let before = render(&plain).unwrap();
+        assert!(!before.svg.contains(">Milestones<"));
+        let mut img = plain;
+        img.milestones = vec![
+            milestone("Launch <1>", "2026-12-11", Some("a")),
+            milestone("Elsewhere", "2027-01-15", Some("gone")),
+        ];
+        let out = render(&img).unwrap();
+        assert_eq!(out.height, before.height + LANE as u32);
+        assert!(out.svg.contains(">Milestones<"));
+        assert!(out.svg.contains(">Launch &lt;1&gt;<"));
+        // The range grows to the one in January.
+        assert!(out.svg.contains(">Jan 2027<"));
+        // Two on the line and one on the row, each with its rim.
+        assert_eq!(out.svg.matches(r#"stroke-width="1.5"/>"#).count(), 3);
+        // Reached: hollow. Missed: in the danger color.
+        let filled = r##"fill="#5f5e5b" stroke="#5f5e5b""##;
+        assert_eq!(out.svg.matches(filled).count(), 3);
+        img.milestones[0].done = true;
+        img.milestones[1].date = "2026-11-02".into();
+        let svg = render(&img).unwrap().svg;
+        assert_eq!(svg.matches(filled).count(), 0);
+        assert!(svg.contains(r##"fill="#d44c47" stroke="#d44c47""##));
+    }
+
+    #[test]
+    fn a_milestone_row_is_a_diamond_with_its_name_beside_it() {
+        let mut row = item("m", "Files to the printer", "2026-11-16", "2026-11-27");
+        if let ImageRow::Item { milestone, .. } = &mut row {
+            *milestone = true;
+        }
+        let mut img = image(vec![item("a", "Plan", "2026-11-16", "2026-11-26"), row]);
+        img.links = vec![ImageLink {
+            from: "a".into(),
+            to: "m".into(),
+        }];
+        let svg = render(&img).unwrap().svg;
+        // One bar only, and the arrow is not late: the milestone is its last day alone.
+        assert_eq!(svg.matches(r#"rx="5" fill="none""#).count(), 1);
+        assert_eq!(svg.matches("url(#arrow-late)").count(), 0);
+        assert!(!svg.contains(">Milestones<"), "no line for a row's own");
+    }
+
+    #[test]
+    fn names_of_milestones_give_way_to_the_next_diamond() {
+        let mut img = image(vec![]);
+        img.milestones = vec![
+            milestone("Second one, right after", "2026-12-02", None),
+            milestone("A name far too long to fit", "2026-12-01", None),
+        ];
+        // Milestones alone make an image.
+        let svg = render(&img).unwrap().svg;
+        assert!(svg.contains(">Second one, right after<"));
+        assert!(!svg.contains("A name far too long"));
+    }
+
     #[test]
     fn bad_input_is_refused() {
         assert!(render(&image(vec![])).is_err());
@@ -1386,6 +1633,7 @@ mod tests {
                     start: "2026-10-01".into(),
                     end: "2026-12-18".into(),
                     done: false,
+                    milestone: false,
                     progress: Some(0.4),
                     color: Some("#e0a030".into()),
                 },
@@ -1396,6 +1644,7 @@ mod tests {
                     start: "2027-01-04".into(),
                     end: "2027-02-26".into(),
                     done: false,
+                    milestone: false,
                     progress: Some(0.0),
                     color: None,
                 },
@@ -1404,6 +1653,7 @@ mod tests {
                 from: "e1".into(),
                 to: "e2".into(),
             }],
+            milestones: vec![],
             theme: ImageTheme::Dark,
         };
         let out = render(&img).unwrap();

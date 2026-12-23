@@ -121,10 +121,12 @@ mod tests {
                 start: "2026-11-23".into(),
                 end: "2026-12-04".into(),
                 done: false,
+                milestone: false,
                 progress: Some(0.5),
                 color: Some("#cc3333".into()),
             }],
             links: vec![],
+            milestones: vec![],
             theme: taskmaster_core::ImageTheme::Dark,
         };
         let svg = taskmaster_core::render_roadmap(&image).unwrap();

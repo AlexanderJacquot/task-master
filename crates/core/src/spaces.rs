@@ -1341,6 +1341,7 @@ impl SharePlan {
                     assignee_id: None,
                     // Shown on the team's copy; Jira sync keeps to the personal space.
                     jira_key: t.jira_key.clone(),
+                    milestone: t.milestone,
                 },
             });
         }

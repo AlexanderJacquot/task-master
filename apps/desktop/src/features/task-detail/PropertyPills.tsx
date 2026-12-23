@@ -28,6 +28,7 @@ import { createEpic, createProject } from "../../store/actions";
 import { useStoreState, useTaskStore } from "../../store/context";
 import { EpicMark } from "../organize/EpicMark";
 import { ProjectMark } from "../organize/ProjectMark";
+import { MilestoneToggle } from "./MilestoneToggle";
 import { GHOST, PILL, SET } from "./pill";
 import { TagPicker } from "./TagPicker";
 
@@ -211,7 +212,7 @@ export function PropertyPills({
   const prioritySet = task.priority !== "normal";
 
   // Fixed order, the same as the side panel: status, project, epic, priority, due,
-  // today, estimate, then tags. Unset properties stay in place as quiet pills.
+  // today, estimate, milestone, then tags. Unset properties stay in place as quiet pills.
   return (
     <div className="flex flex-wrap items-center gap-2">
       <SelectPill
@@ -328,6 +329,7 @@ export function PropertyPills({
         {pickedToday ? "On Today" : "Add to Today"}
       </button>
       <EstimatePill task={task} today={today} change={change} />
+      <MilestoneToggle task={task} change={change} pill />
       <TagPicker task={task} variant="pill" />
     </div>
   );

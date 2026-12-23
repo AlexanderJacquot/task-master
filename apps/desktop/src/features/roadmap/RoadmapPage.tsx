@@ -2,6 +2,7 @@ import { Link, useNavigate } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { BookmarkIcon as Bookmark, RoadmapIcon } from "../../components/TaskIcons";
 import { Button, cx, FOCUS, InlineInput, Select } from "../../components/ui";
+import { parseIso } from "../../lib/calendar";
 import { isoDate } from "../../lib/dates";
 import { loadOpenOnDoubleClick } from "../../lib/roadmapPrefs";
 import type { RoadmapImage, View } from "../../lib/types";
@@ -15,14 +16,24 @@ import {
   updateTask,
   updateView,
 } from "../../store/actions";
-import { useStoreState, useTaskStore } from "../../store/context";
+import { useApi, useStoreState, useTaskStore } from "../../store/context";
+import { useCalendarEvents } from "../calendar/useCalendarEvents";
 import { type Completion, closedTaskIds } from "../lineage/graph";
 import { EditableTitle } from "../shell/EditableTitle";
 import { MultiPick } from "../shell/FilterBar";
 import { useOpenTask } from "../shell/useOpenTask";
+import { AddMilestoneButton } from "./AddMilestone";
 import { ExportImageMenu } from "./ExportImageMenu";
 import { currentImageTheme } from "./exportImage";
-import { asOfLabel, cancelledTaskIds, roadmapImage, roadmapItems, roadmapTasks } from "./model";
+import { eventMarks, type Landmark, milestonesOf } from "./landmarks";
+import {
+  asOfLabel,
+  cancelledTaskIds,
+  milestoneProjects,
+  roadmapImage,
+  roadmapItems,
+  roadmapTasks,
+} from "./model";
 import { RoadmapChart } from "./RoadmapChart";
 import {
   filterOf,
@@ -42,7 +53,17 @@ import {
   saveLayout,
   saveRowHeight,
 } from "./saved";
-import { type Bar, type Group, type Item, linksOf, rangeOf, rowsOf, zoomFor } from "./timeline";
+import {
+  type Bar,
+  dayNumber,
+  type Group,
+  type Item,
+  isoOf,
+  linksOf,
+  rangeOf,
+  rowsOf,
+  zoomFor,
+} from "./timeline";
 
 const control = "rounded-lg border border-line-strong bg-raised px-3 py-2 text-sm text-ink";
 
@@ -158,12 +179,44 @@ export function RoadmapPage({
     () => (deadlineDate && epic ? { date: deadlineDate, label: epic.name } : null),
     [deadlineDate, epic],
   );
+  // Milestones and the calendar's all-day events, on a line under the scale (ADR 056).
+  const milestones = useMemo(
+    () =>
+      milestonesOf(all, {
+        projects: milestoneProjects(epic, effectiveFilter),
+        epicId,
+        closed,
+        cancelled,
+      }),
+    [all, epic, effectiveFilter, epicId, closed, cancelled],
+  );
   const range = useMemo(() => {
     const dates: string[] = [];
     for (const item of items) if (item.bar) dates.push(item.bar.start, item.bar.end);
     if (deadlineDate) dates.push(deadlineDate);
+    for (const mark of milestones) dates.push(mark.start);
     return rangeOf(dates, today, effectiveFilter.zoom);
-  }, [items, deadlineDate, today, effectiveFilter.zoom]);
+  }, [items, deadlineDate, today, effectiveFilter.zoom, milestones]);
+  const eventRange = useMemo(() => {
+    const after = isoOf(dayNumber(range.from) + range.days);
+    return {
+      from: parseIso(range.from).getTime(),
+      to: parseIso(after).getTime(),
+      from_date: range.from,
+      to_date: after,
+    };
+  }, [range]);
+  const { events } = useCalendarEvents(useApi().calendar, eventRange);
+  const landmarks = useMemo(() => [...milestones, ...eventMarks(events)], [milestones, events]);
+  const rowMarks = useMemo(() => {
+    const map = new Map<string, Landmark[]>();
+    if (level === "epics")
+      for (const mark of milestones) {
+        const id = mark.task?.epicId;
+        if (id) map.set(id, [...(map.get(id) ?? []), mark]);
+      }
+    return map;
+  }, [milestones, level]);
   const scheduled = items.filter((item) => item.bar).length;
   const late = links.filter((link) => link.late).length;
   const pastDeadline = deadlineDate
@@ -200,8 +253,10 @@ export function RoadmapPage({
    * (their own fields, changed at once); its start is the roadmap's.
    */
   async function setBar(id: string, bar: Bar) {
-    changeLayout({ ...layout, starts: { ...layout.starts, [id]: bar.start } });
     const state = store.getState();
+    // A milestone has no start: should it become an ordinary task, its estimate says.
+    if (level === "epics" || !state.tasks[id]?.milestone)
+      changeLayout({ ...layout, starts: { ...layout.starts, [id]: bar.start } });
     let result: unknown = true;
     if (level === "epics") {
       const e = state.epics[id];
@@ -214,6 +269,19 @@ export function RoadmapPage({
     }
     if (result) setError("");
     else setError(store.getState().lastError ?? "Could not change the date.");
+  }
+  /** A milestone moved on the line or on its epic's row: its task's due date. */
+  async function setMilestoneDate(id: string, date: string) {
+    const result = await updateTask(store, id, [{ due_date: date }]);
+    if (result) setError("");
+    else setError(store.getState().lastError ?? "Could not move the milestone.");
+  }
+  async function toggleMilestone(id: string) {
+    const task = store.getState().tasks[id];
+    if (!task) return;
+    const result = await updateTask(store, id, [{ milestone: !task.milestone }]);
+    if (result) setError("");
+    else setError(store.getState().lastError ?? "Could not change the milestone.");
   }
   /**
    * A bar taken off the chart (put there by mistake): the epic loses its target date, the
@@ -288,13 +356,14 @@ export function RoadmapPage({
     return () => clearTimeout(timer);
   }, [notice]);
 
-  /** The page as an image (ADR 034): only what has a bar. */
+  /** The page as an image (ADR 034): what has a bar, and milestones; no calendar events. */
   function exportedImage(): RoadmapImage {
     return roadmapImage({
       level,
       epic,
       viewName: view?.name ?? (projectId ? (projects[projectId]?.name ?? null) : null),
       items,
+      milestones,
       filter: effectiveFilter,
       collapsed,
       projects,
@@ -328,13 +397,14 @@ export function RoadmapPage({
           Epic page
         </Button>
       )}
+      <AddMilestoneButton projectId={epic?.project_id ?? projectId ?? null} epicId={epicId} />
       <Button size="sm" onClick={() => setTodaySeq((n) => n + 1)}>
         Today
       </Button>
       <ExportImageMenu
         build={exportedImage}
         today={today}
-        disabled={scheduled === 0}
+        disabled={scheduled === 0 && milestones.length === 0}
         onDone={(message) => {
           setError("");
           setNotice(message);
@@ -544,7 +614,7 @@ export function RoadmapPage({
           {notice}
         </p>
       )}
-      {rows.length ? (
+      {rows.length || milestones.length ? (
         <RoadmapChart
           rows={rows}
           links={links}
@@ -570,6 +640,11 @@ export function RoadmapPage({
           onClear={(id) => void clearBar(id)}
           onDeadline={(date) => void setDeadline(date)}
           onToggleGroup={toggleGroup}
+          landmarks={landmarks}
+          rowMarks={rowMarks}
+          onMilestoneDate={(id, date) => void setMilestoneDate(id, date)}
+          onOpenTask={openTask}
+          onToggleMilestone={level === "tasks" ? (id) => void toggleMilestone(id) : undefined}
         />
       ) : (
         <p className="px-6 py-10 text-center text-sm text-ink-3">

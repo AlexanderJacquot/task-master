@@ -2,6 +2,7 @@ import { ChevronDown, ChevronRight } from "lucide-react";
 import { memo, useState } from "react";
 import { DatePicker } from "../../components/DatePicker";
 import { AssigneeAvatar } from "../../components/MemberAvatar";
+import { MilestoneMark } from "../../components/MilestoneMark";
 import { AgentsIcon as Bot, PriorityIcon as Flag } from "../../components/TaskIcons";
 import { Chip, cx, Dot, PRIORITIES, PRIORITY_STYLE, Select, TaskCheck } from "../../components/ui";
 import { formatDue } from "../../lib/dates";
@@ -149,6 +150,7 @@ export const TaskRow = memo(function TaskRow(p: Props) {
               aria-label="Agent task"
             />
           )}
+          {task.milestone && <MilestoneMark done={done} />}
           {task.title}
         </button>
       )}

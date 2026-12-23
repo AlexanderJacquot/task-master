@@ -24,7 +24,9 @@ use crate::model::{
     Task, TaskOwner, VIEW_SPEC_VERSION, ViewFilter, ViewScope, ViewSpec,
 };
 use crate::parse::dates::{to_days, to_iso};
-use crate::roadmap_image::{ImageDeadline, ImageLink, ImageRow, ImageTheme, RoadmapImage};
+use crate::roadmap_image::{
+    ImageDeadline, ImageLink, ImageMilestone, ImageRow, ImageTheme, RoadmapImage,
+};
 
 /// Working days a new epic bar takes, and how early an epic without tasks starts.
 const EPIC_DAYS: i64 = 10;
@@ -181,11 +183,15 @@ fn hull<'b>(bars: impl IntoIterator<Item = &'b Bar>) -> Option<Bar> {
 }
 
 /// A task's bar: it ends on the due date and starts on the roadmap's start for it, or as
-/// many working days earlier as its estimate takes. No due date, no bar.
+/// many working days earlier as its estimate takes. No due date, no bar. A milestone is its
+/// due date alone.
 fn bar_of(task: &Task, starts: &BTreeMap<Id, IsoDate>) -> Result<Option<Bar>> {
     let Some(end) = &task.due_date else {
         return Ok(None);
     };
+    if task.milestone {
+        return Ok(Some(Bar::new(end, end)));
+    }
     let start = match starts.get(&task.id) {
         Some(start) => start.clone(),
         None => add_working_days(end, -(estimate_days(task.estimate_min) - 1))?,
@@ -218,6 +224,7 @@ struct Item {
     rank: String,
     bar: Option<Bar>,
     done: bool,
+    milestone: bool,
     progress: Option<f64>,
     color: Option<String>,
     /// A project id, [`FILTER_NONE`], or "" without groups.
@@ -233,6 +240,7 @@ fn task_item(task: &Task, bar: Option<Bar>, done: bool) -> Item {
         rank: task.rank.clone(),
         bar,
         done,
+        milestone: task.milestone,
         progress: None,
         color: None,
         group: String::new(),
@@ -299,6 +307,7 @@ fn epic_items(
                 rank: epic.rank.clone(),
                 bar: epic_bar(epic, starts, &bars)?,
                 done: epic.state != EpicState::Active,
+                milestone: false,
                 progress: Some(if list.is_empty() {
                     0.0
                 } else {
@@ -434,6 +443,7 @@ fn image_rows(items: &[Item], rows: &[Row]) -> Vec<ImageRow> {
                     start: bar.start.clone(),
                     end: bar.end.clone(),
                     done: item.done,
+                    milestone: item.milestone,
                     progress: item.progress,
                     color: item.color.clone(),
                 })
@@ -471,6 +481,37 @@ fn image_links(items: &[Item], rows: &[ImageRow]) -> Vec<ImageLink> {
         }
     }
     links
+}
+
+/// The milestones on the line under the scale, by date (`tasks` are in order): not cancelled
+/// ones, nor `epic`'s own, which have a row each on its timeline. On the roadmap of epics
+/// each also goes on its epic's row. Reached ones stay whatever the completion filter.
+fn image_milestones(
+    tasks: &[&Task],
+    projects: &[Id],
+    epic: Option<&Epic>,
+    done: &HashSet<&str>,
+    cancelled: &HashSet<&str>,
+) -> Vec<ImageMilestone> {
+    let mut out: Vec<ImageMilestone> = tasks
+        .iter()
+        .filter(|t| t.milestone && !cancelled.contains(t.id.as_str()))
+        .filter(|t| {
+            projects.is_empty()
+                || (projects.iter()).any(|p| *p == t.project_id.as_deref().unwrap_or(FILTER_NONE))
+        })
+        .filter(|t| epic.is_none_or(|e| t.epic_id.as_ref() != Some(&e.id)))
+        .filter_map(|t| {
+            Some(ImageMilestone {
+                title: t.title.clone(),
+                date: t.due_date.clone()?,
+                done: done.contains(t.id.as_str()),
+                row: t.epic_id.clone().filter(|_| epic.is_none()),
+            })
+        })
+        .collect();
+    out.sort_by(|a, b| a.date.cmp(&b.date));
+    out
 }
 
 /// "Nov 21, 2026".
@@ -629,6 +670,19 @@ pub fn roadmap_image(
     let rows = image_rows(&scheduled, &rows);
     let links = image_links(&scheduled, &rows);
 
+    // An epic's timeline shows the other milestones of its home project, if it has one.
+    let home: Vec<Id> = epic
+        .and_then(|e| e.project_id.clone())
+        .into_iter()
+        .collect();
+    let milestones = image_milestones(
+        &all,
+        if epic.is_some() { &home } else { picked },
+        epic,
+        &closed,
+        &cancelled,
+    );
+
     let count = scheduled.len();
     let noun = match (epic.is_some(), count == 1) {
         (false, true) => "epic",
@@ -674,6 +728,7 @@ pub fn roadmap_image(
         }),
         rows,
         links,
+        milestones,
         theme: options.theme,
     })
 }
@@ -773,9 +828,14 @@ mod tests {
         for case in &v.cases {
             let got = roadmap_image(data, &case.spec, &case.options).unwrap();
             assert_eq!(got, case.expected, "case '{}'", case.name);
-            // And it draws, when there is a bar to draw.
+            // And it draws, when there is something to draw.
             let drawn = crate::roadmap_image::render(&got);
-            assert_eq!(drawn.is_ok(), !got.rows.is_empty(), "case '{}'", case.name);
+            assert_eq!(
+                drawn.is_ok(),
+                !(got.rows.is_empty() && got.milestones.is_empty()),
+                "case '{}'",
+                case.name
+            );
         }
     }
 

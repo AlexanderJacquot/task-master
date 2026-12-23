@@ -646,3 +646,120 @@ it("drags the chart with the middle button, without selecting, moving or drawing
   expect(screen.queryByRole("button", { name: /^Later, / })).toBeNull();
   expect(commands).toHaveLength(0);
 });
+
+// ---------------------------------------------------------------------------------------
+// Milestones (ADR 056)
+
+const onLine = (title: string) =>
+  within(screen.getByRole("list", { name: "Milestones and events" })).getByRole("button", {
+    name: new RegExp(`^Milestone ${title}, `),
+  });
+const marksOf = (id: string) => [
+  ...document.querySelectorAll<HTMLElement>(`[data-milestone="${id}"]`),
+];
+
+it("slides a milestone along the line and on its epic's row, and opens it with a click", async () => {
+  const launch = epic({ id: "e1", name: "Launch", target_date: day(30) });
+  const beta = task({ id: "m1", title: "Beta", epic_id: "e1", due_date: day(10), milestone: true });
+  const { store, commands } = await setup({ epics: [launch], tasks: [beta] });
+  const [line, row] = marksOf("m1");
+  if (!line || !row) throw new Error("expected a diamond on the line and one on the row");
+  const width = DAY_WIDTH.month;
+  const at = (el: HTMLElement) => Number.parseFloat(el.style.left);
+  const [lineAt, rowAt] = [at(line), at(row)];
+
+  // Both follow the pointer; Escape puts them back.
+  drag(line, 100, 100 + 3 * width, false);
+  expect(marksOf("m1").map(at)).toEqual([lineAt + 3 * width, rowAt + 3 * width]);
+  fireEvent.keyDown(timeline(), { key: "Escape" });
+  expect(marksOf("m1").map(at)).toEqual([lineAt, rowAt]);
+  expect(commands).toHaveLength(0);
+
+  drag(line, 100, 100 + 3 * width);
+  await waitFor(() => expect(store.getState().tasks.m1?.due_date).toBe(day(13)));
+  expect(commands).toEqual([[{ type: "update_task", id: "m1", changes: [{ due_date: day(13) }] }]]);
+  await waitFor(() => expect(store.getState().pending).toBe(0));
+
+  // From the epic's row, which leaves the epic's own date alone.
+  drag(marksOf("m1")[1] as HTMLElement, 100, 100 - 2 * width);
+  await waitFor(() => expect(store.getState().tasks.m1?.due_date).toBe(day(11)));
+  expect(store.getState().epics.e1?.target_date).toBe(day(30));
+  await waitFor(() => expect(store.getState().pending).toBe(0));
+
+  fireEvent.keyDown(onLine("Beta"), { key: "ArrowRight", shiftKey: true });
+  await waitFor(() => expect(store.getState().tasks.m1?.due_date).toBe(day(18)));
+  await waitFor(() => expect(store.getState().pending).toBe(0));
+  expect(commands).toHaveLength(3);
+
+  // A press that does not move it opens its task.
+  drag(onLine("Beta"), 100, 100);
+  expect(await screen.findByRole("button", { name: "Milestone", pressed: true })).toBeTruthy();
+  expect(commands).toHaveLength(3);
+});
+
+it("adds a milestone in the epic on screen, as one task", async () => {
+  const shop = project({ id: "p1", name: "Shop" });
+  const launch = epic({ id: "e1", name: "Launch", project_id: "p1", target_date: day(30) });
+  const { store, commands } = await setup(
+    { epics: [launch], projects: [shop], tasks: [task({ epic_id: "e1", due_date: day(3) })] },
+    "/roadmap?epic=e1",
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Add milestone" }));
+  const form = within(await screen.findByRole("dialog", { name: "Add a milestone" }));
+  expect(form.getByRole("combobox", { name: "Project or epic" }).textContent).toBe("Shop / Launch");
+  const submit = form.getByRole("button", { name: "Add milestone" }) as HTMLButtonElement;
+  fireEvent.change(form.getByRole("textbox", { name: "Milestone name" }), {
+    target: { value: "Public launch" },
+  });
+  // It needs its date.
+  expect(submit.disabled).toBe(true);
+  fireEvent.click(form.getByRole("button", { name: "Milestone date" }));
+  fireEvent.click(await screen.findByRole("button", { name: "In a week" }));
+  await waitFor(() => expect(submit.disabled).toBe(false));
+  fireEvent.click(submit);
+  await waitFor(() => expect(commands).toHaveLength(1));
+  expect(commands[0]).toHaveLength(1);
+  expect(commands[0]?.[0]).toMatchObject({
+    type: "create_task",
+    task: {
+      title: "Public launch",
+      due_date: day(7),
+      milestone: true,
+      project_id: "p1",
+      epic_id: "e1",
+    },
+  });
+  // On its own epic's timeline it has a row, and no line is needed.
+  expect(await screen.findByRole("button", { name: /^Milestone Public launch, / })).toBeTruthy();
+  expect(screen.queryByRole("list", { name: "Milestones and events" })).toBeNull();
+  expect(Object.values(store.getState().tasks).filter((t) => t.milestone)).toHaveLength(1);
+});
+
+it("makes a task a milestone from its row's menu, and slides it without an end to resize", async () => {
+  const launch = epic({ id: "e1", name: "Launch", target_date: day(30) });
+  const files = task({ id: "t1", title: "Files", epic_id: "e1", due_date: day(9) });
+  const { store } = await setup({ epics: [launch], tasks: [files] }, "/roadmap?epic=e1");
+  fireEvent.contextMenu(bar("Files"));
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Make it a milestone" }));
+  await waitFor(() => expect(store.getState().tasks.t1?.milestone).toBe(true));
+  await waitFor(() => expect(store.getState().pending).toBe(0));
+  const diamond = await screen.findByRole("button", { name: /^Milestone Files, / });
+  expect(diamond.querySelector("[data-handle]")).toBeNull();
+  fireEvent.keyDown(diamond, { key: "ArrowRight", ctrlKey: true });
+  await waitFor(() => expect(store.getState().tasks.t1?.due_date).toBe(day(10)));
+  // Its start is no one's: an ordinary task again, its estimate says where it starts.
+  expect(loadLayout().starts.t1).toBeUndefined();
+});
+
+it("exports milestones, even with no epic scheduled, and never calendar events", async () => {
+  const quarter = task({ title: "End of quarter", due_date: day(20), milestone: true });
+  await setup({ tasks: [quarter] });
+  expect(onLine("End of quarter")).toBeTruthy();
+  fireEvent.pointerDown(screen.getByRole("button", { name: "Export image" }), { button: 0 });
+  fireEvent.click(await screen.findByRole("menuitem", { name: /SVG/ }));
+  await waitFor(() => expect(exported).toHaveLength(1));
+  expect(exported[0]?.image.milestones).toEqual([
+    { title: "End of quarter", date: day(20), done: false, row: null },
+  ]);
+  expect(exported[0]?.image.rows).toEqual([]);
+});

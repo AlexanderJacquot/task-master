@@ -99,11 +99,13 @@ export type Bar = { start: string; end: string };
 /**
  * A task's bar: it ends on the due date and starts on the roadmap's start for it, or as
  * many working days earlier as its estimate takes. A start after the end is pulled back to
- * the end (the due date moved earlier elsewhere). No due date, no bar.
+ * the end (the due date moved earlier elsewhere). No due date, no bar. A milestone is its
+ * due date alone (ADR 056).
  */
 export function barOf(task: Task, starts: Readonly<Record<string, string>>): Bar | null {
   const end = task.due_date;
   if (!end) return null;
+  if (task.milestone) return { start: end, end };
   const start = starts[task.id] ?? addWorkingDays(end, -(estimateDays(task.estimate_min) - 1));
   return { start: earlier(start, end), end };
 }
@@ -258,6 +260,8 @@ export type Item = {
   length: number;
   /** A done task, or an epic that is done or dropped. */
   done: boolean;
+  /** A task drawn as a diamond on its last day instead of a bar (ADR 056). */
+  milestone: boolean;
   /** The share of an epic's tasks that are done, 0 to 1; `null` for a task. */
   progress: number | null;
   color: string | null;
@@ -280,8 +284,9 @@ export function taskItem(task: Task, bar: Bar | null, done: boolean): Item {
     title: task.title,
     rank: task.rank,
     bar,
-    length: estimateDays(task.estimate_min),
+    length: task.milestone ? 1 : estimateDays(task.estimate_min),
     done,
+    milestone: !!task.milestone,
     progress: null,
     color: null,
     group: "",
@@ -342,6 +347,7 @@ export function epicItems(
       bar: epicBar(epic, starts, bars),
       length: EPIC_DAYS,
       done: epic.state !== "active",
+      milestone: false,
       progress: list.length ? done / list.length : 0,
       color: epic.color,
       group: groupOf(epic),
@@ -443,10 +449,10 @@ export function rowsOf(
   return rows;
 }
 
-/** From the earliest to the latest of everything the rows show, and the target date. */
-export function extentOf(rows: Row[], deadline: string | null): Bar | null {
+/** From the earliest to the latest of everything the rows show, and of other `dates`. */
+export function extentOf(rows: Row[], dates: string[]): Bar | null {
   const bars = rows.flatMap((row) => (row.kind === "item" ? row.item.bar : row.span) ?? []);
-  if (deadline) bars.push({ start: deadline, end: deadline });
+  for (const date of dates) bars.push({ start: date, end: date });
   if (!bars.length) return null;
   return {
     start: bars.map((bar) => bar.start).reduce(earlier),

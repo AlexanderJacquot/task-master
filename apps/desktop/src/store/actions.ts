@@ -92,6 +92,8 @@ export interface NewTaskInput {
   tag_ids?: string[];
   /** Markdown. */
   description?: string;
+  /** A day that matters (ADR 056): a diamond on the roadmap, on its due date. */
+  milestone?: boolean;
   /** A team member (ADR 033): only on a task created in the team space. */
   assignee_id?: string | null;
   /** Where a task outside any project or parent goes (default personal). */
@@ -175,6 +177,7 @@ export async function createTask(
   };
   const assignee = team ? (input.assignee_id ?? null) : null;
   if (assignee) task.assignee_id = assignee;
+  if (input.milestone) task.milestone = true;
   const reporter = team ? s.team?.info?.me?.id : undefined;
   if (reporter) task.reporter_id = reporter;
   const block: TimeBlock | null =
@@ -220,6 +223,7 @@ export async function createTask(
           tag_ids: task.tag_ids,
           ...(task.description && { description: task.description }),
           ...(assignee && { assignee_id: assignee }),
+          ...(input.milestone && { milestone: true }),
         },
       },
       ...(block
@@ -281,6 +285,8 @@ export function applyTaskChanges(
       next.plan_skip_calendar = change.plan_skip_calendar;
     else if ("due_skip_calendar" in change && change.due_skip_calendar !== undefined)
       next.due_skip_calendar = change.due_skip_calendar;
+    else if ("milestone" in change && change.milestone !== undefined)
+      next.milestone = change.milestone;
     else if ("jira_key" in change) next.jira_key = change.jira_key ?? undefined;
     else if ("assignee_id" in change) next.assignee_id = change.assignee_id ?? undefined;
     else if ("estimate_min" in change) next.estimate_min = change.estimate_min ?? null;

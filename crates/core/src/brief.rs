@@ -44,6 +44,9 @@ pub(crate) fn brief(conn: &Connection, task_id: &str) -> Result<String> {
     if task.owner == TaskOwner::Agent {
         w!(out, "- Owner: agent (an agent's own task)")?;
     }
+    if task.milestone {
+        w!(out, "- Milestone: yes")?;
+    }
     if let Some(due) = &task.due_date {
         w!(out, "- Due: {due}")?;
     }

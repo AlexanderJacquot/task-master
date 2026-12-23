@@ -109,6 +109,8 @@ function describe(entry: Activity, lookup: Lookup): string[] {
             ? [`Kept the ${item} out of the calendar`]
             : [`Sent the ${item} to the calendar`];
         }
+        if (f.field === "milestone")
+          return [f.after === "1" ? "Made it a milestone" : "No longer a milestone"];
         if (f.field === "jira_key") {
           const key = JSON.parse(f.after) as string | null;
           return [key ? `Linked to Jira issue ${key}` : "Unlinked from Jira"];

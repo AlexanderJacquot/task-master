@@ -199,6 +199,9 @@ pub struct Task {
     /// Its due date is kept out of the connected calendar (ADR 044).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub due_skip_calendar: bool,
+    /// A day that matters: drawn as a diamond on its due date (ADR 056).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub milestone: bool,
     /// The Jira issue this task is linked to, e.g. `DATA-123` (ADR 049).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub jira_key: Option<String>,

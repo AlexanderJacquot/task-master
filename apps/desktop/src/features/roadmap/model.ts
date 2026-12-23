@@ -15,6 +15,7 @@ import type {
 import { compareStrings, FILTER_NONE } from "../../lib/views";
 import { closedTaskIds, filterLineage } from "../lineage/graph";
 import { imageLinks, imageRows } from "./exportImage";
+import { type Landmark, milestonesOf } from "./landmarks";
 import { filterOf, type Level, layoutOf, type RoadmapFilter } from "./saved";
 import { barOf, epicItems, type Item, linksOf, rowsOf, taskItem } from "./timeline";
 
@@ -87,6 +88,15 @@ export function roadmapItems(input: ItemsInput): Item[] {
     .map((task) => taskItem(task, barOf(task, starts), closed.has(task.id)));
 }
 
+/**
+ * The projects whose milestones the line shows: the ones picked, or on an epic's timeline
+ * its home project. Empty for all of them.
+ */
+export function milestoneProjects(epic: Epic | undefined, filter: RoadmapFilter): string[] {
+  if (epic) return epic.project_id ? [epic.project_id] : [];
+  return filter.projects;
+}
+
 /** "Nov 21, 2026" in the locale (the system's unless given). */
 export function asOfLabel(today: string, locale?: string): string {
   return new Date(`${today}T00:00:00Z`).toLocaleDateString(locale, {
@@ -104,6 +114,8 @@ export type ImageInput = {
   /** A saved view's name. */
   viewName: string | null;
   items: Item[];
+  /** The milestones on the line under the scale. */
+  milestones: Landmark[];
   filter: RoadmapFilter;
   collapsed: ReadonlySet<string>;
   projects: Readonly<Record<string, Project | undefined>>;
@@ -150,6 +162,14 @@ export function roadmapImage(input: ImageInput): RoadmapImage {
     deadline: deadline && epic ? { date: deadline, label: epic.name } : null,
     rows,
     links: imageLinks(linksOf(input.items), rows),
+    ...(input.milestones.length && {
+      milestones: input.milestones.map((mark) => ({
+        title: mark.title,
+        date: mark.start,
+        done: !!mark.task?.done,
+        row: level === "epics" ? (mark.task?.epicId ?? null) : null,
+      })),
+    }),
     theme: input.theme,
   };
 }
@@ -181,22 +201,31 @@ export function imageFromSpec(
   const filter = filterOf(spec);
   const layout = layoutOf(spec);
   const all = roadmapTasks(tasks);
+  const closed = closedTaskIds(data.tasks, data.statuses);
+  const cancelled = cancelledTaskIds(all, data.statuses);
+  const epic = epicId ? epics[epicId] : undefined;
   const items = roadmapItems({
     level,
     epicId,
     all,
     tasks,
     epics,
-    closed: closedTaskIds(data.tasks, data.statuses),
-    cancelled: cancelledTaskIds(all, data.statuses),
+    closed,
+    cancelled,
     filter,
     starts: layout.starts,
   });
   return roadmapImage({
     level,
-    epic: epicId ? epics[epicId] : undefined,
+    epic,
     viewName: options.view_name,
     items,
+    milestones: milestonesOf(all, {
+      projects: milestoneProjects(epic, filter),
+      epicId,
+      closed,
+      cancelled,
+    }),
     filter,
     collapsed: new Set(layout.collapsed),
     projects: byId(data.projects),

@@ -3005,3 +3005,34 @@ async fn a_project_with_its_own_columns_keeps_its_tasks_in_them() {
     assert_eq!(status_of(&task), checking);
     client.cancel().await.unwrap();
 }
+
+#[tokio::test]
+async fn a_task_can_be_made_a_milestone() {
+    let f = fixture();
+    let other = f.other.clone();
+    let client = connect(TaskServer::new(f.store, None).unwrap()).await;
+    let made = ok(
+        &client,
+        "create_task",
+        json!({ "title": "Public launch", "due_date": "2027-01-26", "milestone": true }),
+    )
+    .await;
+    assert!(made.contains(", milestone"), "{made}");
+    ok(
+        &client,
+        "update_task",
+        json!({ "task_id": other, "milestone": true }),
+    )
+    .await;
+    let brief = ok(&client, "get_task", json!({ "task_id": other })).await;
+    assert!(brief.contains("- Milestone: yes"), "{brief}");
+    ok(
+        &client,
+        "update_task",
+        json!({ "task_id": other, "milestone": false }),
+    )
+    .await;
+    let brief = ok(&client, "get_task", json!({ "task_id": other })).await;
+    assert!(!brief.contains("Milestone"), "{brief}");
+    client.cancel().await.unwrap();
+}

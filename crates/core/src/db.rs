@@ -42,6 +42,7 @@ const MIGRATIONS: &[M<'static>] = &[
     M::up(include_str!("../migrations/0028_member_picture.sql")),
     M::up(include_str!("../migrations/0029_agent_provider.sql")),
     M::up(include_str!("../migrations/0030_project_statuses.sql")),
+    M::up(include_str!("../migrations/0031_milestones.sql")),
 ];
 
 pub(crate) fn migrations() -> Migrations<'static> {

@@ -2118,3 +2118,41 @@ fn checkpoint_empties_the_write_ahead_log() {
     assert_eq!(titles, ["Written before suspend"]);
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn a_task_is_a_milestone_or_not() {
+    let mut s = store();
+    let made = add_task(
+        &mut s,
+        NewTask {
+            title: "Public launch".into(),
+            due_date: Some("2027-01-26".into()),
+            milestone: true,
+            ..NewTask::default()
+        },
+    );
+    assert!(made.milestone);
+    let ordinary = add_task(
+        &mut s,
+        NewTask {
+            title: "Write copy".into(),
+            ..NewTask::default()
+        },
+    );
+    assert!(!ordinary.milestone);
+    // The flag needs no due date: another device may clear it meanwhile.
+    s.execute(Command::UpdateTask {
+        id: ordinary.id.clone(),
+        changes: vec![TaskChange::Milestone(true)],
+    })
+    .unwrap();
+    assert!(task(&s, &ordinary.id).milestone);
+    s.undo().unwrap().expect("undo");
+    assert!(!task(&s, &ordinary.id).milestone);
+    s.execute(Command::UpdateTask {
+        id: made.id.clone(),
+        changes: vec![TaskChange::Milestone(false)],
+    })
+    .unwrap();
+    assert!(!task(&s, &made.id).milestone);
+}

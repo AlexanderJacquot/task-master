@@ -197,6 +197,7 @@ describe("rows", () => {
     bar: null,
     length: 1,
     done: false,
+    milestone: false,
     progress: null,
     color: null,
     group: "",
@@ -345,9 +346,9 @@ describe("zoom", () => {
       collapsed: true,
       span: bar,
     };
-    expect(extentOf([], null)).toBeNull();
-    expect(extentOf([group], null)).toEqual(bar);
-    expect(extentOf([group], "2026-12-31")).toEqual({ start: bar.start, end: "2026-12-31" });
+    expect(extentOf([], [])).toBeNull();
+    expect(extentOf([group], [])).toEqual(bar);
+    expect(extentOf([group], ["2026-12-31"])).toEqual({ start: bar.start, end: "2026-12-31" });
   });
 });
 
