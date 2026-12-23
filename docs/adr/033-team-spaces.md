@@ -1,7 +1,8 @@
 # ADR 033: Team spaces, behind a server switch
 
 Date: 2026-11-21 · Status: proposed (T1–T5 implemented on stacked branches `t1-spaces-core` … `t5-comments`; not yet tried in the running app)
-ADR 055 (accepted, not built yet) lets a device sync its personal space with another server than the team's.
+ADR 055 gives the team space a connection of its own: the personal space may sync with another
+server than the team's, or with none.
 
 ## Context
 

@@ -930,7 +930,14 @@ pub fn share_links(app: AppHandle, board_id: Option<String>) -> CommandResult<Sh
     let found = asked.into_iter().filter_map(|(space, account)| {
         let account = account?;
         let links = Client::new(&account.url, account.token).share_links(None);
-        let links = links.map_err(|e| format!("{}: {}", account.url, share_error(&e).message));
+        let links = links.map_err(|e| {
+            let message = share_error(&e).message;
+            if message.contains(&account.url) {
+                message
+            } else {
+                format!("{}: {message}", account.url)
+            }
+        });
         Some((space, links))
     });
     Ok(gather_links(found.collect()))

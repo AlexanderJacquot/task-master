@@ -312,6 +312,29 @@ fn files_live_next_to_the_database_and_are_mirrored_into_backups() {
 }
 
 #[test]
+fn only_what_was_never_sent_is_backed_up_with_its_files() {
+    let dir = TempDir::new();
+    let mut s = store(&dir);
+    let task = add_task(&mut s, "Sent");
+    let sent = attach(&mut s, &task.id, "sent.txt", b"on the server");
+    let last = s.last_seq().unwrap();
+    s.mark_pushed(last).unwrap();
+    let target = dir.0.join("backups/unsent.sqlite");
+    assert!(!s.backup_unsent(&target).unwrap());
+    assert!(!target.exists());
+
+    let unsent = attach(&mut s, &task.id, "unsent.txt", b"only here");
+    // Its content may be gone (purged); that does not stop the rest from being kept.
+    let purged = attach(&mut s, &task.id, "purged.txt", b"dropped");
+    s.files().unwrap().remove(&purged.hash).unwrap();
+    assert!(s.backup_unsent(&target).unwrap());
+    let kept = Store::open(&target).unwrap();
+    assert_eq!(kept.snapshot().unwrap().attachments.len(), 3);
+    assert!(kept.files().unwrap().contains(&unsent.hash));
+    assert!(!kept.files().unwrap().contains(&sent.hash), "the server has it");
+}
+
+#[test]
 fn export_and_import_carry_rows_and_files() {
     let dir = TempDir::new();
     let mut source = store(&dir);

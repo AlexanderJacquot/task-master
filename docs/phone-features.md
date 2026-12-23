@@ -128,6 +128,7 @@ Metrics, backups, the calendar sync runner, textured themes) are in ADR 040.
 |---|---|---|---|
 | Connect: address, token or sign-in (OIDC), merge or replace | ✅ | ✅ | |
 | Join a team with an invite link; Settings → Team (people, roles, invites) | ❌ | ❌ | Desktop only so far (ADR 048): a phone signs in with a token |
+| One's own server and a team's at the same time | ❌ | ❌ | Desktop only so far (ADR 055, M4): a phone signs in once and syncs both spaces with that server. Inside, each space already syncs on its own, so one failing does not stop the other |
 | A team viewer's edits | ✅ | ✅ | Refused by the core with the reason; the screens still offer them |
 | Status: state, waiting to upload, team, you, last sync, clock warning, sync now, disconnect | ✅ | ✅ | |
 | "Update the app / server" banner | ✅ | ✅ | |

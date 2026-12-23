@@ -94,8 +94,8 @@ function UseTeamServer({ connection, team }: { connection: Connection; team: Syn
   return (
     <div className="flex flex-col items-start gap-2">
       <p className="max-w-xl text-sm text-ink-2">
-        Your own tasks are on this device only: your team does not have them. Its server can keep
-        them too, in a space the team does not see, but whoever runs it can read them.
+        Your own tasks sync with no server: what you change stays on this device. Your team's server
+        can keep them, in a space the team does not see, but whoever runs it can read them.
       </p>
       <Button
         size="sm"
@@ -110,6 +110,7 @@ function UseTeamServer({ connection, team }: { connection: Connection; team: Syn
 
 /** What the team has to do with the server one's own tasks sync with. */
 function TeamOfServer({ status, team }: { status: SyncStatus; team: Connection }) {
+  if (!status.joined) return null;
   if (team.status?.configured) {
     if (team.status.url !== status.url) return null;
     return (
@@ -120,7 +121,7 @@ function TeamOfServer({ status, team }: { status: SyncStatus; team: Connection }
       </p>
     );
   }
-  if (!status.joined || !status.team?.me) return null;
+  if (!status.team?.me) return null;
   return (
     <div className="flex flex-wrap items-center gap-3">
       <p className="text-sm text-ink-2">

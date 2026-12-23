@@ -317,7 +317,7 @@ describe("sync settings", () => {
   it("syncs one's own tasks with the team's server only when asked, and says who reads them", async () => {
     const sync = fakeSync("token", { team: ON_TEAM, serverEmpty: true });
     renderWith(sync.api);
-    expect(await screen.findByText(/on this device only/)).toBeTruthy();
+    expect(await screen.findByText(/sync with no server/)).toBeTruthy();
     expect(sync.calls.filter((c) => c !== "links")).toEqual([]);
     fireEvent.click(screen.getByRole("button", { name: "Use your team's server" }));
     // Signed in already; how to start is still theirs to say.

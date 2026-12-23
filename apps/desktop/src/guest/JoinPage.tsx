@@ -122,9 +122,9 @@ function Open({ invite, link }: { invite: Invite; link: string }) {
         </Step>
         <Step n={3} title="Paste it in the app">
           <p>
-            Open Settings → Team, paste it under “Invite link”, name your device and choose Join. If
-            your app already syncs with another server, disconnect from it there first. Your own
-            tasks stay yours: the team sees only what is in the team.
+            Open Settings → Team, paste it under “Invite link”, name your device and choose Join.
+            Your own tasks, and the server they sync with if you have one, stay as they are: the
+            team sees only what is in the team.
           </p>
         </Step>
       </ol>

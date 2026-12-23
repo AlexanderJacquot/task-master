@@ -4,6 +4,33 @@ Running log for task-master. Read at the start of every session; update at the e
 
 ## Current milestone
 
+**Your own server and a team's at the same time** (2026-12-23, branch `feat/own-and-team-server`,
+on top of `feat/team-management`; task `01a2a040`, ADR 055 M1 to M3). No schema change, no server
+change. M4 (a team page on the phones) is not started: it comes in a later release.
+- **Engine** (`crates/client/src/engine.rs`): one `Engine` per connection, told its space by
+  `Host::space`. It now opens, closes and restarts the team space itself; the shells only supply
+  `open_team` and `close_team`. The phones run two engines on their one account, and
+  `SyncStatus` merges them for their screens.
+- **Desktop**: `AppState.sync` and `team_sync`; `config.team_sync` with its token in the keychain
+  (`team.token`); `AppConfig::split_accounts` gives a member's one account to both, once.
+  `sync_*` and `revoke_share_link` take a `space`, `SyncChanged` names it.
+- **Unsent team edits** are saved to `backups/team-unsent-<ms>.sqlite` with their attachments
+  before the copy goes (`Store::backup_unsent`), phones too. `SyncStatus.notice` says where.
+- **Found on the way**: `/info` names no member when no token is sent, so with the team's round on
+  its own, a locked keychain would have deleted the team's copy. A missing token, or a refusal
+  `/info` does not confirm, now keeps it. `sync_status` no longer waits on the network: the
+  app's first screen did.
+- `scripts/team-sim/run.sh own` runs a server of Carol's own.
+- Checked: fmt, clippy, `cargo test --workspace`, Biome, tsc, `pnpm test`. Tried in the sim apps:
+  the split on first start (tokens in the keychain); Carol joining by link while syncing with her
+  own server, with no space of hers made on the team's; the team's server stopped while Sync
+  went on; disconnecting with an unsent edit; Alice disconnecting her own tasks, then "Use your
+  team's server" and Merge.
+- Not tried on screen: leaving a team whose server also has one's own tasks, being removed,
+  "Open the team here", share links with two servers, signing in with OpenID, a server on
+  another database version (automated tests for the first four, in part). The phone apps were not
+  built; no exported type of `crates/mobile` changed.
+
 **Team management: roles and invites** (2026-12-23, branch `feat/team-management`, on top of
 `feat/capture-in-project`; task `01a24131`, ADR 048). **Schema 31** (migration
 `0031_member_role.sql`, `members.role`): update the sync server together with the desktops.

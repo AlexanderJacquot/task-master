@@ -259,8 +259,8 @@ token, are a proposal (ADR 035), not built.
 
 ## 7a. Team mode
 
-A server with `TM_TEAM=on` holds a team space that every member's app syncs, next to each
-member's own personal space. Leave it off for a personal server: the app then shows
+A server with `TM_TEAM=on` holds a team space that every member's app syncs, and a personal
+space for each member who wants one there. Leave it off for a personal server: the app then shows
 nothing of teams. Design: `docs/adr/033-team-spaces.md`.
 
 Each person is a user on the server with a role (`docs/adr/048-team-management.md`):
@@ -271,7 +271,7 @@ Each person is a user on the server with a role (`docs/adr/048-team-management.m
 | `member` | edit everything in the team |
 | `viewer` | read everything, and comment |
 
-Everyone keeps a personal space only they see. The server checks the role on every push, and
+The server checks the role on every push, and
 always keeps one admin. **Updating from a version without roles makes every existing user an
 admin**: lower whoever should have fewer rights in Settings → Team.
 
@@ -286,8 +286,9 @@ task-master-server token add sams-laptop --user "Sam"   # paste it in Settings �
 the link works, and sends the link. The newcomer installs the app, pastes the link in Settings →
 Team, names their device and joins. Only an unused link expires: whoever joined is on the team
 until they leave (Settings → Team → Leave the team, on all their devices at once) or an admin
-removes them. The only admin makes someone else an admin before leaving. An app syncs with one
-server: someone who already has their own disconnects from it first, which the page offers. A link looks like `https://tasks.example.org/join/#tmi_…`,
+removes them. The only admin makes someone else an admin before leaving. The team has a
+connection of its own in the app (ADR 055): someone who syncs with their own server keeps doing
+so. A link looks like `https://tasks.example.org/join/#tmi_…`,
 works once, and is shown only when made; open invites are listed there and can be revoked.
 Whoever holds the link can join, so send it privately. Opened in a browser it says who invites
 to what and how to install the app. "Add a device of yours" on the same page makes a one-hour
@@ -306,11 +307,22 @@ task-master-server invite revoke <id>
 
 `user rename <user> <name>` renames someone (the app shows the new name), and
 `user remove <user>` takes them out of the team, as Remove does in Settings → Team: their
-tokens are revoked, and their app deletes its copy of the team space at its next sync. Tasks
+tokens are revoked, and their app deletes its copy of the team space at its next sync (changes
+the server never got are first saved in the app's `backups/` folder). Tasks
 they made or were assigned keep naming them. Their own tasks stay on their devices; the copy in
 `/data/spaces/user-<id>/` stays on the server too, until you delete that folder.
 
 A reverse proxy must pass `/join/`, `/b/assets/` and `/team/` through without its own sign-in.
+
+**Members' own tasks** come to this server only from those who ask for it (Settings → Sync →
+Use your team's server): the team does not see them, but whoever runs the server can read them.
+To move them to a server of their own, a member disconnects in Settings → Sync, connects there
+and picks Merge, once on each device; they stay on the team. Someone whose app was on the team
+before two connections existed keeps both here until then. Phones have one connection for now,
+so a member's phone still brings its own tasks here.
+
+Each server must be at the app's database version. When one is not, only the space it holds
+stops syncing, and the app names which side is behind: work goes on offline and is sent later.
 
 Each member may set a picture in Settings → Team (ADR 047): the app sends a 128 px square
 to `PUT /team/members/me/picture` (WebP, PNG or JPEG, at most 64 KB; `DELETE` removes it),
@@ -321,7 +333,7 @@ A member sets only their own picture.
 What stays where:
 
 - `/data/spaces/team/` holds the team's database and attachments.
-- `/data/spaces/user-<id>/` holds each member's personal space.
+- `/data/spaces/user-<id>/` holds the personal space of each member who syncs it here.
 - `/data/tasks.sqlite` stays the server's own space: tokens made without `--user` (a
   dashboard, the remote MCP endpoint, the calendar runner) use it. Members' tokens are
   refused on its calendar and roadmap routes (ADR 033).
@@ -333,11 +345,13 @@ is configured).
 (`127.0.0.1:8787`, data in `target/team-sim`) with an admin, Alice, and a member, Bob, and
 builds three debug apps, "Task Master Alice", "Task Master Bob" and "Task Master Carol", each
 with its own identifier (so its own config and database; the installed app is untouched).
-Alice's and Bob's are signed in to that server; Carol's is on no team, to be invited:
+Alice's and Bob's are signed in to that server; Carol's is on no team, to be invited, and syncs
+with a server of her own (`127.0.0.1:8788`):
 
 ```bash
 scripts/team-sim/run.sh server   # terminal 1: stays in the foreground
-scripts/team-sim/run.sh apps     # terminal 2: builds the apps (a few minutes)
+scripts/team-sim/run.sh own      # terminal 2: Carol's own server, the same way
+scripts/team-sim/run.sh apps     # terminal 3: builds the apps (a few minutes)
 scripts/team-sim/run.sh open
 ```
 
@@ -374,8 +388,9 @@ events) and `GET /share/board/files/{id}` with the link's token; `/b/` the page.
 
 ## 8. Connect the desktop
 
-Open Settings → Sync (Settings → Team for a team's server) and enter the server's URL, e.g.
-`https://tasks.example.com`. Then:
+Open Settings → Sync and enter the server's URL, e.g. `https://tasks.example.com`. A team's
+server goes in Settings → Team instead: there you only sign in, as the choices below are about
+your own tasks. Then:
 
 - With `token`, paste a token. With `oidc`, click **Sign in**: a browser opens on your
   identity provider and the app gets its device token.
