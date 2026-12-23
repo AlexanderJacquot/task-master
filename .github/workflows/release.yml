@@ -52,13 +52,13 @@ jobs:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       TAG: ${{ github.ref_name }}
       BODY: |
-        Teams have admin, member and viewer roles and invite links. Your own sync server and a team's now work at the same time. Tasks can be milestones on the roadmap, new tasks go to the project on screen, and the phones' calendar widget shows a day, three days or a month.
+        The Android widget picker shows what each widget looks like before you place it, and the app's Settings now changes what a placed widget shows.
 
-        Database schema 32 (0.42 was at 30): update your sync server together with your desktops and phones. Everyone already on a team becomes an admin: change roles in Settings → Team. Server image: ghcr.io/alexanderjacquot/task-master-server:v0.43.0.
+        Database schema 32, the same as 0.43.0. Coming from 0.42 or older (schema 30), update your sync server together with your desktops and phones, and read the 0.43.0 notes first: everyone already on a team becomes an admin. Server image: ghcr.io/alexanderjacquot/task-master-server:v0.43.1.
 
         Intel Macs stay on 0.39.1: macOS is built for Apple silicon only.
 
-        Full release notes: https://github.com/AlexanderJacquot/task-master/blob/v0.43.0/docs/releases/0.43.0.md
+        Full release notes: https://github.com/AlexanderJacquot/task-master/blob/v0.43.1/docs/releases/0.43.1.md
 
         Installed apps (0.2.0 and later) pick this up from Settings → About.
         New install: Windows setup .exe, macOS .dmg (Apple silicon), Android .apk; Linux .deb/.rpm, or the .AppImage elsewhere.

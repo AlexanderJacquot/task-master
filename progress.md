@@ -4,6 +4,9 @@ Running log for task-master. Read at the start of every session; update at the e
 
 ## Current milestone
 
+**Release 0.43.1** (2026-12-23, on `main`, tag `v0.43.1`; notes `docs/releases/0.43.1.md`): PR #45
+(Android widget previews and Settings → Widgets). Schema 32, unchanged; no server change.
+
 **Android widgets: previews in the picker, settings in the app** (2026-12-23, branch
 `feat/android-widget-previews`, off `main` at `8890c89`; task `01a2a2a0-1818`). Android only, no
 core change.
