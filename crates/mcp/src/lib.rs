@@ -482,6 +482,9 @@ pub struct CreateTask {
     /// Tag names (`#` optional); missing tags are created.
     #[serde(default)]
     pub tags: Vec<String>,
+    /// Makes it a milestone: a diamond on the roadmap, on its due date (give one).
+    #[serde(default)]
+    pub milestone: bool,
 }
 
 #[derive(Debug, Default, Deserialize, JsonSchema)]
@@ -557,6 +560,9 @@ pub struct UpdateTask {
     /// `me` makes an agent task the user's own (as Adopt does in the app).
     #[serde(default)]
     pub owner: Option<String>,
+    /// Whether it is a milestone: a diamond on the roadmap, on its due date.
+    #[serde(default)]
+    pub milestone: Option<bool>,
     /// Tag names to add (`#` optional); missing tags are created.
     #[serde(default)]
     pub add_tags: Vec<String>,
@@ -1158,6 +1164,7 @@ impl TaskServer {
                 today_on: non_empty(p.today_on),
                 estimate_min: p.estimate_min.filter(|m| *m > 0),
                 tag_ids,
+                milestone: p.milestone,
                 ..NewTask::default()
             },
         });
@@ -1185,7 +1192,7 @@ impl TaskServer {
     #[tool(
         description = "Change a task, the user's own or an agent's: status, title, \
                        description, priority, prerequisites, project, epic, parent, due \
-                       date, today, estimate, tags, owner and its place in its column. In a \
+                       date, today, estimate, tags, milestone, owner and its place in its column. In a \
                        session, the session's task cannot be marked done or cancelled \
                        (complete_session reports it) and its subtasks cannot be cancelled."
     )]
@@ -1206,6 +1213,7 @@ impl TaskServer {
                 || p.today_on.is_some()
                 || p.estimate_min.is_some()
                 || p.owner.is_some()
+                || p.milestone.is_some()
                 || !p.add_tags.is_empty()
                 || !p.remove_tags.is_empty()
                 || p.position.is_some();
@@ -1322,6 +1330,9 @@ impl TaskServer {
         }
         if let Some(minutes) = p.estimate_min {
             changes.push(TaskChange::EstimateMin(Some(minutes).filter(|m| *m != 0)));
+        }
+        if let Some(on) = p.milestone {
+            changes.push(TaskChange::Milestone(on));
         }
         if let Some(owner) = &p.owner {
             match parse_owner(owner)? {
@@ -2079,13 +2090,14 @@ fn task_line(statuses: &HashMap<&str, &Status>, task: &Task) -> String {
     } else {
         ""
     };
+    let milestone = if task.milestone { ", milestone" } else { "" };
     let parent = task
         .parent_id
         .as_deref()
         .map(|p| format!(", subtask of `{p}`"))
         .unwrap_or_default();
     format!(
-        "- [{}] {} ({status}{agent}{parent}, `{}`)",
+        "- [{}] {} ({status}{agent}{milestone}{parent}, `{}`)",
         if closed(statuses, task) { "x" } else { " " },
         task.title,
         task.id

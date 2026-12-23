@@ -10,6 +10,7 @@ function item(id: string, bar: Item["bar"], extra: Partial<Item> = {}): Item {
     bar,
     length: 1,
     done: false,
+    milestone: false,
     progress: null,
     color: null,
     group: "",

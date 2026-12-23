@@ -55,6 +55,7 @@ import { CopyIdButton } from "./CopyIdButton";
 import { DependencyList } from "./DependencyList";
 import { DescriptionEditor } from "./DescriptionEditor";
 import { parentCandidates } from "./hierarchy";
+import { MilestoneToggle } from "./MilestoneToggle";
 import { PropertyPills } from "./PropertyPills";
 import { SubtaskList } from "./SubtaskList";
 import { TagPicker } from "./TagPicker";
@@ -404,6 +405,9 @@ export function TaskEditor({
             onValueChange={(due_date) => change([{ due_date }])}
             className="w-full"
           />
+        </Field>
+        <Field label="Milestone">
+          <MilestoneToggle task={task} change={change} />
         </Field>
       </ReadOnly>
       {/* Today and the timer are one's own, also on a team task. */}

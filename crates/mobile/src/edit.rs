@@ -30,6 +30,10 @@ pub enum TaskEdit {
     Estimate {
         minutes: Option<i64>,
     },
+    /// A milestone, or an ordinary task (ADR 056).
+    Milestone {
+        on: bool,
+    },
     Project {
         id: Option<String>,
     },
@@ -106,6 +110,7 @@ impl Core {
                 TaskEdit::DueDate { value } => Ok(TaskChange::DueDate(value)),
                 TaskEdit::Today { on } => Ok(TaskChange::TodayOn(on.then(|| day.today.clone()))),
                 TaskEdit::Estimate { minutes } => Ok(TaskChange::EstimateMin(minutes)),
+                TaskEdit::Milestone { on } => Ok(TaskChange::Milestone(on)),
                 TaskEdit::Project { id } => Ok(TaskChange::ProjectId(id)),
                 TaskEdit::Epic { id } => Ok(TaskChange::EpicId(id)),
                 TaskEdit::Status { id } => Ok(TaskChange::StatusId(id)),

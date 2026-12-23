@@ -444,6 +444,9 @@ pub struct NewTask {
     /// The Jira issue it comes from (ADR 049).
     #[serde(default)]
     pub jira_key: Option<String>,
+    /// A milestone (ADR 056). Without a due date it is not on the roadmap.
+    #[serde(default)]
+    pub milestone: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -462,6 +465,8 @@ pub enum TaskChange {
     PlanSkipCalendar(bool),
     /// Keeps the due date out of the connected calendar, or sends it.
     DueSkipCalendar(bool),
+    /// Makes the task a milestone, or an ordinary one again (ADR 056).
+    Milestone(bool),
     /// Links the task to a Jira issue, or unlinks it (ADR 049). The issue stays in Jira.
     JiraKey(Option<String>),
     EstimateMin(Option<i64>),
@@ -909,6 +914,9 @@ fn create_task(b: &mut Batch<'_, '_>, n: NewTask) -> Result<()> {
         check_jira_key(key)?;
         row["jira_key"] = json!(key);
     }
+    if n.milestone {
+        row["milestone"] = json!(1);
+    }
     if let Some(author) = b.author.clone() {
         row["reporter_id"] = json!(author);
     }
@@ -973,6 +981,7 @@ fn update_task(b: &mut Batch<'_, '_>, id: &str, changes: Vec<TaskChange>) -> Res
             }
             TaskChange::PlanSkipCalendar(skip) => ("plan_skip_calendar", json!(i64::from(skip))),
             TaskChange::DueSkipCalendar(skip) => ("due_skip_calendar", json!(i64::from(skip))),
+            TaskChange::Milestone(on) => ("milestone", json!(i64::from(on))),
             TaskChange::JiraKey(key) => {
                 if let Some(k) = &key {
                     check_jira_key(k)?;

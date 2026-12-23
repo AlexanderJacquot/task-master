@@ -4,6 +4,7 @@ import {
   ChevronRight,
   ChevronsDownUp,
   ChevronsUpDown,
+  Diamond,
   Expand,
   Minus,
   Plus,
@@ -24,6 +25,8 @@ import { CalendarPlusIcon, CloseIcon, ExternalIcon } from "../../components/Task
 import { cx, FOCUS, IconButton, MENU, MENU_ITEM } from "../../components/ui";
 import { useRegionZoom } from "../../lib/zoom";
 import { useMiddleDragPan } from "../board/useMiddleDragPan";
+import { LANE_HEIGHT, LandmarkLane, type MarkHandlers, MilestoneButton } from "./LandmarkLane";
+import type { Landmark } from "./landmarks";
 import {
   addWorkingDays,
   type Bar,
@@ -78,7 +81,7 @@ const TIMESCALES: ReadonlyArray<{ zoom: Zoom; label: string }> = [
 /** WebKit's pinch on a Mac trackpad or a touch screen; `scale` is since it began. */
 type PinchEvent = Event & { scale: number; clientX?: number };
 
-/** A bar or milestone being dragged: where it started and what it shows now. */
+/** A bar, a milestone or the target date being dragged: where it started and what it shows now. */
 type Drag =
   | {
       kind: "bar";
@@ -89,7 +92,8 @@ type Drag =
       bar: Bar;
     }
   | { kind: "draw"; id: string; left: number; anchor: string; bar: Bar }
-  | { kind: "deadline"; originX: number; from: string; date: string };
+  | { kind: "deadline"; originX: number; from: string; date: string }
+  | { kind: "mark"; mark: Landmark; originX: number; date: string };
 
 /** An epic's target date across its task timeline: a line, and a handle on the scale. */
 export type Deadline = { date: string; label: string };
@@ -126,7 +130,20 @@ export type RoadmapChartProps = {
   onClear(id: string): void;
   onDeadline(date: string): void;
   onToggleGroup(key: string): void;
+  /** The line under the scale (ADR 056): milestones and all-day events. No line without any. */
+  landmarks?: Landmark[];
+  /** The milestones on an epic's row, by the epic's id. */
+  rowMarks?: ReadonlyMap<string, Landmark[]>;
+  /** A milestone of either moved to another day. */
+  onMilestoneDate?(taskId: string, date: string): void;
+  onOpenTask?(taskId: string): void;
+  /** Makes a task a milestone, or an ordinary one; absent where rows are not tasks. */
+  onToggleMilestone?(id: string): void;
 };
+
+const NO_LANDMARKS: Landmark[] = [];
+/** From a diamond's middle to its edge, and to its name beside it. */
+const DIAMOND = 9;
 
 /** "Dec 1", with the year when it is not this year's. */
 export function dateLabel(iso: string, today: string) {
@@ -174,7 +191,14 @@ export function RoadmapChart({
   onClear,
   onDeadline,
   onToggleGroup,
+  landmarks = NO_LANDMARKS,
+  rowMarks,
+  onMilestoneDate,
+  onOpenTask,
+  onToggleMilestone,
 }: RoadmapChartProps) {
+  /** The landmark under the pointer (or focused): its days show down the chart. */
+  const [hovered, setHovered] = useState<string | null>(null);
   // Middle-button drag pans the chart, as on the board.
   const scrollRef = useMiddleDragPan<HTMLDivElement>();
   /** The scrolling timeline and the zoom controls over it: zoom gestures work on both. */
@@ -306,7 +330,14 @@ export function RoadmapChart({
     const clamped = clampDayWidth(width);
     if (clamped !== nextWidth()) focus({ width: clamped, day: dayAt(px), px });
   }
-  const extent = useMemo(() => extentOf(rows, deadline?.date ?? null), [rows, deadline]);
+  const extent = useMemo(
+    () =>
+      extentOf(rows, [
+        ...(deadline ? [deadline.date] : []),
+        ...landmarks.flatMap((mark) => (mark.task ? [mark.start] : [])),
+      ]),
+    [rows, deadline, landmarks],
+  );
   function fitAll() {
     if (extent) focus(fitSpan(extent, visibleWidth()));
   }
@@ -381,7 +412,18 @@ export function RoadmapChart({
 
   /** The bar as shown: the one being dragged follows the pointer. */
   const shown = (item: Item): Bar | null =>
-    drag && drag.kind !== "deadline" && drag.id === item.id ? drag.bar : item.bar;
+    drag && (drag.kind === "bar" || drag.kind === "draw") && drag.id === item.id
+      ? drag.bar
+      : item.bar;
+  /** A milestone where it is being dragged to, on the line and on its row alike. */
+  const placed = (mark: Landmark): Landmark =>
+    drag?.kind === "mark" && drag.mark.key === mark.key
+      ? { ...mark, start: drag.date, end: drag.date }
+      : mark;
+  const marks = drag?.kind === "mark" ? landmarks.map(placed) : landmarks;
+  const headerHeight = HEADER_HEIGHT + (marks.length ? LANE_HEIGHT : 0);
+  const pointed = drag?.kind === "mark" ? drag.mark.key : hovered;
+  const pointedMark = marks.find((mark) => mark.key === pointed);
   const deadlineDate = drag?.kind === "deadline" ? drag.date : deadline?.date;
 
   function startBar(event: PointerEvent, item: Item, bar: Bar) {
@@ -410,6 +452,29 @@ export function RoadmapChart({
     scrollRef.current?.setPointerCapture?.(event.pointerId);
     setDrag({ kind: "deadline", originX: event.clientX, from: date, date });
   }
+  const markHandlers: MarkHandlers = {
+    onPointerDown(event, mark) {
+      if (event.button !== 0 || event.ctrlKey || busy) return;
+      event.stopPropagation();
+      scrollRef.current?.setPointerCapture?.(event.pointerId);
+      setDrag({ kind: "mark", mark, originX: event.clientX, date: mark.start });
+    },
+    onKeyDown(event, mark) {
+      if (!mark.task) return;
+      if (event.key === "Enter" || event.key === " ") {
+        event.preventDefault();
+        onOpenTask?.(mark.task.id);
+        return;
+      }
+      if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+      event.preventDefault();
+      if (busy) return;
+      const days = (event.key === "ArrowLeft" ? -1 : 1) * (event.shiftKey ? 7 : 1);
+      onMilestoneDate?.(mark.task.id, isoOf(dayNumber(mark.start) + days));
+    },
+    onOpen: (mark) => mark.task && onOpenTask?.(mark.task.id),
+    onHover: setHovered,
+  };
   function move(event: PointerEvent) {
     if (!drag) return;
     if (drag.kind === "draw") {
@@ -419,6 +484,11 @@ export function RoadmapChart({
       return;
     }
     const days = Math.round((event.clientX - drag.originX) / screenDay);
+    if (drag.kind === "mark") {
+      const date = isoOf(dayNumber(drag.mark.start) + days);
+      if (date !== drag.date) setDrag({ ...drag, date });
+      return;
+    }
     if (drag.kind === "deadline") {
       const date = isoOf(dayNumber(drag.from) + days);
       if (date !== drag.date) setDrag({ ...drag, date });
@@ -427,10 +497,19 @@ export function RoadmapChart({
     const bar = shiftBar(drag.from, drag.mode, days);
     if (bar.start !== drag.bar.start || bar.end !== drag.bar.end) setDrag({ ...drag, bar });
   }
+  const isMilestone = (id: string) => {
+    const row = rows[rowIndex.get(id) ?? -1];
+    return row?.kind === "item" && row.item.milestone;
+  };
   function finish() {
     if (!drag) return;
     setDrag(null);
-    if (drag.kind === "deadline") {
+    if (drag.kind === "mark") {
+      // A press that did not move it is a click: it opens the task.
+      const id = drag.mark.task?.id;
+      if (id && drag.date !== drag.mark.start) onMilestoneDate?.(id, drag.date);
+      else if (id) onOpenTask?.(id);
+    } else if (drag.kind === "deadline") {
       if (drag.date !== drag.from) onDeadline(drag.date);
     } else if (drag.kind === "draw") {
       const item = rows.find(
@@ -443,6 +522,8 @@ export function RoadmapChart({
     } else if (drag.bar.start !== drag.from.start || drag.bar.end !== drag.from.end) {
       lastClick.current = null;
       onBar(drag.id, drag.bar);
+    } else if (isMilestone(drag.id)) {
+      onOpen(drag.id);
     } else if (openOnDoubleClick) {
       const now = Date.now();
       const previous = lastClick.current;
@@ -471,7 +552,13 @@ export function RoadmapChart({
     event.preventDefault();
     if (busy) return;
     const days = (event.key === "ArrowLeft" ? -1 : 1) * (event.shiftKey ? 7 : 1);
-    const mode = event.altKey ? "start" : event.ctrlKey || event.metaKey ? "end" : "move";
+    const mode = item.milestone
+      ? "move"
+      : event.altKey
+        ? "start"
+        : event.ctrlKey || event.metaKey
+          ? "end"
+          : "move";
     const next = shiftBar(bar, mode, days);
     if (next.start !== bar.start || next.end !== bar.end) onBar(item.id, next);
   }
@@ -505,9 +592,15 @@ export function RoadmapChart({
     const fromBar = shown(fromRow.item);
     const toBar = shown(toRow.item);
     if (!fromBar || !toBar) return [];
-    const x1 = x(fromBar.end) + dayWidth;
+    // A diamond may be wider than its day.
+    const x1 = Math.max(
+      x(fromBar.end) + dayWidth,
+      fromRow.item.milestone ? x(fromBar.end) + dayWidth / 2 + DIAMOND : 0,
+    );
     const y1 = a * rowHeight + rowHeight / 2;
-    const x2 = x(toBar.start);
+    const x2 = toRow.item.milestone
+      ? Math.min(x(toBar.start), x(toBar.start) + dayWidth / 2 - DIAMOND)
+      : x(toBar.start);
     const y2 = b * rowHeight + rowHeight / 2;
     const late = toBar.start <= fromBar.end;
     const bend = Math.max(16, Math.abs(x2 - x1) / 2);
@@ -543,63 +636,77 @@ export function RoadmapChart({
       >
         <div
           className="relative"
-          style={{ width: NAME_WIDTH + width, height: HEADER_HEIGHT + total + CONTROLS_SPACE }}
+          style={{ width: NAME_WIDTH + width, height: headerHeight + total + CONTROLS_SPACE }}
         >
           {/* The scale: months or years above, days, weeks, months or quarters below. */}
-          <div className="sticky top-0 z-30 flex" style={{ height: HEADER_HEIGHT }}>
-            <div
-              className="sticky left-0 z-10 flex shrink-0 items-end border-r border-b border-line bg-raised px-4 pb-2 text-xs font-medium text-ink-3"
-              style={{ width: NAME_WIDTH }}
-            >
-              {nameHeader}
-            </div>
-            <div
-              className="relative shrink-0 border-b border-line bg-raised text-xs"
-              style={{ width }}
-            >
-              {ticks.top.map((tick) => (
-                <div
-                  key={tick.key}
-                  className="absolute top-0 h-1/2 border-l border-line pt-1 font-medium whitespace-nowrap text-ink-2"
-                  style={{ left: tick.offset * dayWidth, width: tick.length * dayWidth }}
-                >
-                  {/* Stays in view while its month or year is, beside the task column. */}
-                  <span className="sticky px-1.5" style={{ left: NAME_WIDTH }}>
-                    {tick.label}
-                  </span>
-                </div>
-              ))}
-              {ticks.bottom.map((tick) => {
-                const day = dayNumber(range.from) + tick.offset;
-                return (
+          <div className="sticky top-0 z-30" style={{ height: headerHeight }}>
+            <div className="flex" style={{ height: HEADER_HEIGHT }}>
+              <div
+                className="sticky left-0 z-10 flex shrink-0 items-end border-r border-b border-line bg-raised px-4 pb-2 text-xs font-medium text-ink-3"
+                style={{ width: NAME_WIDTH }}
+              >
+                {nameHeader}
+              </div>
+              <div
+                className="relative shrink-0 border-b border-line bg-raised text-xs"
+                style={{ width }}
+              >
+                {ticks.top.map((tick) => (
                   <div
                     key={tick.key}
-                    className={cx(
-                      "absolute bottom-0 h-1/2 truncate border-l border-line px-1 pt-1 text-ink-3",
-                      zoom === "day" && isWeekend(day) && "text-ink-3/60",
-                      zoom === "day" && isoOf(day) === today && "font-semibold text-accent",
-                    )}
+                    className="absolute top-0 h-1/2 border-l border-line pt-1 font-medium whitespace-nowrap text-ink-2"
                     style={{ left: tick.offset * dayWidth, width: tick.length * dayWidth }}
                   >
-                    {tick.label}
+                    {/* Stays in view while its month or year is, beside the task column. */}
+                    <span className="sticky px-1.5" style={{ left: NAME_WIDTH }}>
+                      {tick.label}
+                    </span>
                   </div>
-                );
-              })}
-              {deadline && deadlineDate && (
-                <button
-                  type="button"
-                  aria-label={`Target date of ${deadline.label}, ${dateLabel(deadlineDate, today)}`}
-                  title={`Target date: ${deadlineDate}. Drag, or use ←/→, to move it.`}
-                  onPointerDown={(event) => startDeadline(event, deadline.date)}
-                  onKeyDown={(event) => deadlineKey(event, deadline.date)}
-                  className={cx(
-                    "absolute bottom-1 z-[4] size-3.5 -translate-x-1/2 rotate-45 cursor-ew-resize border-2 border-raised bg-rubric shadow-sm",
-                    FOCUS,
-                  )}
-                  style={{ left: x(deadlineDate) + dayWidth }}
-                />
-              )}
+                ))}
+                {ticks.bottom.map((tick) => {
+                  const day = dayNumber(range.from) + tick.offset;
+                  return (
+                    <div
+                      key={tick.key}
+                      className={cx(
+                        "absolute bottom-0 h-1/2 truncate border-l border-line px-1 pt-1 text-ink-3",
+                        zoom === "day" && isWeekend(day) && "text-ink-3/60",
+                        zoom === "day" && isoOf(day) === today && "font-semibold text-accent",
+                      )}
+                      style={{ left: tick.offset * dayWidth, width: tick.length * dayWidth }}
+                    >
+                      {tick.label}
+                    </div>
+                  );
+                })}
+                {deadline && deadlineDate && (
+                  <button
+                    type="button"
+                    aria-label={`Target date of ${deadline.label}, ${dateLabel(deadlineDate, today)}`}
+                    title={`Target date: ${deadlineDate}. Drag, or use ←/→, to move it.`}
+                    onPointerDown={(event) => startDeadline(event, deadline.date)}
+                    onKeyDown={(event) => deadlineKey(event, deadline.date)}
+                    className={cx(
+                      "absolute bottom-1 z-[4] size-3.5 -translate-x-1/2 rotate-45 cursor-ew-resize border-2 border-raised bg-rubric shadow-sm",
+                      FOCUS,
+                    )}
+                    style={{ left: x(deadlineDate) + dayWidth }}
+                  />
+                )}
+              </div>
             </div>
+            {marks.length > 0 && (
+              <LandmarkLane
+                landmarks={marks}
+                from={from}
+                days={range.days}
+                dayWidth={dayWidth}
+                left={NAME_WIDTH}
+                today={today}
+                hovered={pointed}
+                handlers={markHandlers}
+              />
+            )}
           </div>
 
           <div className="relative" style={{ height: total }}>
@@ -626,6 +733,16 @@ export function RoadmapChart({
                   style={{ left: tick.offset * dayWidth }}
                 />
               ))}
+              {pointedMark && (
+                <div
+                  data-testid="landmark-days"
+                  className="absolute top-0 bottom-0 z-[2] border-x border-rubric/40 bg-rubric/5"
+                  style={{
+                    left: x(pointedMark.start),
+                    width: x(pointedMark.end) - x(pointedMark.start) + dayWidth,
+                  }}
+                />
+              )}
               <div
                 data-testid="today-line"
                 className="absolute top-0 bottom-0 z-[2] border-l-2 border-accent/70"
@@ -851,7 +968,65 @@ export function RoadmapChart({
                             }}
                           />
                         )}
-                        {bar && (
+                        {bar && item.milestone && (
+                          <>
+                            <button
+                              type="button"
+                              data-bar={item.id}
+                              aria-label={`Milestone ${barLabel(item, bar, today)}`}
+                              aria-pressed={isSelected}
+                              title={
+                                warning ||
+                                `${bar.end}. Drag, or use ←/→, to move it; click or press Enter to open it; Delete or right-click to remove it from the roadmap.`
+                              }
+                              onPointerDown={(event) => startBar(event, item, bar)}
+                              onKeyDown={(event) => barKey(event, item, bar)}
+                              className={cx(
+                                "absolute top-1/2 z-[5] flex size-5 -translate-x-1/2 -translate-y-1/2 cursor-grab items-center justify-center rounded active:cursor-grabbing",
+                                done
+                                  ? "text-ink-3"
+                                  : overdue || pastDeadline
+                                    ? "text-danger"
+                                    : "text-rubric",
+                                warning && "ring-2 ring-danger/60",
+                                isSelected && "ring-2 ring-accent",
+                                FOCUS,
+                              )}
+                              style={{ left: x(bar.end) + dayWidth / 2 }}
+                            >
+                              <Diamond
+                                size={15}
+                                aria-hidden
+                                className={cx(!done && "fill-current")}
+                              />
+                            </button>
+                            <span
+                              className={cx(
+                                "pointer-events-none absolute top-1/2 z-[4] -translate-y-1/2 rounded bg-canvas/85 px-1 text-xs whitespace-nowrap",
+                                done ? "text-ink-3" : "text-ink-2",
+                              )}
+                              style={{ left: x(bar.end) + dayWidth / 2 + DIAMOND + 2 }}
+                            >
+                              {item.title}
+                            </span>
+                          </>
+                        )}
+                        {rowMarks?.get(item.id)?.map((stored) => {
+                          const mark = placed(stored);
+                          return (
+                            <MilestoneButton
+                              key={mark.key}
+                              mark={mark}
+                              overdue={mark.start < today}
+                              handlers={markHandlers}
+                              size={14}
+                              // A rim, so it stands out from the bar it lies on.
+                              className="top-1/2 z-[5] size-5 -translate-x-1/2 -translate-y-1/2 justify-center [&_svg]:drop-shadow-[0_0_1.5px_var(--color-raised)]"
+                              style={{ left: x(mark.start) + dayWidth / 2 }}
+                            />
+                          );
+                        })}
+                        {bar && !item.milestone && (
                           <button
                             type="button"
                             data-bar={item.id}
@@ -924,6 +1099,16 @@ export function RoadmapChart({
                       <ContextMenu.Item className={MENU_ITEM} onSelect={() => onOpen(item.id)}>
                         <ExternalIcon size={14} /> {openLabel(item)}
                       </ContextMenu.Item>
+                      {onToggleMilestone && (
+                        <ContextMenu.Item
+                          className={MENU_ITEM}
+                          disabled={busy}
+                          onSelect={() => onToggleMilestone(item.id)}
+                        >
+                          <Diamond size={14} />
+                          {item.milestone ? "Not a milestone any more" : "Make it a milestone"}
+                        </ContextMenu.Item>
+                      )}
                       {bar ? (
                         <ContextMenu.Item
                           className={MENU_ITEM}

@@ -361,6 +361,182 @@
         "updated_at": 1763683200000,
         "completed_at": null,
         "deleted_at": null
+      },
+      {
+        "dependency_ids": [],
+        "id": "01ea0000-0000-7000-8000-00000000d018",
+        "owner": "me",
+        "project_id": "01ea0000-0000-7000-8000-00000000000a",
+        "epic_id": null,
+        "parent_id": null,
+        "status_id": "s-todo",
+        "title": "Public beta",
+        "description": "",
+        "priority": "normal",
+        "due_date": "2026-12-15",
+        "today_on": null,
+        "estimate_min": null,
+        "rank": "b0",
+        "tag_ids": [],
+        "created_at": 1763683200000,
+        "updated_at": 1763683200000,
+        "completed_at": null,
+        "deleted_at": null,
+        "milestone": true
+      },
+      {
+        "dependency_ids": [],
+        "id": "01ea0000-0000-7000-8000-00000000d019",
+        "owner": "me",
+        "project_id": "01ea0000-0000-7000-8000-00000000000a",
+        "epic_id": "01ea0000-0000-7000-8000-0000000000e1",
+        "parent_id": null,
+        "status_id": "s-done",
+        "title": "Files frozen",
+        "description": "",
+        "priority": "normal",
+        "due_date": "2026-12-01",
+        "today_on": null,
+        "estimate_min": null,
+        "rank": "b1",
+        "tag_ids": [],
+        "created_at": 1763683200000,
+        "updated_at": 1763683200000,
+        "completed_at": 1763683200000,
+        "deleted_at": null,
+        "milestone": true
+      },
+      {
+        "dependency_ids": [],
+        "id": "01ea0000-0000-7000-8000-00000000d020",
+        "owner": "me",
+        "project_id": "01ea0000-0000-7000-8000-00000000000a",
+        "epic_id": "01ea0000-0000-7000-8000-0000000000e1",
+        "parent_id": null,
+        "status_id": "s-done",
+        "title": "Launch day",
+        "description": "",
+        "priority": "normal",
+        "due_date": "2026-12-18",
+        "today_on": null,
+        "estimate_min": 2400,
+        "rank": "b2",
+        "tag_ids": [],
+        "created_at": 1763683200000,
+        "updated_at": 1763683200000,
+        "completed_at": 1763683200000,
+        "deleted_at": null,
+        "milestone": true
+      },
+      {
+        "dependency_ids": [],
+        "id": "01ea0000-0000-7000-8000-00000000d021",
+        "owner": "me",
+        "project_id": "01ea0000-0000-7000-8000-00000000000a",
+        "epic_id": "01ea0000-0000-7000-8000-0000000000e1",
+        "parent_id": null,
+        "status_id": "s-cancelled",
+        "title": "Dropped demo",
+        "description": "",
+        "priority": "normal",
+        "due_date": "2026-12-02",
+        "today_on": null,
+        "estimate_min": null,
+        "rank": "b3",
+        "tag_ids": [],
+        "created_at": 1763683200000,
+        "updated_at": 1763683200000,
+        "completed_at": null,
+        "deleted_at": null,
+        "milestone": true
+      },
+      {
+        "dependency_ids": [],
+        "id": "01ea0000-0000-7000-8000-00000000d022",
+        "owner": "me",
+        "project_id": "01ea0000-0000-7000-8000-00000000000a",
+        "epic_id": null,
+        "parent_id": null,
+        "status_id": "s-todo",
+        "title": "Without a date",
+        "description": "",
+        "priority": "normal",
+        "due_date": null,
+        "today_on": null,
+        "estimate_min": null,
+        "rank": "b4",
+        "tag_ids": [],
+        "created_at": 1763683200000,
+        "updated_at": 1763683200000,
+        "completed_at": null,
+        "deleted_at": null,
+        "milestone": true
+      },
+      {
+        "dependency_ids": [],
+        "id": "01ea0000-0000-7000-8000-00000000d023",
+        "owner": "me",
+        "project_id": null,
+        "epic_id": null,
+        "parent_id": null,
+        "status_id": "s-todo",
+        "title": "End of quarter",
+        "description": "",
+        "priority": "normal",
+        "due_date": "2026-12-31",
+        "today_on": null,
+        "estimate_min": null,
+        "rank": "b5",
+        "tag_ids": [],
+        "created_at": 1763683200000,
+        "updated_at": 1763683200000,
+        "completed_at": null,
+        "deleted_at": null,
+        "milestone": true
+      },
+      {
+        "dependency_ids": [],
+        "id": "01ea0000-0000-7000-8000-00000000d024",
+        "owner": "agent",
+        "project_id": "01ea0000-0000-7000-8000-00000000000a",
+        "epic_id": null,
+        "parent_id": null,
+        "status_id": "s-todo",
+        "title": "Agent: release cut",
+        "description": "",
+        "priority": "normal",
+        "due_date": "2026-12-03",
+        "today_on": null,
+        "estimate_min": null,
+        "rank": "b6",
+        "tag_ids": [],
+        "created_at": 1763683200000,
+        "updated_at": 1763683200000,
+        "completed_at": null,
+        "deleted_at": null,
+        "milestone": true
+      },
+      {
+        "dependency_ids": [],
+        "id": "01ea0000-0000-7000-8000-00000000d025",
+        "owner": "me",
+        "project_id": "01ea0000-0000-7000-8000-00000000000b",
+        "epic_id": "01ea0000-0000-7000-8000-0000000000e3",
+        "parent_id": null,
+        "status_id": "s-todo",
+        "title": "Data moved",
+        "description": "",
+        "priority": "normal",
+        "due_date": "2027-01-29",
+        "today_on": null,
+        "estimate_min": null,
+        "rank": "A0",
+        "tag_ids": [],
+        "created_at": 1763683200000,
+        "updated_at": 1763683200000,
+        "completed_at": null,
+        "deleted_at": null,
+        "milestone": true
       }
     ],
     "epics": [
@@ -711,7 +887,7 @@
             "start": "2026-11-20",
             "end": "2026-12-18",
             "done": false,
-            "progress": 0.1,
+            "progress": 0.25,
             "color": "#cc3333"
           },
           {
@@ -764,6 +940,38 @@
           {
             "from": "01ea0000-0000-7000-8000-0000000000e3",
             "to": "01ea0000-0000-7000-8000-0000000000e4"
+          }
+        ],
+        "milestones": [
+          {
+            "title": "Files frozen",
+            "date": "2026-12-01",
+            "done": true,
+            "row": "01ea0000-0000-7000-8000-0000000000e1"
+          },
+          {
+            "title": "Public beta",
+            "date": "2026-12-15",
+            "done": false,
+            "row": null
+          },
+          {
+            "title": "Launch day",
+            "date": "2026-12-18",
+            "done": true,
+            "row": "01ea0000-0000-7000-8000-0000000000e1"
+          },
+          {
+            "title": "End of quarter",
+            "date": "2026-12-31",
+            "done": false,
+            "row": null
+          },
+          {
+            "title": "Data moved",
+            "date": "2027-01-29",
+            "done": false,
+            "row": "01ea0000-0000-7000-8000-0000000000e3"
           }
         ],
         "theme": "clean"
@@ -828,7 +1036,7 @@
             "start": "2026-11-02",
             "end": "2026-12-18",
             "done": false,
-            "progress": 0.1,
+            "progress": 0.25,
             "color": "#cc3333"
           },
           {
@@ -906,6 +1114,38 @@
           {
             "from": "01ea0000-0000-7000-8000-0000000000e3",
             "to": "01ea0000-0000-7000-8000-0000000000e4"
+          }
+        ],
+        "milestones": [
+          {
+            "title": "Files frozen",
+            "date": "2026-12-01",
+            "done": true,
+            "row": "01ea0000-0000-7000-8000-0000000000e1"
+          },
+          {
+            "title": "Public beta",
+            "date": "2026-12-15",
+            "done": false,
+            "row": null
+          },
+          {
+            "title": "Launch day",
+            "date": "2026-12-18",
+            "done": true,
+            "row": "01ea0000-0000-7000-8000-0000000000e1"
+          },
+          {
+            "title": "End of quarter",
+            "date": "2026-12-31",
+            "done": false,
+            "row": null
+          },
+          {
+            "title": "Data moved",
+            "date": "2027-01-29",
+            "done": false,
+            "row": "01ea0000-0000-7000-8000-0000000000e3"
           }
         ],
         "theme": "dark"
@@ -1014,6 +1254,20 @@
             "to": "01ea0000-0000-7000-8000-0000000000e4"
           }
         ],
+        "milestones": [
+          {
+            "title": "End of quarter",
+            "date": "2026-12-31",
+            "done": false,
+            "row": null
+          },
+          {
+            "title": "Data moved",
+            "date": "2027-01-29",
+            "done": false,
+            "row": "01ea0000-0000-7000-8000-0000000000e3"
+          }
+        ],
         "theme": "light"
       }
     },
@@ -1094,7 +1348,7 @@
             "start": "2026-11-20",
             "end": "2026-12-18",
             "done": false,
-            "progress": 0.1,
+            "progress": 0.25,
             "color": "#cc3333"
           },
           {
@@ -1110,6 +1364,26 @@
           }
         ],
         "links": [],
+        "milestones": [
+          {
+            "title": "Files frozen",
+            "date": "2026-12-01",
+            "done": true,
+            "row": "01ea0000-0000-7000-8000-0000000000e1"
+          },
+          {
+            "title": "Public beta",
+            "date": "2026-12-15",
+            "done": false,
+            "row": null
+          },
+          {
+            "title": "Launch day",
+            "date": "2026-12-18",
+            "done": true,
+            "row": "01ea0000-0000-7000-8000-0000000000e1"
+          }
+        ],
         "theme": "clean"
       }
     },
@@ -1222,6 +1496,38 @@
           {
             "from": "01ea0000-0000-7000-8000-0000000000e3",
             "to": "01ea0000-0000-7000-8000-0000000000e4"
+          }
+        ],
+        "milestones": [
+          {
+            "title": "Files frozen",
+            "date": "2026-12-01",
+            "done": true,
+            "row": "01ea0000-0000-7000-8000-0000000000e1"
+          },
+          {
+            "title": "Public beta",
+            "date": "2026-12-15",
+            "done": false,
+            "row": null
+          },
+          {
+            "title": "Launch day",
+            "date": "2026-12-18",
+            "done": true,
+            "row": "01ea0000-0000-7000-8000-0000000000e1"
+          },
+          {
+            "title": "End of quarter",
+            "date": "2026-12-31",
+            "done": false,
+            "row": null
+          },
+          {
+            "title": "Data moved",
+            "date": "2027-01-29",
+            "done": false,
+            "row": "01ea0000-0000-7000-8000-0000000000e3"
           }
         ],
         "theme": "clean"
@@ -1376,6 +1682,14 @@
             "to": "01ea0000-0000-7000-8000-00000000d004"
           }
         ],
+        "milestones": [
+          {
+            "title": "Public beta",
+            "date": "2026-12-15",
+            "done": false,
+            "row": null
+          }
+        ],
         "theme": "clean"
       }
     },
@@ -1471,6 +1785,14 @@
           {
             "from": "01ea0000-0000-7000-8000-00000000d001",
             "to": "01ea0000-0000-7000-8000-00000000d002"
+          }
+        ],
+        "milestones": [
+          {
+            "title": "Public beta",
+            "date": "2026-12-15",
+            "done": false,
+            "row": null
           }
         ],
         "theme": "light"
@@ -1583,6 +1905,14 @@
           }
         ],
         "links": [],
+        "milestones": [
+          {
+            "title": "Public beta",
+            "date": "2026-12-15",
+            "done": false,
+            "row": null
+          }
+        ],
         "theme": "clean"
       }
     },
@@ -1627,7 +1957,7 @@
       },
       "expected": {
         "title": "Launch",
-        "subtitle": "Epic timeline · 6 tasks · Nov 21, 2026",
+        "subtitle": "Epic timeline · 9 tasks · Nov 21, 2026",
         "name_header": "Task",
         "zoom": "week",
         "today": "2026-11-21",
@@ -1655,6 +1985,30 @@
             "start": "2026-12-01",
             "end": "2026-12-01",
             "done": true,
+            "progress": null,
+            "color": null
+          },
+          {
+            "kind": "item",
+            "id": "01ea0000-0000-7000-8000-00000000d019",
+            "title": "Files frozen",
+            "depth": 0,
+            "start": "2026-12-01",
+            "end": "2026-12-01",
+            "done": true,
+            "milestone": true,
+            "progress": null,
+            "color": null
+          },
+          {
+            "kind": "item",
+            "id": "01ea0000-0000-7000-8000-00000000d021",
+            "title": "Dropped demo",
+            "depth": 0,
+            "start": "2026-12-02",
+            "end": "2026-12-02",
+            "done": true,
+            "milestone": true,
             "progress": null,
             "color": null
           },
@@ -1701,12 +2055,32 @@
             "done": false,
             "progress": null,
             "color": null
+          },
+          {
+            "kind": "item",
+            "id": "01ea0000-0000-7000-8000-00000000d020",
+            "title": "Launch day",
+            "depth": 0,
+            "start": "2026-12-18",
+            "end": "2026-12-18",
+            "done": true,
+            "milestone": true,
+            "progress": null,
+            "color": null
           }
         ],
         "links": [
           {
             "from": "01ea0000-0000-7000-8000-00000000d005",
             "to": "01ea0000-0000-7000-8000-00000000d009"
+          }
+        ],
+        "milestones": [
+          {
+            "title": "Public beta",
+            "date": "2026-12-15",
+            "done": false,
+            "row": null
           }
         ],
         "theme": "dark"
@@ -1755,7 +2129,7 @@
       },
       "expected": {
         "title": "Migration",
-        "subtitle": "Epic timeline · 3 tasks · Nov 21, 2026",
+        "subtitle": "Epic timeline · 4 tasks · Nov 21, 2026",
         "name_header": "Task",
         "zoom": "month",
         "today": "2026-11-21",
@@ -1794,6 +2168,18 @@
             "start": "2027-01-29",
             "end": "2027-01-29",
             "done": false,
+            "progress": null,
+            "color": null
+          },
+          {
+            "kind": "item",
+            "id": "01ea0000-0000-7000-8000-00000000d025",
+            "title": "Data moved",
+            "depth": 0,
+            "start": "2027-01-29",
+            "end": "2027-01-29",
+            "done": false,
+            "milestone": true,
             "progress": null,
             "color": null
           }
@@ -1858,6 +2244,26 @@
         },
         "rows": [],
         "links": [],
+        "milestones": [
+          {
+            "title": "Files frozen",
+            "date": "2026-12-01",
+            "done": true,
+            "row": null
+          },
+          {
+            "title": "Public beta",
+            "date": "2026-12-15",
+            "done": false,
+            "row": null
+          },
+          {
+            "title": "Launch day",
+            "date": "2026-12-18",
+            "done": true,
+            "row": null
+          }
+        ],
         "theme": "clean"
       }
     }

@@ -1,5 +1,6 @@
 import { memo } from "react";
 import { AssigneeAvatar } from "../../components/MemberAvatar";
+import { MilestoneMark } from "../../components/MilestoneMark";
 import {
   AgentsIcon as Bot,
   EstimateIcon as Clock,
@@ -96,6 +97,7 @@ export const CardFace = memo(function CardFace(p: Props) {
         {isAgentTask(task) && (
           <Bot size={13} className="mr-1 inline align-[-2px] text-accent" aria-label="Agent task" />
         )}
+        {task.milestone && <MilestoneMark done={done} />}
         {task.title}
       </p>
       <div className="mt-auto flex min-w-0 items-center gap-1.5 text-xs text-ink-2">

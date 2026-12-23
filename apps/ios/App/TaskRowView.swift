@@ -26,7 +26,7 @@ struct TaskRowView: View {
                     .accessibilityHidden(true)
             }
             VStack(alignment: .leading, spacing: 3) {
-                Text(task.title)
+                title
                     .font(.body)
                     .strikethrough(task.isClosed)
                     .foregroundStyle(task.isClosed ? Theme.ink2 : Theme.ink)
@@ -42,6 +42,16 @@ struct TaskRowView: View {
         }
         .padding(.leading, task.depth > 0 ? 28 : 0)
         .contentShape(Rectangle())
+    }
+
+    /// The title, after a diamond for a milestone (ADR 056): hollow once it is reached.
+    private var title: Text {
+        guard task.milestone else { return Text(task.title) }
+        let mark = Text(Image(systemName: task.isClosed ? "diamond" : "diamond.fill"))
+            .font(.caption)
+            .foregroundStyle(task.isClosed ? Theme.ink3 : Theme.ink)
+            .accessibilityLabel("Milestone")
+        return Text("\(mark) \(task.title)")
     }
 
     @ViewBuilder

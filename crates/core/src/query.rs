@@ -14,7 +14,8 @@ use crate::model::{
 
 const TASK_COLS: &str = "id, project_id, epic_id, parent_id, status_id, title, description, \
     priority, due_date, today_on, estimate_min, rank, created_at, updated_at, completed_at, deleted_at, dependency_ids, \
-    owner, assignee_id, reporter_id, plan_skip_calendar, due_skip_calendar, jira_key";
+    owner, assignee_id, reporter_id, plan_skip_calendar, due_skip_calendar, jira_key,
+    milestone";
 const PROJECT_COLS: &str =
     "id, parent_id, name, color, icon, rank, archived_at, created_at, updated_at, deleted_at";
 const EPIC_COLS: &str = "id, project_id, name, description, target_date, state, rank, \
@@ -83,6 +84,7 @@ fn task_row(r: &Row<'_>) -> rusqlite::Result<Task> {
         plan_skip_calendar: r.get(20)?,
         due_skip_calendar: r.get(21)?,
         jira_key: r.get(22)?,
+        milestone: r.get(23)?,
     })
 }
 

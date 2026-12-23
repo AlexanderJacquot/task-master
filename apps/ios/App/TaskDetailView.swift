@@ -304,6 +304,17 @@ struct TaskDetailView: View {
                     systemImage: "clock", ink: detail.estimateMin == nil ? Theme.ink2 : Theme.ink)
             }
 
+            Button {
+                model.setMilestone(!detail.row.milestone)
+            } label: {
+                Chip(
+                    label: "Milestone", systemImage: detail.row.milestone ? "diamond.fill" : "diamond",
+                    ink: detail.row.milestone ? Theme.ink : Theme.ink2, bold: detail.row.milestone)
+            }
+            .buttonStyle(.plain)
+            .accessibilityAddTraits(detail.row.milestone ? .isSelected : [])
+            .accessibilityHint("A milestone shows on the desktop's roadmap, on its due date")
+
             if detail.row.team, let team = nav.team {
                 Menu {
                     Picker("Assignee", selection: Binding(

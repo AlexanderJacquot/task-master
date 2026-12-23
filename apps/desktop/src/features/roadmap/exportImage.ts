@@ -37,6 +37,7 @@ export function imageRows(rows: Row[]): ImageRow[] {
         start: bar.start,
         end: bar.end,
         done: item.done,
+        ...(item.milestone && { milestone: true }),
         progress: item.progress,
         color: item.color,
       });

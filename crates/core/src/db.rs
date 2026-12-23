@@ -43,6 +43,7 @@ const MIGRATIONS: &[M<'static>] = &[
     M::up(include_str!("../migrations/0029_agent_provider.sql")),
     M::up(include_str!("../migrations/0030_project_statuses.sql")),
     M::up(include_str!("../migrations/0031_member_role.sql")),
+    M::up(include_str!("../migrations/0032_milestones.sql")),
 ];
 
 /// The database version this build brings every store to ([`crate::Store::schema_version`]).

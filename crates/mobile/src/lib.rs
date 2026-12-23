@@ -289,6 +289,8 @@ pub struct TaskRow {
     pub epic_id: Option<String>,
     pub epic_name: Option<String>,
     pub estimate_min: Option<i64>,
+    /// A day that matters (ADR 056): a diamond before its title.
+    pub milestone: bool,
     /// Tag names, alphabetical.
     pub tags: Vec<String>,
     pub has_description: bool,
@@ -438,6 +440,7 @@ fn task_row(
         epic_id: epic.map(|e| e.id.clone()),
         epic_name: epic.map(|e| e.name.clone()),
         estimate_min: task.estimate_min,
+        milestone: task.milestone,
         tags,
         has_description: !task.description.trim().is_empty(),
         created_at: task.created_at,

@@ -123,6 +123,7 @@ CREATE TABLE tasks (
   priority INTEGER NOT NULL DEFAULT 2,       -- 0 urgent .. 3 low
   due_date TEXT, today_on TEXT,              -- ISO date; today_on = picked for that day
   estimate_min INTEGER,
+  milestone INTEGER NOT NULL DEFAULT 0,      -- a diamond on the roadmap, on due_date (ADR 056)
   rank TEXT NOT NULL,
   created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL,
   completed_at INTEGER, deleted_at INTEGER

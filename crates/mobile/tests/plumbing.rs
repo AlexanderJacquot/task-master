@@ -324,6 +324,7 @@ fn detail_edits_subtasks_and_activity() {
             },
             TaskEdit::Today { on: true },
             TaskEdit::Estimate { minutes: Some(45) },
+            TaskEdit::Milestone { on: true },
             TaskEdit::Project {
                 id: Some(seeded.garden.clone()),
             },
@@ -370,6 +371,8 @@ fn detail_edits_subtasks_and_activity() {
     assert!(d.row.today);
     assert_eq!(d.today_on.as_deref(), Some("2026-11-20"));
     assert_eq!(d.estimate_min, Some(45));
+    assert!(d.row.milestone);
+    assert!(d.subtasks.iter().all(|t| !t.milestone));
     assert_eq!(d.row.project_name.as_deref(), Some("Garden"));
     assert_eq!(d.epic_name.as_deref(), Some("Spring planting"));
     assert_eq!(d.row.stage, Stage::InProgress);

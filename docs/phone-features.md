@@ -40,6 +40,7 @@ Metrics, backups, the calendar sync runner, textured themes) are in ADR 040.
 | Feature | iPhone | Android | Notes |
 |---|---|---|---|
 | Check tinted by priority; one details line (project › epic, due, estimate, tags, subtasks, assignee, flag) | ✅ | ✅ | |
+| A diamond before a milestone's title, hollow once reached | ✅ | ✅ | |
 | Swipe to complete / reopen | ✅ | ✅ | |
 | Swipe for Today / Not today | ✅ | ✅ | |
 | Menu: complete, today, move to a project (Inbox), delete | ✅ | ✅ | |
@@ -97,6 +98,7 @@ Metrics, backups, the calendar sync runner, textured themes) are in ADR 040.
 | Feature | iPhone | Android | Notes |
 |---|---|---|---|
 | Title, status, priority, due (quick picks), estimate, project, epic, assignee, tags (new ones too), today | ✅ | ✅ | |
+| Milestone, on or off | ✅ | ✅ | The roadmap itself is on the desktop. |
 | Description in markdown, edited as text | ✅ | ✅ | |
 | Parent link ("Subtask of …") | ✅ | ✅ | |
 | Subtasks: add, check, make one a task of its own | ✅ | ✅ | |

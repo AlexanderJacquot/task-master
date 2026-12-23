@@ -83,8 +83,8 @@ pub use parse::{Capture, NameMatch, Parsed, parse};
 pub use query::{Activity, FieldChange, Notice, TranscriptHit};
 pub use roadmap::{RoadmapData, RoadmapOptions, default_roadmap_spec, roadmap_image};
 pub use roadmap_image::{
-    ImageDeadline, ImageLink, ImageRow, ImageTheme, MAX_IMAGE_DAYS, MAX_IMAGE_ROWS, RenderedImage,
-    RoadmapImage, render as render_roadmap,
+    ImageDeadline, ImageLink, ImageMilestone, ImageRow, ImageTheme, MAX_IMAGE_DAYS, MAX_IMAGE_ROWS,
+    RenderedImage, RoadmapImage, render as render_roadmap,
 };
 pub use spaces::{Spaces, SpacesHistory};
 pub use store::{ATTACHMENTS_DIR, Changes, PurgeReport, Store, StoredFileInfo};

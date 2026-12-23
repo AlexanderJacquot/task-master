@@ -469,6 +469,30 @@ fn sharing_a_project_moves_it_to_the_team() {
 }
 
 #[test]
+fn sharing_a_project_keeps_its_milestones() {
+    let mut s = spaces();
+    let p = add_project(&mut s, "Website", Space::Personal);
+    let task = add_task(&mut s, "Public launch", Some(&p.id));
+    s.execute(
+        vec![Command::UpdateTask {
+            id: task.id.clone(),
+            changes: vec![
+                TaskChange::Milestone(true),
+                TaskChange::DueDate(Some("2027-01-26".into())),
+            ],
+        }],
+        None,
+    )
+    .unwrap();
+
+    s.share_project(&p.id).unwrap();
+
+    let team = s.team_snapshot().unwrap().unwrap();
+    assert!(team.tasks[0].milestone);
+    assert_eq!(team.tasks[0].due_date.as_deref(), Some("2027-01-26"));
+}
+
+#[test]
 fn leaving_the_team_keeps_personal_undo() {
     let mut s = spaces();
     let p = add_project(&mut s, "Platform", Space::Team);
