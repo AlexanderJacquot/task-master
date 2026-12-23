@@ -7,7 +7,7 @@
 
 use std::process::ExitCode;
 
-use taskmaster_mobile::{Core, Day, JoinMode, ListRow, Scope};
+use taskmaster_mobile::{Core, Day, JoinMode, ListRow, Scope, SyncSpace};
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -29,7 +29,8 @@ fn run(args: &[&str]) -> Result<(), String> {
     let dir = std::env::temp_dir().join(format!("tm-replica-{}", std::process::id()));
     let core = Core::open(dir.to_string_lossy().into_owned(), "CI replica".into())
         .map_err(|e| e.to_string())?;
-    core.sync_connect(url.into()).map_err(|e| e.to_string())?;
+    core.sync_connect(SyncSpace::Personal, url.into())
+        .map_err(|e| e.to_string())?;
     core.sync_join(JoinMode::Merge).map_err(|e| e.to_string())?;
     // The server's UTC day is close enough for seeded due dates.
     let day = Day {
@@ -51,7 +52,7 @@ fn run(args: &[&str]) -> Result<(), String> {
         ["expect", _] => {}
         _ => return Err("usage: replica <server-url> seed | expect <title>".into()),
     }
-    let status = core.sync_now();
+    let status = core.sync_now(SyncSpace::Personal);
     if let Some(error) = status.last_error {
         return Err(format!("sync failed: {error}"));
     }

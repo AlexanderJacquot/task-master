@@ -6,7 +6,8 @@ use std::sync::Arc;
 use taskmaster_client::oidc;
 use taskmaster_core::{Attachment, Command, NewAttachment, Store, clean_file_name, mime_for};
 
-use crate::{AppError, AppResult, Core, Inner, SyncStatus, lock, not_found};
+use crate::sync::{OnTeam, Personal};
+use crate::{AppError, AppResult, Core, Inner, SyncSpace, SyncStatus, lock, not_found};
 
 /// A sign-in in progress (ADR 040): show [`SignIn::page`] in the system's sign-in sheet
 /// (`ASWebAuthenticationSession`), which comes back to the app's redirect URL; hand that
@@ -14,12 +15,18 @@ use crate::{AppError, AppResult, Core, Inner, SyncStatus, lock, not_found};
 #[derive(uniffi::Object)]
 pub struct SignIn {
     inner: Arc<Inner>,
+    space: SyncSpace,
     server: String,
     flow: oidc::Flow,
 }
 
 #[uniffi::export]
 impl SignIn {
+    /// The connection it signs in: the screen to come back to.
+    pub fn space(&self) -> SyncSpace {
+        self.space
+    }
+
     /// The provider's sign-in page.
     pub fn page(&self) -> String {
         self.flow.auth_url.clone()
@@ -37,9 +44,7 @@ impl SignIn {
             .finish(&code)
             .map_err(|message| AppError::Invalid { message })?;
         self.inner
-            .engine
-            .finish_sign_in(&self.inner.personal(), &self.server, &id_token)?;
-        self.inner.account_changed()
+            .finish_sign_in(self.space, &self.server, &id_token)
     }
 }
 
@@ -56,15 +61,16 @@ pub struct AttachmentFile {
 
 #[uniffi::export]
 impl Core {
-    /// Starts signing in to the connected server's identity provider. `redirect` is the
-    /// app's registered callback (`taskmaster://oidc/callback`). Uses the network.
-    pub fn sign_in(&self, redirect: String) -> AppResult<Arc<SignIn>> {
-        let (server, issuer, client_id) =
-            self.inner.engine.sign_in_target(&self.inner.personal())?;
+    /// Starts signing in to the identity provider of the server `space` is connected to.
+    /// `redirect` is the app's registered callback (`taskmaster://oidc/callback`). Uses the
+    /// network.
+    pub fn sign_in(&self, space: SyncSpace, redirect: String) -> AppResult<Arc<SignIn>> {
+        let (server, issuer, client_id) = self.inner.sign_in_target(space)?;
         let flow = oidc::begin(&issuer, &client_id, &redirect)
             .map_err(|message| AppError::Invalid { message })?;
         Ok(Arc::new(SignIn {
             inner: self.inner.clone(),
+            space,
             server,
             flow,
         }))
@@ -85,15 +91,15 @@ impl Core {
         })
     }
 
-    /// Downloads an attachment's content from the server when it is not on the phone yet.
+    /// Downloads an attachment's content from its space's server when it is not on the phone yet.
     /// False when the server does not have it (yet). Uses the network.
     pub fn fetch_attachment(&self, id: String) -> AppResult<bool> {
         let (attachment, team) = self.inner.find_attachment(&id)?;
         let (hash, inner) = (&attachment.hash, &self.inner);
         Ok(if team {
-            inner.team_engine.fetch_file(&inner.on_team(), hash)?
+            inner.team_engine.fetch_file(&OnTeam(inner), hash)?
         } else {
-            inner.engine.fetch_file(&inner.personal(), hash)?
+            inner.engine.fetch_file(&Personal(inner), hash)?
         })
     }
 
@@ -144,6 +150,7 @@ impl Core {
     /// (screens reload through the listener) and asks for a sync round. A widget calls it
     /// too: its process outlives many of the app's writes, the calendar's events included.
     pub fn resume(&self) -> AppResult<()> {
+        self.inner.follow_app();
         lock(&self.inner.store).refresh_external_changes()?;
         if let Some(team) = lock(&self.inner.team).as_mut() {
             team.refresh_external_changes()?;

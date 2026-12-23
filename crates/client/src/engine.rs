@@ -1063,23 +1063,6 @@ impl Engine {
         Ok(self.status(host))
     }
 
-    /// For a shell that feeds this connection from another one's account (the phone): that
-    /// account changed. What was known of the server goes, and the event stream reconnects;
-    /// without an account, so does the space's copy.
-    pub fn account_changed(&self, host: &impl Host) -> EngineResult<()> {
-        let _round = lock(&self.round);
-        self.generation.fetch_add(1, Ordering::SeqCst);
-        let gone = host.account().is_none();
-        let notice = if gone { self.forget_copy(host)? } else { None };
-        let mut run = lock(&self.run);
-        *run = Run {
-            team: run.team.take().filter(|_| !gone),
-            notice,
-            ..Run::default()
-        };
-        Ok(())
-    }
-
     /// Makes sure an attachment's content is on this device before it is opened. False
     /// when the server does not have it yet. Does not wait for a round in progress.
     pub fn fetch_file(&self, host: &impl Host, hash: &str) -> EngineResult<bool> {
@@ -1109,6 +1092,42 @@ impl Engine {
             Err(e) => Err(EngineError::internal(e.message)),
         }
     }
+}
+
+/// Takes this person off their team on its server (ADR 048), which signs out every device of
+/// theirs, after sending what was written last when it can. The shell then disconnects the
+/// team's connection, and the personal one too when this returns true: one's own tasks synced
+/// with the same server, whose token is gone (ADR 055).
+pub fn leave_team<T: Host, P: Host>(
+    (team, on_team): (&Engine, &T),
+    (own, personal): (&Engine, &P),
+) -> EngineResult<bool> {
+    let account = (on_team.account().filter(|a| a.joined))
+        .ok_or_else(|| EngineError::invalid("this app is not connected to a team"))?;
+    let shared = (personal.account()).filter(|mine| mine.joined && mine.url == account.url);
+    team.sync_now(on_team);
+    if shared.is_some() {
+        own.sync_now(personal);
+    }
+    let left = Client::new(&account.url, account.token.clone()).leave_team();
+    left.map_err(|e| match e {
+        crate::Error::Http(404 | 405, message) if message.is_empty() => {
+            EngineError::invalid("the server is older than this app: update it to leave the team")
+        }
+        crate::Error::Http(400 | 404 | 410, message) | crate::Error::Unauthorized(message) => {
+            EngineError::invalid(message)
+        }
+        e => e.into(),
+    })?;
+    // Another token there is this person's too, unless whoever runs the server made it for its
+    // own space.
+    Ok(shared.is_some_and(|mine| {
+        mine.token == account.token
+            || matches!(
+                Client::new(&mine.url, mine.token).pull(0, 1),
+                Err(crate::Error::Unauthorized(_))
+            )
+    }))
 }
 
 /// A refused invite says why, without the HTTP around it.

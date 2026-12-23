@@ -1047,29 +1047,11 @@ pub fn join_team(app: AppHandle, link: String, device_name: String) -> CommandRe
 pub fn leave_team(app: AppHandle) -> CommandResult<SyncStatus> {
     let team = Desktop::of(&app, Space::Team);
     let own = Desktop::of(&app, Space::Personal);
-    let client = on_team(team.state)?;
-    let account = team.account();
-    let shared = own
-        .joined()
-        .filter(|mine| account.as_ref().is_some_and(|a| a.url == mine.url));
-    // What was written last goes to the server first, when it can.
-    team.engine().sync_now(&team);
-    if shared.is_some() {
-        own.engine().sync_now(&own);
-    }
-    client.leave_team().map_err(|e| team_error(&e))?;
+    on_team(team.state)?;
+    let own_too = engine::leave_team((team.engine(), &team), (own.engine(), &own))?;
     let status = disconnect(&team);
-    if let Some(mine) = shared {
-        let same = account.is_some_and(|a| a.token == mine.token);
-        // Another token there is this person's too, unless whoever runs the server made it
-        // for its own space.
-        let refused = || {
-            let answer = Client::new(&mine.url, mine.token.clone()).pull(0, 1);
-            matches!(answer, Err(taskmaster_client::Error::Unauthorized(_)))
-        };
-        if same || refused() {
-            disconnect(&own)?;
-        }
+    if own_too {
+        disconnect(&own)?;
     }
     status
 }

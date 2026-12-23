@@ -8,8 +8,8 @@ use std::time::{Duration, Instant};
 
 use taskmaster_core::Store;
 use taskmaster_mobile::{
-    AppError, AuthMode, Core, Day, JoinMode, ListRow, Listener, Priority, Scope, Stage, SyncStatus,
-    UpdateNeeded,
+    AppError, AuthMode, Core, Day, JoinMode, ListRow, Listener, Priority, Scope, Stage, SyncSpace,
+    SyncStatus, UpdateNeeded,
 };
 use taskmaster_server::auth::{Scope as TokenScope, Tokens};
 use taskmaster_server::config::Config;
@@ -74,15 +74,15 @@ fn titles(app: &Core, scope: Scope) -> Vec<String> {
 #[derive(Default)]
 struct Counter {
     data: AtomicU32,
-    sync: Mutex<Vec<SyncStatus>>,
+    sync: Mutex<Vec<(SyncSpace, SyncStatus)>>,
 }
 
 impl Listener for Counter {
     fn data_changed(&self) {
         self.data.fetch_add(1, Ordering::SeqCst);
     }
-    fn sync_changed(&self, status: SyncStatus) {
-        self.sync.lock().unwrap().push(status);
+    fn sync_changed(&self, space: SyncSpace, status: SyncStatus) {
+        self.sync.lock().unwrap().push((space, status));
     }
 }
 
@@ -172,12 +172,18 @@ fn two_phones_sync_through_a_token_server_and_remember_the_account() {
     b.set_listener(Some(heard.clone()));
 
     for (app, name) in [(&a, "a"), (&b, "b")] {
-        let status = app.sync_connect(url.clone()).unwrap();
+        let status = app.sync_connect(SyncSpace::Personal, url.clone()).unwrap();
         assert_eq!(status.auth, Some(AuthMode::Token));
-        let refused = app.sync_set_token("tm_wrong".into()).unwrap_err();
+        let refused = app
+            .sync_set_token(SyncSpace::Personal, "tm_wrong".into())
+            .unwrap_err();
         assert!(matches!(refused, AppError::Invalid { .. }), "{refused:?}");
         let token = state.tokens.add(name, TokenScope::Sync).unwrap();
-        assert!(app.sync_set_token(token).unwrap().signed_in);
+        assert!(
+            app.sync_set_token(SyncSpace::Personal, token)
+                .unwrap()
+                .signed_in
+        );
         assert!(app.sync_join(JoinMode::Merge).unwrap().joined);
         app.start().unwrap();
         app.start().unwrap();
@@ -195,27 +201,30 @@ fn two_phones_sync_through_a_token_server_and_remember_the_account() {
             .lock()
             .unwrap()
             .last()
-            .is_some_and(|s| !s.syncing)
+            .is_some_and(|(_, s)| !s.syncing)
     });
-    assert!(heard.sync.lock().unwrap().iter().any(|s| s.syncing));
+    assert!(heard.sync.lock().unwrap().iter().any(|(_, s)| s.syncing));
 
     // A round the app waits on (pull to refresh).
     b.capture("Written on b".into(), day()).unwrap();
-    let status = b.sync_now();
+    let status = b.sync_now(SyncSpace::Personal);
     assert_eq!((status.pending, status.last_error), (0, None));
-    a.sync_now();
+    a.sync_now(SyncSpace::Personal);
     assert_eq!(titles(&a, Scope::Inbox).len(), 2);
 
     // The account survives a restart, with its token.
     drop(b);
     let b = open(&dir_b, "Phone B");
-    let status = b.sync_status();
+    let status = b.sync_status(SyncSpace::Personal);
     assert!(status.configured && status.signed_in && status.joined);
     assert_eq!(status.url, url);
     assert_eq!(status.auth, None, "not asked yet");
-    assert_eq!(b.sync_refresh().auth, Some(AuthMode::Token));
+    assert_eq!(
+        b.sync_refresh(SyncSpace::Personal).auth,
+        Some(AuthMode::Token)
+    );
 
-    let status = b.sync_disconnect().unwrap();
+    let status = b.sync_disconnect(SyncSpace::Personal).unwrap();
     assert!(!status.configured);
     assert!(!dir_b.join("account.json").exists());
     assert_eq!(titles(&b, Scope::Inbox).len(), 2, "the data stays");
@@ -230,9 +239,9 @@ fn attachments_come_down_when_opened() {
     let (dir_a, dir_b) = (temp_dir("files-a"), temp_dir("files-b"));
     let (a, b) = (open(&dir_a, "Phone A"), open(&dir_b, "Phone B"));
     for (app, name) in [(&a, "a"), (&b, "b")] {
-        app.sync_connect(url.clone()).unwrap();
+        app.sync_connect(SyncSpace::Personal, url.clone()).unwrap();
         let token = state.tokens.add(name, TokenScope::Sync).unwrap();
-        app.sync_set_token(token).unwrap();
+        app.sync_set_token(SyncSpace::Personal, token).unwrap();
         app.sync_join(JoinMode::Merge).unwrap();
     }
     let task = a.capture("Fix the gate".into(), day()).unwrap();
@@ -245,10 +254,10 @@ fn attachments_come_down_when_opened() {
             "Gate".into(),
         )
         .unwrap();
-    assert_eq!(a.sync_now().last_error, None);
+    assert_eq!(a.sync_now(SyncSpace::Personal).last_error, None);
 
     // b gets the attachment's record with the round, its content only when opened.
-    assert_eq!(b.sync_now().last_error, None);
+    assert_eq!(b.sync_now(SyncSpace::Personal).last_error, None);
     let item = &b.task(task, day()).unwrap().attachments[0];
     assert_eq!((item.name.as_str(), item.on_device), ("Gate", false));
     let file = b.attachment(id.clone()).unwrap();
@@ -292,10 +301,10 @@ fn a_newer_server_asks_for_an_app_update_and_the_phone_keeps_working() {
 
     let dir = temp_dir("behind");
     let app = open(&dir, "Phone");
-    app.sync_connect(url).unwrap();
+    app.sync_connect(SyncSpace::Personal, url).unwrap();
     app.sync_join(JoinMode::Merge).unwrap();
     app.capture("Written offline".into(), day()).unwrap();
-    let status = app.sync_now();
+    let status = app.sync_now(SyncSpace::Personal);
     assert_eq!(status.update, Some(UpdateNeeded::App), "{status:?}");
     assert!(status.last_error.is_some_and(|e| e.contains("update")));
     assert_eq!(status.pending, 1, "the edit waits on the phone");

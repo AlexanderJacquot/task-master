@@ -1,13 +1,13 @@
 //! The team space on the phone (ADR 033, ADR 040): a second database beside the personal
-//! one, opened when the server says this phone's token belongs to a member, synced by its own
-//! engine (ADR 055), and closed (its copy deleted) when the membership ends.
+//! one, opened when the team's server says this phone's token there belongs to a member, synced
+//! over a connection of its own (ADR 055), and closed (its copy deleted) when the membership ends.
 //!
 //! Every read and write goes through the core's [`Spaces`]: reads see both spaces as one,
 //! the way the desktop merges them, and a write lands in the space that owns its rows.
 
 use std::collections::HashSet;
 use std::ops::Deref;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Weak;
 
 use taskmaster_core::{
@@ -15,6 +15,7 @@ use taskmaster_core::{
     Store, Task, TeamInfo, now_ms, workflow_of,
 };
 
+use crate::accounts::Accounts;
 use crate::{AppError, AppResult, BACKUPS, DATABASE, Inner, lock};
 
 /// The team space's folder inside the app's, holding its database and attachments.
@@ -165,23 +166,85 @@ impl Inner {
         self.dir.join(TEAM_DIR)
     }
 
-    /// Opens this phone's copy of the team space at start, before any server is reached,
-    /// so team work is there offline. Nothing happens without a saved copy.
-    pub(crate) fn open_saved_team(&self) {
-        let saved = std::fs::read(self.team_dir().join(TEAM_MEMBER))
+    /// The member this phone's saved copy of the team space writes as, if there is one.
+    fn saved_team(&self) -> Option<TeamInfo> {
+        let bytes = std::fs::read(self.team_dir().join(TEAM_MEMBER)).ok()?;
+        serde_json::from_slice::<TeamInfo>(&bytes)
             .ok()
-            .and_then(|bytes| serde_json::from_slice::<TeamInfo>(&bytes).ok())
-            .filter(|t| t.me.is_some());
-        if let Some(info) = saved {
-            match self.open_team(&info) {
-                Ok(()) => self.team_engine.set_team(Some(info)),
-                Err(e) => eprintln!("cannot open the team space: {e}"),
+            .filter(|t| t.me.is_some())
+    }
+
+    /// Opens this phone's copy of the team space at start, before any server is reached,
+    /// so team work is there offline. Nothing happens without a saved copy. A phone updated
+    /// from when one account served both spaces is known by that copy to be a member's.
+    pub(crate) fn open_saved_team(&self) {
+        let Some(info) = self.saved_team() else {
+            return;
+        };
+        let left_over = {
+            let mut accounts = lock(&self.accounts);
+            accounts.split(Some(true));
+            accounts.no_team()
+        };
+        if left_over {
+            return;
+        }
+        match self.open_team(&info) {
+            Ok(()) => self.team_engine.set_team(Some(info)),
+            Err(e) => eprintln!("cannot open the team space: {e}"),
+        }
+    }
+
+    /// At the start of the process that syncs, which alone changes the accounts: writes down
+    /// that they are split, and removes a copy of the team space no connection is left for (its
+    /// closing was cut short).
+    pub(crate) fn settle_accounts(&self) {
+        let no_team = {
+            let mut accounts = lock(&self.accounts);
+            // Without an account there is nothing to split, now or later.
+            accounts.split(None);
+            if let Err(e) = accounts.save_split(&self.dir) {
+                eprintln!("cannot save the accounts: {e}");
+            }
+            accounts.no_team()
+        };
+        if no_team && let Some(info) = self.saved_team() {
+            // Opened first: edits the server never got are kept.
+            if let Err(e) = self.open_team(&info).and_then(|()| self.close_team()) {
+                eprintln!("cannot close the team space: {e}");
             }
         }
     }
 
-    /// Keeps what the server said of the team and this member, for a start offline.
+    /// For a process that does not sync itself (a widget outlives many of the app's changes):
+    /// opens the team space the app joined meanwhile, or lets go of the one it left.
+    pub(crate) fn follow_app(&self) {
+        if lock(&self.kicks).is_none() {
+            return;
+        }
+        // As the app has them; unreadable for a moment, they stay as they were.
+        if let Ok(accounts) = Accounts::load(&self.dir) {
+            *lock(&self.accounts) = accounts;
+        }
+        let open = lock(&self.team).is_some();
+        match (open, self.saved_team()) {
+            (false, Some(_)) => self.open_saved_team(),
+            (true, None) => {
+                lock(&self.history).forget_team();
+                *lock(&self.team) = None;
+                *lock(&self.team_info) = None;
+                self.team_engine.set_team(None);
+            }
+            _ => {}
+        }
+    }
+
+    /// Keeps what the server said of the team and this member, for a start offline. Written
+    /// only when it changed: widgets open the space too.
     fn save_team_info(&self, info: &TeamInfo) -> AppResult<()> {
+        if self.saved_team().as_ref() == Some(info) {
+            return Ok(());
+        }
         let dir = self.team_dir();
         let json =
             serde_json::to_vec_pretty(info).map_err(|e| AppError::internal(e.to_string()))?;
@@ -247,7 +310,7 @@ impl Inner {
                 None => false,
             };
             history.forget_team();
-            (team.take(), kept.then(|| backup.display().to_string()))
+            (team.take(), kept.then(|| self.shown(&backup)))
         };
         *lock(&self.team_info) = None;
         if closed.is_none() {
@@ -271,6 +334,13 @@ impl Inner {
         self.dir
             .join(BACKUPS)
             .join(format!("{label}-{}.sqlite", now_ms()))
+    }
+
+    /// A file of the app's folder as the user reads it: the rest of the path means nothing on
+    /// a phone.
+    fn shown(&self, path: &Path) -> String {
+        let inside = path.strip_prefix(&self.dir).unwrap_or(path);
+        format!("this app's folder: {}", inside.display())
     }
 
     /// The attachment folder of a space (the team's for team rows).
