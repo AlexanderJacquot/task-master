@@ -67,7 +67,7 @@ import {
   useSidebarLayout,
   visibleEntries,
 } from "../../lib/sidebarLayout";
-import { seenNotice } from "../../lib/team";
+import { ROLE_LABEL, seenNotice } from "../../lib/team";
 import type { Epic, Project, Tag } from "../../lib/types";
 import { useUpdates } from "../../lib/updater";
 import { categoryOf, inView, isOpen, type ViewContext } from "../../lib/views";
@@ -80,6 +80,7 @@ import {
   updateProject,
 } from "../../store/actions";
 import { useStoreState, useTaskStore } from "../../store/context";
+import { useReadOnly, useViewer } from "../../store/readOnly";
 import { isActive } from "../agents/sessions";
 import { BoardsTree } from "../boards/BoardsTree";
 import { newBoard } from "../boards/NewBoardHost";
@@ -491,6 +492,7 @@ function Collapsible({
   title,
   count,
   icon,
+  badge,
   defaultOpen = false,
   onAdd,
   addLabel,
@@ -501,6 +503,8 @@ function Collapsible({
   title: string;
   count?: number;
   icon?: ReactNode;
+  /** A word beside the title. */
+  badge?: string;
   defaultOpen?: boolean;
   onAdd?: () => void;
   /** What the right-click menu calls `onAdd`. */
@@ -545,7 +549,14 @@ function Collapsible({
           >
             <FoldChevron open={open} />
             {icon}
-            <span className="flex-1 font-display tracking-wide clean:font-medium!">{title}</span>
+            <span className="min-w-0 flex-1 truncate font-display tracking-wide clean:font-medium!">
+              {title}
+            </span>
+            {badge && (
+              <span className="rounded-full bg-hover px-2 py-px text-[11px] text-ink-3">
+                {badge}
+              </span>
+            )}
             <SidebarCount count={count} />
           </button>
           {onAdd && (
@@ -586,6 +597,7 @@ function EpicFolder({
     onAdd();
   };
   const drop = useEpicDropTarget("folder", project.id);
+  const readOnly = useReadOnly(project.id);
   return (
     <div {...drop.props} className={cx("rounded-lg", drop.isOver && DROP_OVER_CLASS)}>
       <SidebarMenu
@@ -603,9 +615,11 @@ function EpicFolder({
             >
               Open project
             </MenuAction>
-            <MenuAction icon={<CrownIcon size={14} />} onSelect={add}>
-              New epic
-            </MenuAction>
+            {!readOnly && (
+              <MenuAction icon={<CrownIcon size={14} />} onSelect={add}>
+                New epic
+              </MenuAction>
+            )}
             <FoldAction open={open} onToggle={() => setOpen(!open)} />
           </>
         }
@@ -630,13 +644,15 @@ function EpicFolder({
             </span>
             <SidebarCount count={count} />
           </button>
-          <IconButton
-            label={`New epic in ${project.name}`}
-            onClick={add}
-            className="size-6 opacity-0 group-hover/folder:opacity-100 focus-visible:opacity-100"
-          >
-            <Plus size={14} />
-          </IconButton>
+          {!readOnly && (
+            <IconButton
+              label={`New epic in ${project.name}`}
+              onClick={add}
+              className="size-6 opacity-0 group-hover/folder:opacity-100 focus-visible:opacity-100"
+            >
+              <Plus size={14} />
+            </IconButton>
+          )}
         </div>
       </SidebarMenu>
       {open && <div className={FOLD_CHILDREN_CLASS}>{children}</div>}
@@ -779,6 +795,8 @@ function ProjectRow({
   });
   const drop = useTaskDropTarget({ kind: "project", id: project.id });
   const epicDrop = useEpicDropTarget("row", project.id);
+  // A viewer of the team opens its projects and changes none (ADR 048).
+  const readOnly = useReadOnly(project.id);
 
   if (renaming) {
     return (
@@ -823,26 +841,30 @@ function ProjectRow({
         className={cx("flex min-w-0 flex-1 items-center gap-2.5 py-[5px]", FOCUS)}
         onDoubleClick={(e: MouseEvent<HTMLAnchorElement>) => {
           e.preventDefault();
-          setRenaming(true);
+          if (!readOnly) setRenaming(true);
         }}
       >
         <ProjectMark project={project} dotClass="size-[9px]" className="text-[13px]" />
         <span className="min-w-0 flex-1 truncate">{project.name}</span>
       </Link>
-      <IconButton
-        label={`Add task to ${project.name}`}
-        onClick={() => shell.openNewTask({ project_id: project.id })}
-        className="size-6 w-0 shrink-0 overflow-hidden opacity-0 group-hover:w-6 group-hover:opacity-100 focus-visible:w-6 focus-visible:opacity-100"
-      >
-        <Plus size={14} />
-      </IconButton>
-      <ProjectMenu
-        project={project}
-        open={menu}
-        onOpenChange={setMenu}
-        onRename={() => setRenaming(true)}
-        onNewEpic={() => setAddingEpic(true)}
-      />
+      {!readOnly && (
+        <>
+          <IconButton
+            label={`Add task to ${project.name}`}
+            onClick={() => shell.openNewTask({ project_id: project.id })}
+            className="size-6 w-0 shrink-0 overflow-hidden opacity-0 group-hover:w-6 group-hover:opacity-100 focus-visible:w-6 focus-visible:opacity-100"
+          >
+            <Plus size={14} />
+          </IconButton>
+          <ProjectMenu
+            project={project}
+            open={menu}
+            onOpenChange={setMenu}
+            onRename={() => setRenaming(true)}
+            onNewEpic={() => setAddingEpic(true)}
+          />
+        </>
+      )}
       <SidebarCount count={count} />
     </div>
   );
@@ -1243,6 +1265,7 @@ export function Sidebar({
       </PageMenu>
     );
 
+  const viewer = useViewer();
   const addProject = () => {
     setProjectsOpen(true);
     setAdding("project");
@@ -1364,7 +1387,8 @@ export function Sidebar({
         id="team"
         title={team.info?.name ?? "Team"}
         icon={<Users size={16} className="shrink-0" />}
-        onAdd={() => setAdding("team-project")}
+        {...(viewer && { badge: ROLE_LABEL.viewer })}
+        {...(!viewer && { onAdd: () => setAdding("team-project") })}
         addLabel="New team project"
         actions={
           <MenuAction

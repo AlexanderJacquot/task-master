@@ -498,7 +498,13 @@ fn oidc_sign_in_on_a_team_server_makes_a_member() {
     assert_eq!(alex.name, "alex");
     let phone = state.tokens.grant(&sign_in("Phone")).unwrap();
     assert_eq!(phone.user.map(|u| u.id), Some(alex.id.clone()));
-    // Removed from the team: signing in again does not bring them back.
+    // Removed from the team (someone else is an admin by then, ADR 048): signing in again
+    // does not bring them back.
+    let other = state.tokens.add_user("Sam").unwrap();
+    state
+        .tokens
+        .set_role(&other.id, taskmaster_core::MemberRole::Admin)
+        .unwrap();
     state.tokens.remove_user(&alex.id).unwrap();
     let err = anonymous
         .oidc_exchange(&id_token(&issuer, "task-master", &[], 300), "Laptop")

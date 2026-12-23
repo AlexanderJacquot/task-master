@@ -11,6 +11,7 @@ const member = (id: string, name: string): Member => ({
   name,
   color: null,
   picture: null,
+  role: "member" as const,
   created_at: 0,
   updated_at: 0,
   deleted_at: null,

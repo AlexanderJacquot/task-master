@@ -6,6 +6,7 @@ import { cx, SectionLabel } from "../../components/ui";
 import { boardsOf, boardTitle } from "../../lib/boards";
 import type { BoardCard, BoardOwner } from "../../lib/types";
 import { useApi, useStoreState } from "../../store/context";
+import { useReadOnly } from "../../store/readOnly";
 import { newBoard } from "./NewBoardHost";
 
 /** The boards with a card of a task or note, read again as boards change. */
@@ -68,14 +69,16 @@ export function BoardsSection({
       }),
     ];
   }, [boards, epics, tasks, owner, cards]);
-  if (!rows.length && !always) return null;
+  // A board of the team's is the team's: a viewer starts none (ADR 048).
+  const readOnly = useReadOnly(owner && Object.values(owner)[0]);
+  if (!rows.length && (!always || readOnly)) return null;
   return (
     <section aria-label="Boards" className={className}>
       <div className="mb-1 flex items-center gap-2">
         <SectionLabel>Boards</SectionLabel>
         {rows.length > 0 && <span className="text-[12px] text-ink-3">{rows.length}</span>}
         <span className="flex-1" />
-        {owner && (
+        {owner && !readOnly && (
           <button
             type="button"
             onClick={() => newBoard({ owner, title })}

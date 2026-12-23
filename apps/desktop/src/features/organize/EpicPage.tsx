@@ -9,6 +9,7 @@ import type { Epic, EpicState } from "../../lib/types";
 import { categoryOf } from "../../lib/views";
 import { deleteEpic, updateEpic } from "../../store/actions";
 import { useStoreState, useTaskStore } from "../../store/context";
+import { ReadOnly, useReadOnly } from "../../store/readOnly";
 import { BoardsSection, useNewOwnedBoard } from "../boards/BoardsSection";
 import { EpicNotes, useNewEpicNote } from "../notes/ProjectNotes";
 import { MeetingsSection } from "../scribe/MeetingsSection";
@@ -121,26 +122,29 @@ function EpicDetails({ epic }: { epic: Epic }) {
   const { done, total } = useEpicProgress(epic.id);
   const late = isLate(epic, isoDate());
   const places = useEpicPlaces(epic);
+  const readOnly = useReadOnly(epic.id);
 
   return (
     <div className="flex flex-col gap-2 px-10 pb-3 text-[13px]">
       <div className="flex flex-wrap items-center gap-3 text-ink-2">
-        <Select
-          aria-label="Epic state"
-          value={epic.state}
-          onValueChange={(state) => void updateEpic(store, epic.id, [{ state }])}
-          options={STATES}
-        />
-        <div className="flex items-center gap-1">
-          <span>Target</span>
-          <DatePicker
-            aria-label="Target date"
-            value={epic.target_date}
-            onValueChange={(target_date) => void updateEpic(store, epic.id, [{ target_date }])}
-            className={late ? "text-danger" : undefined}
+        <ReadOnly when={readOnly}>
+          <Select
+            aria-label="Epic state"
+            value={epic.state}
+            onValueChange={(state) => void updateEpic(store, epic.id, [{ state }])}
+            options={STATES}
           />
-        </div>
-        <HomeProjectSelect epic={epic} />
+          <div className="flex items-center gap-1">
+            <span>Target</span>
+            <DatePicker
+              aria-label="Target date"
+              value={epic.target_date}
+              onValueChange={(target_date) => void updateEpic(store, epic.id, [{ target_date }])}
+              className={late ? "text-danger" : undefined}
+            />
+          </div>
+          <HomeProjectSelect epic={epic} />
+        </ReadOnly>
         <span className="ml-auto flex items-center gap-2" title={`${done} of ${total} done`}>
           <span className="block h-1.5 w-32 overflow-hidden rounded-full bg-line-strong">
             <span
@@ -157,6 +161,7 @@ function EpicDetails({ epic }: { epic: Epic }) {
       </p>
       <textarea
         aria-label="Epic description"
+        readOnly={readOnly}
         defaultValue={epic.description ?? ""}
         placeholder="What does done look like?"
         rows={2}
@@ -181,13 +186,17 @@ export function EpicPage({ epic }: { epic: Epic }) {
   const navigate = useNavigate();
   const newNote = useNewEpicNote(epic);
   const newBoard = useNewOwnedBoard({ epic: epic.id }, epic.name);
+  const readOnly = useReadOnly(epic.id);
   return (
     <ViewPage
       scope={{ kind: "epic", id: epic.id }}
       title={
         <span className="flex min-w-0 items-center gap-2">
-          <EpicIconPicker epic={epic} />
+          <ReadOnly when={readOnly}>
+            <EpicIconPicker epic={epic} />
+          </ReadOnly>
           <EditableTitle
+            readOnly={readOnly}
             value={epic.name}
             placeholder="Epic name"
             onRename={(name) => void updateEpic(store, epic.id, [{ name }])}
@@ -204,14 +213,18 @@ export function EpicPage({ epic }: { epic: Epic }) {
             Timeline
           </HeaderButton>
           <HeaderButton onClick={() => void newNote()}>New note</HeaderButton>
-          <HeaderButton onClick={() => void newBoard()}>New board</HeaderButton>
-          <HeaderButton
-            onClick={async () => {
-              if ((await deleteEpic(store, epic.id)) !== null) void navigate({ to: "/inbox" });
-            }}
-          >
-            Delete epic
-          </HeaderButton>
+          {!readOnly && (
+            <>
+              <HeaderButton onClick={() => void newBoard()}>New board</HeaderButton>
+              <HeaderButton
+                onClick={async () => {
+                  if ((await deleteEpic(store, epic.id)) !== null) void navigate({ to: "/inbox" });
+                }}
+              >
+                Delete epic
+              </HeaderButton>
+            </>
+          )}
         </>
       }
     />

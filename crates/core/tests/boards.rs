@@ -1536,7 +1536,7 @@ fn a_team_board_never_keeps_a_deleted_owner() {
     let member = NewMember {
         id: new_id(),
         name: "Ana".into(),
-        color: None,
+        ..NewMember::default()
     };
     server.execute(Command::CreateMember { member }).unwrap();
     let owner = task(&mut a, "Owner");

@@ -20,10 +20,13 @@ export function ownerOf(board: Board): { kind: "project" | "epic" | "task"; id: 
 /** The project, epic or task a board belongs to: opens it, changes it or frees the board. */
 export function OwnerChip({
   board,
+  readOnly = false,
   onOpen,
   onChange,
 }: {
   board: Board;
+  /** Opened, not changed (a team viewer, ADR 048). */
+  readOnly?: boolean;
   onOpen(owner: { kind: "project" | "epic" | "task"; id: string }): void;
   onChange(owner: BoardOwner | null): void;
 }) {
@@ -46,31 +49,33 @@ export function OwnerChip({
           {name}
         </button>
       )}
-      <Popover.Root open={open} onOpenChange={setOpen}>
-        <Popover.Trigger
-          className={cx("shrink-0 rounded-md px-1.5 py-0.5 hover:bg-hover hover:text-ink", FOCUS)}
-        >
-          {name ? "Change" : "Attach to…"}
-        </Popover.Trigger>
-        <Popover.Portal>
-          <Popover.Content
-            align="end"
-            sideOffset={6}
-            collisionPadding={12}
-            aria-label="Attach the board"
-            className={cx(MENU, "w-80 p-2")}
+      {!readOnly && (
+        <Popover.Root open={open} onOpenChange={setOpen}>
+          <Popover.Trigger
+            className={cx("shrink-0 rounded-md px-1.5 py-0.5 hover:bg-hover hover:text-ink", FOCUS)}
           >
-            <OwnerSearch
-              board={board}
-              onPick={(next) => {
-                setOpen(false);
-                onChange(next);
-              }}
-              freed={owner !== null}
-            />
-          </Popover.Content>
-        </Popover.Portal>
-      </Popover.Root>
+            {name ? "Change" : "Attach to…"}
+          </Popover.Trigger>
+          <Popover.Portal>
+            <Popover.Content
+              align="end"
+              sideOffset={6}
+              collisionPadding={12}
+              aria-label="Attach the board"
+              className={cx(MENU, "w-80 p-2")}
+            >
+              <OwnerSearch
+                board={board}
+                onPick={(next) => {
+                  setOpen(false);
+                  onChange(next);
+                }}
+                freed={owner !== null}
+              />
+            </Popover.Content>
+          </Popover.Portal>
+        </Popover.Root>
+      )}
     </span>
   );
 }

@@ -12,6 +12,7 @@ import { folderOptions, folderPath, tidy } from "../../lib/notes";
 import type { Note, NoteChange } from "../../lib/types";
 import { deleteNote, moveNote, updateNote } from "../../store/actions";
 import { useStoreState, useTaskStore } from "../../store/context";
+import { ReadOnly, useReadOnly } from "../../store/readOnly";
 import { BoardsSection } from "../boards/BoardsSection";
 import { AttachmentList } from "../task-detail/AttachmentList";
 import { DescriptionEditor } from "../task-detail/DescriptionEditor";
@@ -187,16 +188,19 @@ function NoteEditor({ note }: { note: Note }) {
   const [bodyFocus, setBodyFocus] = useState(0);
   const change = (changes: NoteChange[]) => void updateNote(store, note.id, changes);
   const files = useNoteFiles(note.id);
+  const readOnly = useReadOnly(note.id);
   const attachments = useNoteAttachments(note.id);
   const attachmentsById = useStoreState((s) => s.attachments);
   return (
     <div className="flex flex-col gap-4">
-      <NoteTitle
-        note={note}
-        autoFocus={fresh}
-        onEnter={() => setBodyFocus((n) => n + 1)}
-        change={change}
-      />
+      <ReadOnly when={readOnly}>
+        <NoteTitle
+          note={note}
+          autoFocus={fresh}
+          onEnter={() => setBodyFocus((n) => n + 1)}
+          change={change}
+        />
+      </ReadOnly>
       <DescriptionEditor
         key={bodyFocus}
         value={note.body}
@@ -206,6 +210,7 @@ function NoteEditor({ note }: { note: Note }) {
         actions={files.actions}
         upload={files.uploader}
         autoFocus={bodyFocus > 0}
+        readOnly={readOnly}
         placeholder="Write freely… Markdown works. Type [[ to link a task; paste or drop images and files."
       />
       <BoardsSection shows={note.id} className="mt-4" />
@@ -213,6 +218,7 @@ function NoteEditor({ note }: { note: Note }) {
         attachments={attachments}
         files={files}
         page
+        readOnly={readOnly}
         onInsert={(markdown) => {
           const text = store.getState().notes[note.id]?.body.replace(/\s+$/, "") ?? "";
           change([{ body: text ? `${text}\n\n${markdown}` : markdown }]);
@@ -228,6 +234,7 @@ export function NotePage({ noteId }: { noteId: string }) {
   const navigate = useNavigate();
   const router = useRouter();
   const note = useStoreState((s) => s.notes[noteId]);
+  const readOnly = useReadOnly(noteId);
   if (!note) {
     return (
       <div className="flex flex-1 flex-col items-center justify-center gap-2 text-ink-3">
@@ -252,21 +259,33 @@ export function NotePage({ noteId }: { noteId: string }) {
           <NotebookPen size={14} />
           Notes
         </button>
-        <FolderMenu note={note} />
+        <ReadOnly when={readOnly}>
+          <FolderMenu note={note} />
+        </ReadOnly>
         <span className="flex-1" />
-        <AttachedTask note={note} change={change} />
-        <IconButton
-          label="Delete note (Ctrl+Z to undo)"
-          onClick={() => {
-            void deleteNote(store, note.id);
-            if (note.task_id && store.getState().tasks[note.task_id])
-              void navigate({ to: "/task/$taskId", params: { taskId: note.task_id }, search: {} });
-            else void navigate({ to: "/inbox", search: {} });
-          }}
-          className="hover:text-danger"
-        >
-          <Trash2 size={15} />
-        </IconButton>
+        {!(readOnly && !note.task_id) && (
+          <ReadOnly when={readOnly}>
+            <AttachedTask note={note} change={change} />
+          </ReadOnly>
+        )}
+        {!readOnly && (
+          <IconButton
+            label="Delete note (Ctrl+Z to undo)"
+            onClick={() => {
+              void deleteNote(store, note.id);
+              if (note.task_id && store.getState().tasks[note.task_id])
+                void navigate({
+                  to: "/task/$taskId",
+                  params: { taskId: note.task_id },
+                  search: {},
+                });
+              else void navigate({ to: "/inbox", search: {} });
+            }}
+            className="hover:text-danger"
+          >
+            <Trash2 size={15} />
+          </IconButton>
+        )}
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto px-6 py-8">
         <article className="tex-sheet mx-auto min-h-[60vh] max-w-[820px] rounded-xl border border-line bg-raised px-10 py-11 shadow-xl shadow-black/10 sm:px-14 clean:border-transparent clean:pt-4 clean:shadow-none">

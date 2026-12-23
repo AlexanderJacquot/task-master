@@ -47,6 +47,7 @@ import { type ClickMods, isSelectClick, modsOf } from "../../lib/selection";
 import { unzoomTransform, useRegionZoom, zoomOf } from "../../lib/zoom";
 import { moveCards } from "../../store/actions";
 import { useTaskStore } from "../../store/context";
+import { useReadOnlyTask } from "../../store/readOnly";
 import { applyTaskDrop, finishTaskDrag, startTaskDrag, taskDropOver } from "../shell/taskDrop";
 import { CARD_SLOT, CardFace, type CardLookups } from "./BoardCard";
 import {
@@ -961,7 +962,11 @@ const SortableCard = memo(function SortableCard({
   lookups: CardLookups;
 }) {
   const id = card.task.id;
-  const { attributes, listeners, setNodeRef, transform, transition } = useSortable({ id });
+  const readOnly = useReadOnlyTask(card.task);
+  const { attributes, listeners, setNodeRef, transform, transition } = useSortable({
+    id,
+    disabled: { draggable: readOnly },
+  });
   const zoom = useRegionZoom();
   // A div, not a <button>: the card face holds block content. dnd-kit's attributes already
   // set role and tabIndex; they are repeated so the linter sees them.
@@ -971,6 +976,8 @@ const SortableCard = memo(function SortableCard({
       ref={setNodeRef}
       {...attributes}
       {...listeners}
+      // Not dragged by a viewer, but opened.
+      aria-disabled={false}
       role="button"
       tabIndex={0}
       aria-label={card.task.title}
@@ -991,7 +998,10 @@ const SortableCard = memo(function SortableCard({
         }
         listeners?.onKeyDown?.(e);
       }}
-      className="cursor-grab rounded-md pb-2 outline-none focus-visible:[&>div]:ring-2 focus-visible:[&>div]:ring-accent"
+      className={cx(
+        readOnly ? "cursor-pointer" : "cursor-grab",
+        "rounded-md pb-2 outline-none focus-visible:[&>div]:ring-2 focus-visible:[&>div]:ring-accent",
+      )}
       style={{ transform: CSS.Translate.toString(unzoomTransform(transform, zoom)), transition }}
     >
       <CardFace

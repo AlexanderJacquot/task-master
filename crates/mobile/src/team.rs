@@ -10,6 +10,7 @@ use std::ops::Deref;
 use std::path::PathBuf;
 use std::sync::Weak;
 
+use taskmaster_client::engine::{TeamRound, team_round};
 use taskmaster_client::{Client, Files};
 use taskmaster_core::{
     ATTACHMENTS_DIR, Changes, Command, Id, Member, Snapshot, Space, Spaces, SpacesHistory, Status,
@@ -193,8 +194,12 @@ impl Inner {
             .is_some_and(|store| store.author() == me);
         if same_member {
             // The team may have been renamed: keep what the server says.
-            *lock(&self.team_info) = Some(info.clone());
+            let known = lock(&self.team_info).replace(info.clone());
             self.engine.set_team(Some(info.clone()));
+            if known.as_ref() != Some(info) {
+                // Their role too (ADR 048), for the next start offline.
+                self.save_team_info(info).map_err(|e| e.to_string())?;
+            }
             return Ok(true);
         }
         // Another member's token now: their copy is not this one's.
@@ -204,6 +209,16 @@ impl Inner {
         Ok(true)
     }
 
+    /// Keeps what the server said of the team and this member, for a start offline.
+    fn save_team_info(&self, info: &TeamInfo) -> AppResult<()> {
+        let dir = self.team_dir();
+        let json =
+            serde_json::to_vec_pretty(info).map_err(|e| AppError::internal(e.to_string()))?;
+        let tmp = dir.join(format!("{TEAM_MEMBER}.tmp"));
+        std::fs::write(&tmp, json).map_err(|e| AppError::internal(e.to_string()))?;
+        std::fs::rename(&tmp, dir.join(TEAM_MEMBER)).map_err(|e| AppError::internal(e.to_string()))
+    }
+
     fn open_team(&self, info: TeamInfo) -> AppResult<()> {
         let Some(me) = info.me.clone() else {
             return Ok(());
@@ -211,12 +226,7 @@ impl Inner {
         let dir = self.team_dir();
         std::fs::create_dir_all(&dir).map_err(|e| AppError::internal(e.to_string()))?;
         let mut store = Store::open(dir.join(DATABASE))?.with_files(dir.join(ATTACHMENTS_DIR));
-        let json =
-            serde_json::to_vec_pretty(&info).map_err(|e| AppError::internal(e.to_string()))?;
-        let tmp = dir.join(format!("{TEAM_MEMBER}.tmp"));
-        std::fs::write(&tmp, json).map_err(|e| AppError::internal(e.to_string()))?;
-        std::fs::rename(&tmp, dir.join(TEAM_MEMBER))
-            .map_err(|e| AppError::internal(e.to_string()))?;
+        self.save_team_info(&info)?;
         store.set_author(Some(me.id));
         // Repairs are the personal space's job; the team space takes what the server has.
         store.set_repairs(false);
@@ -286,13 +296,25 @@ impl Inner {
         if lock(&self.team).is_none() {
             return Ok(());
         }
-        match taskmaster_client::sync_with(&client.team(), &self.team, Files::OnDemand) {
-            Ok(_) => Ok(()),
-            Err(taskmaster_client::Error::Unauthorized(_)) => {
+        match team_round(client, &self.team, Files::OnDemand)? {
+            TeamRound::Done => Ok(()),
+            TeamRound::Left => {
                 self.close_team();
                 Ok(())
             }
-            Err(e) => Err(format!("team: {e}")),
+            TeamRound::Demoted(info) => {
+                // Edits the server takes from no viewer (ADR 048) would stop every later
+                // round: start this copy over from the server's.
+                self.close_team();
+                self.open_team(info)
+                    .map_err(|e| format!("cannot open the team space: {e}"))?;
+                team_round(client, &self.team, Files::OnDemand)?;
+                Err(
+                    "team: you are now a viewer, so changes this phone had not sent yet were \
+                     left out"
+                        .into(),
+                )
+            }
         }
     }
 

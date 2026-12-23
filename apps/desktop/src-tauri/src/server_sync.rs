@@ -16,9 +16,11 @@ use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
-use taskmaster_client::engine::{Engine, EngineError, Host, Kick, TEAM_ERROR};
+use taskmaster_client::engine::{
+    Engine, EngineError, Host, InviteOffer, Kick, TEAM_ERROR, TeamRound, team_round,
+};
 pub use taskmaster_client::engine::{JoinMode, SyncStatus};
-use taskmaster_client::{Client, oidc};
+use taskmaster_client::{Client, Files, oidc};
 use taskmaster_core::{Changed, EntityKind, Store, TeamInfo, now_ms};
 use tauri::{AppHandle, Manager, State};
 use tauri_plugin_opener::OpenerExt;
@@ -190,7 +192,13 @@ fn follow_team(app: &AppHandle, info: Option<&TeamInfo>) -> Result<bool, String>
     {
         let team = lock(&state.team);
         match team.as_ref() {
-            Some(store) if store.author() == Some(me.id.as_str()) => return Ok(true),
+            Some(store) if store.author() == Some(me.id.as_str()) => {
+                // Kept as the server says it now: the team's name, this member's role.
+                if let Some(info) = info {
+                    save_team_info(&state, info)?;
+                }
+                return Ok(true);
+            }
             Some(_) => {
                 // Another member's token now: their copy is not this one's.
                 drop(team);
@@ -219,6 +227,17 @@ pub fn open_saved_team(app: &AppHandle) {
     }
 }
 
+/// What the server said of the team and this member, for the next start offline. Written
+/// only when it changed: every round asks.
+fn save_team_info(state: &AppState, info: &TeamInfo) -> Result<(), String> {
+    let path = state.data_dir.join(TEAM_DIR).join(TEAM_MEMBER);
+    let json = serde_json::to_vec(info).map_err(|e| e.to_string())?;
+    if std::fs::read(&path).is_ok_and(|saved| saved == json) {
+        return Ok(());
+    }
+    std::fs::write(path, json).map_err(|e| e.to_string())
+}
+
 fn open_team(app: &AppHandle, info: Option<TeamInfo>) -> Result<(), String> {
     let state = app.state::<AppState>();
     let Some(info) = info else {
@@ -229,8 +248,7 @@ fn open_team(app: &AppHandle, info: Option<TeamInfo>) -> Result<(), String> {
     };
     let dir = state.data_dir.join(TEAM_DIR);
     let mut store = Store::open(dir.join(TEAM_DB)).map_err(|e| e.to_string())?;
-    let saved = serde_json::to_vec(&info).map_err(|e| e.to_string())?;
-    std::fs::write(dir.join(TEAM_MEMBER), saved).map_err(|e| e.to_string())?;
+    save_team_info(&state, &info)?;
     store.set_author(Some(me.id));
     store.set_repairs(false);
     let changes = store.subscribe();
@@ -302,14 +320,39 @@ fn sync_team_space(app: &AppHandle, client: &Client) -> Result<(), String> {
     if lock(&state.team).is_none() {
         return Ok(());
     }
-    match taskmaster_client::sync(&client.team(), &state.team) {
-        Ok(_) => Ok(()),
-        Err(taskmaster_client::Error::Unauthorized(_)) => {
+    match team_round(client, &state.team, Files::All)? {
+        TeamRound::Done => Ok(()),
+        TeamRound::Left => {
+            state.sync.set_team(None);
             close_team(app);
             Ok(())
         }
-        Err(e) => Err(format!("{TEAM_ERROR}{e}")),
+        TeamRound::Demoted(info) => {
+            let kept = read_team_again(app, client, info)?;
+            Err(format!(
+                "{TEAM_ERROR}you are now a viewer, so changes this device had not sent yet were \
+                 left out. A copy with them is in {kept}"
+            ))
+        }
     }
+}
+
+/// Starts this device's copy of the team space over from the server's (ADR 048), after
+/// keeping the one it had in `backups/`; returns that file's path.
+fn read_team_again(app: &AppHandle, client: &Client, info: TeamInfo) -> Result<String, String> {
+    let state = app.state::<AppState>();
+    let backup = crate::backups::backup_dir(&state.data_dir)
+        .join(format!("team-before-viewer-{}.sqlite", now_ms()));
+    if let Some(store) = lock(&state.team).as_mut() {
+        store
+            .backup_to(&backup)
+            .map_err(|e| format!("{TEAM_ERROR}cannot keep a copy of the team space: {e}"))?;
+    }
+    close_team(app);
+    state.sync.set_team(Some(info.clone()));
+    open_team(app, Some(info)).map_err(|e| format!("cannot open the team space: {e}"))?;
+    team_round(client, &state.team, Files::All)?;
+    Ok(backup.display().to_string())
 }
 
 /// The background loop: waits for a kick or the cycle, then runs a round if joined.
@@ -836,4 +879,144 @@ pub fn revoke_share_link(state: State<'_, AppState>, id: String) -> CommandResul
     Client::new(&account.url, account.token)
         .revoke_share_link(&id)
         .map_err(|e| share_error(&e))
+}
+
+// ---------------------------------------------------------------------------------------
+// Running the team (ADR 048): people, their devices and invite links, asked of the server
+// each time. What changed for the team space comes back as its members, with the round the
+// server's announcement starts.
+
+/// The signed-in member's client, for the team's own routes.
+fn on_team(state: &AppState) -> CommandResult<Client> {
+    team_client(state).ok_or_else(|| invalid("this app is not connected to a team"))
+}
+
+fn team_error(e: &taskmaster_client::Error) -> CommandError {
+    use taskmaster_client::Error::{Http, Unauthorized};
+    match e {
+        Http(404 | 405, message) if message.is_empty() => {
+            invalid("the server is older than this app: update it to manage the team")
+        }
+        Http(400 | 404 | 410, message) | Unauthorized(message) => invalid(message.clone()),
+        _ => client_error(e),
+    }
+}
+
+/// What a link would do, before it is used.
+#[tauri::command(async)]
+#[specta::specta]
+pub fn preview_invite(app: AppHandle, link: String) -> CommandResult<InviteOffer> {
+    let host = Desktop::of(&app);
+    Ok(host.state.sync.preview_invite(&host, &link)?)
+}
+
+/// Joins a team with an invite link, as `device_name`.
+#[tauri::command(async)]
+#[specta::specta]
+pub fn join_team(app: AppHandle, link: String, device_name: String) -> CommandResult<SyncStatus> {
+    let host = Desktop::of(&app);
+    let _calendar = lock(&host.state.calendar.gate);
+    Ok(host.state.sync.join_team(&host, &link, &device_name)?)
+}
+
+/// Leaves the team (ADR 048): the server takes this member out, which signs out every
+/// device of theirs, then this device stops syncing. Their own tasks stay on it.
+#[tauri::command(async)]
+#[specta::specta]
+pub fn leave_team(app: AppHandle) -> CommandResult<SyncStatus> {
+    let host = Desktop::of(&app);
+    let client = on_team(host.state)?;
+    // What was written last goes to the team first, when it can.
+    host.state.sync.sync_now(&host);
+    client.leave_team().map_err(|e| team_error(&e))?;
+    sync_disconnect(app)
+}
+
+#[tauri::command(async)]
+#[specta::specta]
+pub fn team_people(state: State<'_, AppState>) -> CommandResult<Vec<taskmaster_core::TeamPerson>> {
+    on_team(&state)?.team_people().map_err(|e| team_error(&e))
+}
+
+#[tauri::command(async)]
+#[specta::specta]
+pub fn change_team_person(
+    state: State<'_, AppState>,
+    id: String,
+    change: taskmaster_core::TeamPersonChange,
+) -> CommandResult<taskmaster_core::TeamPerson> {
+    on_team(&state)?
+        .change_person(&id, &change)
+        .map_err(|e| team_error(&e))
+}
+
+#[tauri::command(async)]
+#[specta::specta]
+pub fn remove_team_person(state: State<'_, AppState>, id: String) -> CommandResult<()> {
+    on_team(&state)?
+        .remove_person(&id)
+        .map_err(|e| team_error(&e))
+}
+
+#[tauri::command(async)]
+#[specta::specta]
+pub fn revoke_team_device(
+    state: State<'_, AppState>,
+    id: String,
+    name: String,
+) -> CommandResult<()> {
+    on_team(&state)?
+        .revoke_device(&id, &name)
+        .map_err(|e| team_error(&e))
+}
+
+#[tauri::command(async)]
+#[specta::specta]
+pub fn team_invites(state: State<'_, AppState>) -> CommandResult<Vec<taskmaster_core::TeamInvite>> {
+    on_team(&state)?.team_invites().map_err(|e| team_error(&e))
+}
+
+/// The link of an invite just made: at the server's own address for it, or the one this
+/// device syncs with.
+fn invite_url(
+    mut issued: taskmaster_core::IssuedTeamInvite,
+    client: &Client,
+) -> taskmaster_core::IssuedTeamInvite {
+    if issued.url.is_none() {
+        issued.url = Some(taskmaster_core::invite_link(
+            client.base_url(),
+            &issued.token,
+        ));
+    }
+    issued
+}
+
+#[tauri::command(async)]
+#[specta::specta]
+pub fn create_team_invite(
+    state: State<'_, AppState>,
+    invite: taskmaster_core::NewTeamInvite,
+) -> CommandResult<taskmaster_core::IssuedTeamInvite> {
+    let client = on_team(&state)?;
+    let issued = client.create_invite(&invite).map_err(|e| team_error(&e))?;
+    Ok(invite_url(issued, &client))
+}
+
+/// A one-hour link for another device of this member.
+#[tauri::command(async)]
+#[specta::specta]
+pub fn invite_own_device(
+    state: State<'_, AppState>,
+) -> CommandResult<taskmaster_core::IssuedTeamInvite> {
+    let client = on_team(&state)?;
+    let issued = client.invite_device().map_err(|e| team_error(&e))?;
+    Ok(invite_url(issued, &client))
+}
+
+#[tauri::command(async)]
+#[specta::specta]
+pub fn revoke_team_invite(state: State<'_, AppState>, id: String) -> CommandResult<()> {
+    on_team(&state)?
+        .revoke_invite(&id)
+        .map_err(|e| team_error(&e))
 }

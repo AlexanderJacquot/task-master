@@ -1,18 +1,21 @@
 #!/usr/bin/env bash
-# Simulates a team on one machine (ADR 033): a local sync server with TM_TEAM=on and two
-# members, and two desktop apps with their own identifiers, so each has its own config and
-# database and neither touches the installed app's.
+# Simulates a team on one machine (ADR 033, ADR 048): a local sync server with TM_TEAM=on,
+# an admin (Alice) and a member (Bob), and three desktop apps with their own identifiers, so
+# each has its own config and database and none touches the installed app's. The third app,
+# Carol, is on no team: invite her from Alice's Settings → Team, and paste the link in hers.
 #
 #   scripts/team-sim/run.sh server   build and start the team server (foreground, Ctrl-C stops)
-#   scripts/team-sim/run.sh apps     build the two debug app bundles, signed in as Alice and Bob
-#   scripts/team-sim/run.sh open     start both apps (their logs go to $TEAM_SIM_DIR)
+#   scripts/team-sim/run.sh apps     build the debug app bundles: Alice and Bob signed in, Carol not
+#   scripts/team-sim/run.sh open     start the apps (their logs go to $TEAM_SIM_DIR)
 #   scripts/team-sim/run.sh status   each member's /info and how many ops each space holds
 #   scripts/team-sim/run.sh cli …    the server's CLI on the sim data (e.g. cli user remove Bob)
-#   scripts/team-sim/run.sh reset    delete the server's data and both apps' config and data
+#   scripts/team-sim/run.sh reset    delete the server's data and the apps' config and data
 #
 # Run `server` in one terminal, then `apps` and `open` in another. Environment:
-#   TEAM_SIM_DIR   server data and tokens (default: target/team-sim)
+#   TEAM_SIM_DIR   server data, tokens and built apps (default: target/team-sim)
 #   TEAM_SIM_PORT  server port (default: 8787)
+#   TEAM_SIM_ID    prefix of the apps' identifiers, so of their config and data folders
+#                  (default: space.solarnexus.taskmaster.teamsim)
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -20,6 +23,9 @@ DIR="${TEAM_SIM_DIR:-$ROOT/target/team-sim}"
 PORT="${TEAM_SIM_PORT:-8787}"
 URL="http://127.0.0.1:$PORT"
 MEMBERS=(Alice Bob)
+# Has an app, but no user on the server until an invite makes one.
+GUESTS=(Carol)
+ID="${TEAM_SIM_ID:-space.solarnexus.taskmaster.teamsim}"
 SERVER="$ROOT/target/debug/task-master-server"
 
 export TM_LISTEN="127.0.0.1:$PORT"
@@ -27,10 +33,14 @@ export TM_DATA_DIR="$DIR/server"
 export TM_AUTH=token
 export TM_TEAM=on
 export TM_TEAM_NAME="${TM_TEAM_NAME:-Sim Team}"
+# The pages of share links and invites.
+export TM_WEB_DIR="$ROOT/apps/desktop/dist-guest"
 
 lower() { tr '[:upper:]' '[:lower:]' <<<"$1"; }
-identifier() { echo "space.solarnexus.taskmaster.teamsim.$(lower "$1")"; }
+identifier() { echo "$ID.$(lower "$1")"; }
 product() { echo "Task Master $1"; }
+# The first member runs the team.
+role_of() { [[ "$1" == "${MEMBERS[0]}" ]] && echo admin || echo member; }
 
 config_dir() {
   case "$(uname)" in
@@ -44,6 +54,16 @@ data_dir() {
     Darwin) config_dir "$1" ;;
     *) echo "${XDG_DATA_HOME:-$HOME/.local/share}/$(identifier "$1")" ;;
   esac
+}
+
+build_pages() {
+  command -v pnpm >/dev/null || return 0
+  install_packages
+  (cd "$ROOT" && pnpm --silent --filter desktop build:guest >/dev/null)
+}
+
+install_packages() {
+  [[ -d "$ROOT/node_modules" ]] || (cd "$ROOT" && pnpm install --frozen-lockfile)
 }
 
 build_server() {
@@ -61,7 +81,7 @@ ensure_members() {
   users="$("$SERVER" user list)"
   for name in "${MEMBERS[@]}"; do
     if ! grep -qw "$name" <<<"$users"; then
-      "$SERVER" user add "$name" >/dev/null
+      "$SERVER" user add "$name" --role "$(role_of "$name")" >/dev/null
     fi
     local file="$DIR/tokens/$(lower "$name")"
     if [[ ! -s "$file" ]]; then
@@ -104,7 +124,7 @@ EOF
 }
 
 bundle_path() {
-  local name="$1" base="$ROOT/target/team-sim/apps/$(lower "$1")"
+  local name="$1" base="$DIR/apps/$(lower "$1")"
   case "$(uname)" in
     Darwin) echo "$base/$(product "$name").app" ;;
     *) echo "$base/taskmaster-desktop" ;;
@@ -113,7 +133,7 @@ bundle_path() {
 
 build_app() {
   local name="$1" out
-  out="$ROOT/target/team-sim/apps/$(lower "$name")"
+  out="$DIR/apps/$(lower "$name")"
   local overrides
   # Its own identifier, so its own config and database; skips `tsc`, which CI runs.
   overrides=$(cat <<EOF
@@ -143,6 +163,7 @@ EOF
 
 cmd_server() {
   build_server
+  build_pages
   ensure_members
   echo "Team server '$TM_TEAM_NAME' on $URL, data in $TM_DATA_DIR"
   echo "Members: ${MEMBERS[*]} (tokens in $DIR/tokens)"
@@ -150,20 +171,18 @@ cmd_server() {
 }
 
 cmd_apps() {
-  [[ -d "$ROOT/node_modules" ]] || (cd "$ROOT" && pnpm install --frozen-lockfile)
+  install_packages
   local name
-  for name in "${MEMBERS[@]}"; do
-    write_config "$name"
-    build_app "$name"
-  done
+  for name in "${MEMBERS[@]}"; do write_config "$name"; done
+  for name in "${MEMBERS[@]}" "${GUESTS[@]}"; do build_app "$name"; done
 }
 
 cmd_open() {
   local name path
-  for name in "${MEMBERS[@]}"; do
+  for name in "${MEMBERS[@]}"; do write_config "$name"; done
+  for name in "${MEMBERS[@]}" "${GUESTS[@]}"; do
     path="$(bundle_path "$name")"
     [[ -e "$path" ]] || { echo "missing $path: run '$0 apps' first" >&2; exit 1; }
-    write_config "$name"
     # The binary itself: `open -n` on a freshly built ad-hoc bundle can return without
     # starting it.
     [[ "$(uname)" == Darwin ]] && path="$path/Contents/MacOS/taskmaster-desktop"
@@ -197,10 +216,10 @@ cmd_reset() {
     exit 1
   fi
   rm -rf "$DIR/server" "$DIR/tokens"
-  for name in "${MEMBERS[@]}"; do
+  for name in "${MEMBERS[@]}" "${GUESTS[@]}"; do
     rm -rf "$(config_dir "$name")" "$(data_dir "$name")"
   done
-  echo "reset: server data, tokens and both apps' config and data deleted"
+  echo "reset: server data, tokens and the apps' config and data deleted"
 }
 
 case "${1:-}" in
@@ -214,7 +233,7 @@ case "${1:-}" in
     ;;
   reset) cmd_reset ;;
   *)
-    sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'
     exit 1
     ;;
 esac

@@ -139,6 +139,9 @@ export interface Editing {
   fresh: boolean;
 }
 
+/** The tools that change nothing on the board: a team viewer's (ADR 048). */
+export const VIEW_TOOLS: ReadonlySet<Tool> = new Set(["select", "hand", "laser", "comment"]);
+
 /**
  * The board's interaction: tools, selection and gestures, over a scene. It holds no DOM: the
  * page feeds it pointer and key events and draws what it describes after each `onChange`.
@@ -152,6 +155,8 @@ export class BoardController {
   guides: Guide[] = [];
   /** Positions snap to the grid where no guide takes them (Ctrl turns both off). */
   snapGrid = false;
+  /** Looked at, pointed at and commented on, never changed (a team viewer, ADR 048). */
+  readOnly = false;
   /** The frame last gone to: ←/→ go on from it. */
   shownFrame: string | null = null;
   /** The elements a gesture is changing, as they would be on release. */
@@ -301,6 +306,7 @@ export class BoardController {
 
   /** The handles, in screen px. None while editing or when everything selected is locked. */
   handles(): Array<{ handle: Handle | "rotate"; at: Point }> {
+    if (this.readOnly) return [];
     const f = this.frame();
     if (!f || this.editing || !this.selected().some((e) => !e.locked)) return [];
     const c = centerOf(f);
@@ -331,6 +337,7 @@ export class BoardController {
    * one without taking the connector tool. Gone while a gesture changes something.
    */
   dots(): Array<{ end: End; at: Point }> {
+    if (this.readOnly) return [];
     const e = this.lone();
     if (this.tool !== "select" || this.editing || e?.kind !== "image") return [];
     if (this.gesture && this.gesture.kind !== "press") return [];
@@ -355,7 +362,11 @@ export class BoardController {
     if (handle === "rotate") return "grab";
     if (handle) return RESIZE_CURSOR[handle];
     if (this.dotAt(p)) return "crosshair";
-    return this.scene.hit(toWorld(p, this.camera), HIT / this.camera.zoom) ? "move" : "default";
+    return this.scene.hit(toWorld(p, this.camera), HIT / this.camera.zoom)
+      ? this.readOnly
+        ? "pointer"
+        : "move"
+      : "default";
   }
 
   get busy(): boolean {
@@ -427,6 +438,7 @@ export class BoardController {
   // Tools and selection
 
   setTool(tool: Tool): void {
+    if (this.readOnly && !VIEW_TOOLS.has(tool)) return;
     this.cancel();
     this.tool = tool;
     this.target = null;
@@ -464,7 +476,7 @@ export class BoardController {
 
   edit(id: string, fresh = false): void {
     const e = this.scene.get(id);
-    if (!e || e.locked || !hasText(e)) return;
+    if (!e || e.locked || this.readOnly || !hasText(e)) return;
     this.selection = new Set([id]);
     this.editing = { id, fresh };
     this.onChange();
@@ -511,7 +523,10 @@ export class BoardController {
       return;
     }
     const at = toWorld(p, this.camera);
-    if (p.button === ERASER_BUTTON || (p.button === 0 && this.tool === "eraser")) {
+    if (
+      (p.button === ERASER_BUTTON && !this.readOnly) ||
+      (p.button === 0 && this.tool === "eraser")
+    ) {
       this.gesture = { kind: "erase", at, ids: new Set() };
       this.eraseAlong(at);
       this.eraserAt = { x: p.x, y: p.y };
@@ -602,7 +617,7 @@ export class BoardController {
         this.camera = panBy(g.camera, g.from.x - p.x, g.from.y - p.y);
         break;
       case "press":
-        if (distance(at, g.from) * this.camera.zoom < CLICK_SLOP) return;
+        if (this.readOnly || distance(at, g.from) * this.camera.zoom < CLICK_SLOP) return;
         this.startMove(g.from, g.alt);
         if (this.gesture?.kind === "move") {
           this.pointerMove(p);
@@ -772,7 +787,7 @@ export class BoardController {
     const hit = this.scene.hit(at, HIT / this.camera.zoom);
     if (hit && isCard(hit)) this.onOpen?.(hit);
     else if (hit) this.edit(hit.id);
-    if (hit) return;
+    if (hit || this.readOnly) return;
     const box = { ...DEFAULT_BOX.text, x: at.x, y: at.y - DEFAULT_BOX.text.h / 2 };
     this.create(makeElement(this.boardId, "text", box, topRank(this.scene)), true);
   }
@@ -887,6 +902,7 @@ export class BoardController {
   // Commands on the selection
 
   remove(): boolean {
+    if (this.readOnly) return false;
     const ids = this.selected()
       .filter((e) => !e.locked)
       .map((e) => e.id);
@@ -905,7 +921,7 @@ export class BoardController {
 
   /** Adds copies of elements (of this board or another) and selects them. */
   paste(elements: BoardElement[], dx: number, dy: number): boolean {
-    if (!elements.length) return false;
+    if (!elements.length || this.readOnly) return false;
     const made = copies(elements, this.boardId, this.scene, dx, dy);
     this.writer.add(made);
     this.selection = new Set(made.map((e) => e.id));
@@ -929,7 +945,7 @@ export class BoardController {
 
   pasteText(text: string): boolean {
     const clean = text.trim().slice(0, 10_000);
-    if (!clean) return false;
+    if (!clean || this.readOnly) return false;
     const c = centerOf(visibleRect(this.camera, this.size));
     const e = makeElement(
       this.boardId,
@@ -1054,7 +1070,7 @@ export class BoardController {
   // Inside
 
   private write(patches: Patch[]): boolean {
-    if (!patches.length) return false;
+    if (!patches.length || this.readOnly) return false;
     this.writer.update(patches);
     this.onChange();
     return true;
@@ -1213,6 +1229,7 @@ export class BoardController {
   }
 
   private create(e: BoardElement, edit: boolean): void {
+    if (this.readOnly) return;
     this.writer.add([e]);
     this.selection = new Set([e.id]);
     if (edit && this.scene.get(e.id)) this.editing = { id: e.id, fresh: true };

@@ -35,7 +35,7 @@ use taskmaster_core::{
 };
 use tokio::sync::broadcast;
 
-use crate::auth::Scope;
+use crate::auth::{Scope, User};
 use crate::{ApiError, ApiResult, AppState, Replica, authorize, blocking};
 
 /// Share tokens start with this, device tokens with `tm_`: told apart at a glance.
@@ -46,6 +46,8 @@ const MAX_WRITE_BYTES: usize = 2 * 1024 * 1024;
 const RECHECK: Duration = Duration::from_secs(30);
 /// The guest page, at the top of `TM_WEB_DIR`.
 const INDEX: &str = "index.html";
+/// The page of invite links (ADR 048), next to it.
+const JOIN: &str = "join.html";
 
 /// The space a link's board is in.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -102,6 +104,9 @@ fn sha256_hex(text: &str) -> String {
 
 const COLS: &str = "id, board_id, mode, created_by, created_at, expires_at, last_used_at, \
                     space, owner";
+
+/// What a viewer of the team is told about its links (ADR 048).
+const VIEWER: &str = "you are a viewer in this team: ask a member to share its boards";
 
 type Row = (ShareLink, LinkSpace, Option<String>);
 
@@ -278,12 +283,10 @@ impl Links {
 // The owner's routes: a device's sync token
 
 /// The spaces a device's token reaches, and the member it belongs to (team servers).
-fn reachable(state: &AppState, headers: &HeaderMap) -> ApiResult<(Vec<LinkSpace>, Option<String>)> {
-    let user = authorize(state, headers, Scope::Sync)?
-        .and_then(|g| g.user)
-        .map(|u| u.id);
+fn reachable(state: &AppState, headers: &HeaderMap) -> ApiResult<(Vec<LinkSpace>, Option<User>)> {
+    let user = authorize(state, headers, Scope::Sync)?.and_then(|g| g.user);
     Ok(match (&state.team, &user) {
-        (Some(_), Some(id)) => (vec![LinkSpace::Team, LinkSpace::User(id.clone())], user),
+        (Some(_), Some(u)) => (vec![LinkSpace::Team, LinkSpace::User(u.id.clone())], user),
         _ => (vec![LinkSpace::Main], user),
     })
 }
@@ -361,12 +364,20 @@ async fn create_link(
                 format!("board {} not found on the server: sync first", new.board_id),
             )
         })?;
+        if space == LinkSpace::Team && user.as_ref().is_some_and(|u| !u.role.can_edit()) {
+            return Err(ApiError::new(StatusCode::FORBIDDEN, VIEWER));
+        }
         let created_by = crate::bearer(&headers)
             .and_then(|t| state.tokens.token_name(t))
             .unwrap_or_else(|| "this server".into());
         let (link, token) = state
             .links
-            .add(&new, &space, user.as_deref(), &created_by)
+            .add(
+                &new,
+                &space,
+                user.as_ref().map(|u| u.id.as_str()),
+                &created_by,
+            )
             .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, e))?;
         let url = state
             .config
@@ -384,16 +395,23 @@ async fn revoke_link(
     Path(id): Path<String>,
 ) -> ApiResult<StatusCode> {
     blocking(move || {
-        let (spaces, _) = reachable(&state, &headers)?;
+        let (spaces, user) = reachable(&state, &headers)?;
         let links = state
             .links
             .all()
             .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, e))?;
-        let mine = links
+        let Some((_, space, owner)) = links
             .iter()
-            .any(|(link, space, _)| link.id == id && spaces.contains(space));
-        if !mine {
+            .find(|(link, space, _)| link.id == id && spaces.contains(space))
+        else {
             return Err(ApiError::new(StatusCode::NOT_FOUND, "no such link"));
+        };
+        // A viewer may still stop a link they made when they could.
+        let others = user
+            .as_ref()
+            .is_some_and(|u| !u.role.can_edit() && owner.as_ref() != Some(&u.id));
+        if *space == LinkSpace::Team && others {
+            return Err(ApiError::new(StatusCode::FORBIDDEN, VIEWER));
         }
         state
             .links
@@ -455,6 +473,13 @@ fn owner_stays(state: &AppState, owner: Option<&str>) -> bool {
     })
 }
 
+/// Whether the member who made a link may edit the team's boards (ADR 048).
+fn owner_edits(state: &AppState, owner: Option<&str>) -> bool {
+    owner
+        .and_then(|id| state.tokens.user(id).ok().flatten())
+        .is_some_and(|user| user.role.can_edit())
+}
+
 /// Whether an open guest stream's link still opens: not revoked or expired, its owner
 /// still a member, its board not deleted.
 fn still_open(state: &AppState, open: &Opened) -> bool {
@@ -508,6 +533,13 @@ async fn guest_write(
             return Err(ApiError::new(
                 StatusCode::FORBIDDEN,
                 "this link only shows the board",
+            ));
+        }
+        // A guest writes in the name of whoever made the link, so with their rights.
+        if open.space == LinkSpace::Team && !owner_edits(&state, open.owner.as_deref()) {
+            return Err(ApiError::new(
+                StatusCode::FORBIDDEN,
+                "whoever made this link may no longer edit the board",
             ));
         }
         let commands = guest_commands(&open.link.board_id, write)?;
@@ -687,7 +719,7 @@ async fn page_file(state: Arc<AppState>, name: String) -> Response {
         header::REFERRER_POLICY,
         HeaderValue::from_static("no-referrer"),
     );
-    if name == INDEX {
+    if name == INDEX || name == JOIN {
         h.insert(
             header::CONTENT_SECURITY_POLICY,
             HeaderValue::from_static(PAGE_CSP),
@@ -722,6 +754,11 @@ pub fn routes(state: &Arc<AppState>) -> Router<Arc<AppState>> {
         .route("/share/links", get(list_links).post(create_link))
         .route("/share/links/{id}", axum::routing::delete(revoke_link))
         .merge(guest)
+        .route("/join", get(|| async { Redirect::permanent("/join/") }))
+        .route(
+            "/join/",
+            get(|State(s): State<Arc<AppState>>| page_file(s, JOIN.into())),
+        )
         .route("/b", get(|| async { Redirect::permanent("/b/") }))
         .route(
             "/b/",

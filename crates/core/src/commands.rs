@@ -8,7 +8,7 @@ use crate::clock::{check_date, check_id, new_id};
 use crate::error::{Error, Result};
 use crate::model::{
     AgentProvider, AgentRuntime, BlockOutcome, EpicState, FILTER_NONE, Id, IsoDate, MeetingState,
-    Priority, SessionState, ShowAs, Status, StatusCategory, Task, TaskOwner, Timestamp,
+    MemberRole, Priority, SessionState, ShowAs, Status, StatusCategory, Task, TaskOwner, Timestamp,
     VIEW_SPEC_VERSION, ViewScope, ViewSpec,
 };
 use crate::ops::{Batch, Change, Entity, OpKind};
@@ -346,6 +346,9 @@ pub struct NewMember {
     pub id: Id,
     pub name: String,
     pub color: Option<String>,
+    /// What they may do (ADR 048).
+    #[serde(default)]
+    pub role: MemberRole,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -356,6 +359,8 @@ pub enum MemberChange {
     Color(Option<String>),
     /// The hash of a picture the server holds (ADR 047); `None` removes it.
     Picture(Option<String>),
+    /// What they may do (ADR 048).
+    Role(MemberRole),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -2934,7 +2939,11 @@ fn create_member(b: &mut Batch<'_, '_>, n: NewMember) -> Result<()> {
             update_member(
                 b,
                 &n.id,
-                vec![MemberChange::Name(name), MemberChange::Color(n.color)],
+                vec![
+                    MemberChange::Name(name),
+                    MemberChange::Color(n.color),
+                    MemberChange::Role(n.role),
+                ],
             )
         }
         Err(Error::NotFound { .. }) => b.apply(Change::new(
@@ -2945,6 +2954,7 @@ fn create_member(b: &mut Batch<'_, '_>, n: NewMember) -> Result<()> {
                 "name": name,
                 "color": n.color,
                 "picture": null,
+                "role": n.role,
                 "created_at": now,
                 "updated_at": now,
                 "deleted_at": null,
@@ -2978,6 +2988,11 @@ fn update_member(b: &mut Batch<'_, '_>, id: &str, changes: Vec<MemberChange>) ->
                 }
                 if picture != member.picture {
                     patch.insert("picture".into(), json!(picture));
+                }
+            }
+            MemberChange::Role(role) => {
+                if role != member.role {
+                    patch.insert("role".into(), json!(role));
                 }
             }
         }

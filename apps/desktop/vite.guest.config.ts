@@ -1,10 +1,11 @@
-// The page of board share links (ADR 046): `guest.html` and the board engine, built into
-// static files the sync server serves at `/b/` (`TM_WEB_DIR`). `pnpm build:guest`.
+// The pages the sync server serves from `TM_WEB_DIR`: of board share links at `/b/`
+// (ADR 046, `guest.html` with the board engine) and of team invites at `/join/` (ADR 048,
+// `join.html`). Both take their assets from `/b/assets/`. `pnpm build:guest`.
 
 import { defineConfig, mergeConfig, type Plugin } from "vite";
 import app from "./vite.config";
 
-/** The server serves the page as `index.html`. */
+/** The server serves the board page as `index.html`. */
 function asIndex(): Plugin {
   return {
     name: "guest-as-index",
@@ -26,7 +27,7 @@ export default mergeConfig(
     build: {
       outDir: "dist-guest",
       emptyOutDir: true,
-      rollupOptions: { input: "guest.html" },
+      rollupOptions: { input: ["guest.html", "join.html"] },
     },
   }),
 );

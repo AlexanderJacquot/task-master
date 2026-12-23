@@ -17,7 +17,7 @@ fn add_member(s: &mut Store, id: &str, name: &str) {
         member: NewMember {
             id: id.into(),
             name: name.into(),
-            color: None,
+            ..NewMember::default()
         },
     })
     .unwrap();
@@ -163,7 +163,7 @@ fn members_live_in_the_team_space() {
         member: NewMember {
             id: ADA.into(),
             name: "Ada".into(),
-            color: None,
+            ..NewMember::default()
         },
     };
     assert!(

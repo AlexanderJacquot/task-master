@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { board, meeting, note, project, task } from "../test/fixtures";
 import { saveDefaultProject, withDefaultProject } from "./capturePrefs";
-import { defaultsForPath, defaultsForView, type PlaceState } from "./newTaskPlace";
+import { defaultsForPath, defaultsForView, outsideTeam, type PlaceState } from "./newTaskPlace";
 import type { Epic, View } from "./types";
 import { EMPTY_FILTER } from "./views";
 
@@ -113,5 +113,22 @@ describe("where a new task goes", () => {
       });
       expect(withDefaultProject(at("/task/filed"), projects)).toEqual({ project_id: home.id });
     });
+  });
+});
+
+describe("for a viewer of the team (ADR 048)", () => {
+  it("leaves out what is the team's and keeps the rest", () => {
+    const team = { [work.id]: true, [loose.id]: true, t1: true } as const;
+    expect(outsideTeam({ project_id: work.id, epic_id: loose.id }, team)).toEqual({});
+    expect(outsideTeam({ project_id: home.id, epic_id: spring.id }, team)).toEqual({
+      project_id: home.id,
+      epic_id: spring.id,
+    });
+    expect(outsideTeam({ today_on: TODAY, tag_ids: ["t1", "t2"] }, team)).toEqual({
+      today_on: TODAY,
+      tag_ids: ["t2"],
+    });
+    // "No project", chosen on purpose, stays one.
+    expect(outsideTeam({ project_id: null }, team)).toEqual({ project_id: null });
   });
 });

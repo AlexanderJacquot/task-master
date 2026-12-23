@@ -696,3 +696,12 @@ html.capture-window body {
   cursor: grabbing;
   user-select: none;
 }
+
+/* What a team viewer cannot change (ADR 048, `ReadOnly`): shown at full strength, to be read. */
+[data-read-only] :disabled {
+  cursor: default;
+  opacity: 1;
+}
+[data-read-only] :disabled:hover {
+  border-color: transparent;
+}

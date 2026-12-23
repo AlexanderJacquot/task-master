@@ -255,7 +255,7 @@ token, are a proposal (ADR 035), not built.
 | `TM_MCP_OAUTH_CLIENTS` | `task-master-claude` | Comma-separated OAuth clients whose access tokens `/mcp` accepts |
 | `TM_TEAM` | `off` | `on` runs a team space (section 7a; ADR 033). Needs `TM_AUTH=token`. |
 | `TM_TEAM_NAME` | `Team` | The team's name, shown in the app |
-| `TM_WEB_DIR` | `/web` in the image (unset otherwise) | The built page of board share links, served at `/b/` (section 7b; `pnpm --filter desktop build:guest` writes it to `apps/desktop/dist-guest`). Unset: links are made but do not open. |
+| `TM_WEB_DIR` | `/web` in the image (unset otherwise) | The built pages of board share links, served at `/b/` (section 7b), and of team invites, at `/join/` (section 7a; `pnpm --filter desktop build:guest` writes it to `apps/desktop/dist-guest`). Unset: links are made but do not open in a browser; an invite still works when pasted in the app. |
 
 ## 7a. Team mode
 
@@ -263,20 +263,56 @@ A server with `TM_TEAM=on` holds a team space that every member's app syncs, nex
 member's own personal space. Leave it off for a personal server: the app then shows
 nothing of teams. Design: `docs/adr/033-team-spaces.md`.
 
-Each member is a user with their own token:
+Each person is a user on the server with a role (`docs/adr/048-team-management.md`):
+
+| Role | May |
+| --- | --- |
+| `admin` | everything a member may, and invite, rename and remove people, change roles, sign devices out |
+| `member` | edit everything in the team |
+| `viewer` | read everything, and comment |
+
+Everyone keeps a personal space only they see. The server checks the role on every push, and
+always keeps one admin. **Updating from a version without roles makes every existing user an
+admin**: lower whoever should have fewer rights in Settings → Team.
+
+**The first person** comes from the server's shell, and is an admin:
 
 ```bash
 task-master-server user add "Sam"
-task-master-server token add sams-laptop --user "Sam"
+task-master-server token add sams-laptop --user "Sam"   # paste it in Settings → Team
 ```
 
-Send Sam the token; they paste it in Settings → Sync like any token. Their app opens the
-team space on its next sync. `user list` shows the members, `user rename <user> <name>`
-renames one (the app shows the new name), and `user remove <user>` takes them out of the
-team: their tokens are revoked, and their app deletes its copy of the team space at its
-next sync. Tasks they made or were assigned keep naming them.
+**Everyone else by invite.** An admin opens Settings → Team, gives a name, a role and how long
+the link works, and sends the link. The newcomer installs the app, pastes the link in Settings →
+Team, names their device and joins. Only an unused link expires: whoever joined is on the team
+until they leave (Settings → Team → Leave the team, on all their devices at once) or an admin
+removes them. The only admin makes someone else an admin before leaving. An app syncs with one
+server: someone who already has their own disconnects from it first, which the page offers. A link looks like `https://tasks.example.org/join/#tmi_…`,
+works once, and is shown only when made; open invites are listed there and can be revoked.
+Whoever holds the link can join, so send it privately. Opened in a browser it says who invites
+to what and how to install the app. "Add a device of yours" on the same page makes a one-hour
+link for one's own second computer. The address in links is `TM_PUBLIC_URL`, else the one the
+admin's app syncs with.
 
-Each member may set a picture in Settings → Sync (ADR 047): the app sends a 128 px square
+The same from the shell, for a server no admin device reaches yet:
+
+```bash
+task-master-server user list
+task-master-server user role "Sam" viewer
+task-master-server invite add "Kim" --role member
+task-master-server invite list
+task-master-server invite revoke <id>
+```
+
+`user rename <user> <name>` renames someone (the app shows the new name), and
+`user remove <user>` takes them out of the team, as Remove does in Settings → Team: their
+tokens are revoked, and their app deletes its copy of the team space at its next sync. Tasks
+they made or were assigned keep naming them. Their own tasks stay on their devices; the copy in
+`/data/spaces/user-<id>/` stays on the server too, until you delete that folder.
+
+A reverse proxy must pass `/join/`, `/b/assets/` and `/team/` through without its own sign-in.
+
+Each member may set a picture in Settings → Team (ADR 047): the app sends a 128 px square
 to `PUT /team/members/me/picture` (WebP, PNG or JPEG, at most 64 KB; `DELETE` removes it),
 and the server stores it with the team's files and writes it on their member. Teammates'
 apps pull it with their next sync and show it on the tasks assigned to them, offline too.
@@ -294,22 +330,25 @@ The nightly backup copies every space to `/data/backups/spaces/<name>/` (and to 
 is configured).
 
 **Trying it on one machine.** `scripts/team-sim/run.sh` runs a local team server
-(`127.0.0.1:8787`, data in `target/team-sim`) with two members, Alice and Bob, and builds
-two debug apps, "Task Master Alice" and "Task Master Bob", each with its own identifier
-(so its own config and database; the installed app is untouched) and already pointed at
-that server with its member's token:
+(`127.0.0.1:8787`, data in `target/team-sim`) with an admin, Alice, and a member, Bob, and
+builds three debug apps, "Task Master Alice", "Task Master Bob" and "Task Master Carol", each
+with its own identifier (so its own config and database; the installed app is untouched).
+Alice's and Bob's are signed in to that server; Carol's is on no team, to be invited:
 
 ```bash
 scripts/team-sim/run.sh server   # terminal 1: stays in the foreground
-scripts/team-sim/run.sh apps     # terminal 2: builds both apps (a few minutes)
+scripts/team-sim/run.sh apps     # terminal 2: builds the apps (a few minutes)
 scripts/team-sim/run.sh open
 ```
 
-Both apps sync from their first start, and the sidebar shows the "Sim Team" section.
-`status` shows each member's view of the server (`/info` and how many ops each space
-holds), `reset` deletes everything it made (server data, tokens, both apps' config and
-data; `open` writes the configs again), and `cli …` runs the server's CLI on the sim's
-data: `cli user remove Bob` takes Bob out, and his app drops the team at its next sync.
+The sidebar of the first two shows the "Sim Team" section. In Alice's, Settings → Team makes
+an invite; paste its link in Carol's Settings → Team. `status` shows how the server sees Alice
+and Bob (`/info` and how many ops each space holds), `reset` deletes everything it made (server
+data, tokens, the apps' config and data; `open` writes the configs again), and `cli …` runs the
+server's CLI on the sim's data: `cli user role Bob viewer` makes Bob a viewer,
+`cli user remove Bob` takes him out, and his app drops the team at its next sync.
+For a second set beside the first, give it its own `TEAM_SIM_ID` (the apps' identifiers),
+`TEAM_SIM_DIR` and `TEAM_SIM_PORT`, in every command, `reset` included.
 
 ## 7b. Board share links
 
@@ -335,7 +374,8 @@ events) and `GET /share/board/files/{id}` with the link's token; `/b/` the page.
 
 ## 8. Connect the desktop
 
-Open Settings → Sync and enter the server's URL, e.g. `https://tasks.example.com`. Then:
+Open Settings → Sync (Settings → Team for a team's server) and enter the server's URL, e.g.
+`https://tasks.example.com`. Then:
 
 - With `token`, paste a token. With `oidc`, click **Sign in**: a browser opens on your
   identity provider and the app gets its device token.

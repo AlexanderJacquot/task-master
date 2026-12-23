@@ -15,7 +15,7 @@ use serde_json::{Map, Value, json};
 
 use crate::clock::{Hlc, check_id};
 use crate::error::{Error, Result};
-use crate::model::{Id, Timestamp};
+use crate::model::{Id, MemberRole, Timestamp};
 use crate::ops::{self, Batch, Change, Entity, EntityKind, OpKind, Patch, Sql};
 use crate::query;
 use crate::store::Changes;
@@ -62,6 +62,13 @@ pub struct SyncOp {
     /// The user who made the edit (ADR 033); `None` in a personal space.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub author_id: Option<Id>,
+}
+
+impl SyncOp {
+    /// Whether it writes a comment, on a task or a board: what a viewer may write (ADR 048).
+    pub fn is_comment(&self) -> bool {
+        matches!(self.entity.as_str(), "comment" | "board_comment")
+    }
 }
 
 /// A page of ops in `seq` order.
@@ -128,6 +135,9 @@ pub struct TeamInfo {
 pub struct TeamMember {
     pub id: Id,
     pub name: String,
+    /// What they may do (ADR 048).
+    #[serde(default)]
+    pub role: MemberRole,
 }
 
 /// `POST /sync/push`.

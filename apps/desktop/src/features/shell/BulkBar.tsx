@@ -27,6 +27,7 @@ import {
 import { epicsForProject } from "../../lib/epics";
 import { common } from "../../lib/selection";
 import { statusesForProject } from "../../lib/statuses";
+import { isTeamTask } from "../../lib/team";
 import type { Task, TaskChange } from "../../lib/types";
 import {
   createEpic,
@@ -37,6 +38,7 @@ import {
   updateTasks,
 } from "../../store/actions";
 import { useStoreState, useTaskStore } from "../../store/context";
+import { useViewer } from "../../store/readOnly";
 import { EpicMark } from "../organize/EpicMark";
 
 interface Choice {
@@ -48,6 +50,9 @@ interface Choice {
 
 /** The radio value when the picked tasks differ: matches no choice, so none is checked. */
 const MIXED = "\u0000mixed";
+
+const BAR =
+  "tm-menu tex-sheet absolute bottom-5 left-1/2 z-30 flex max-w-[calc(100%-2.5rem)] -translate-x-1/2 flex-wrap items-center gap-1 rounded-xl border border-line-strong bg-overlay px-2 py-1.5 text-sm shadow-xl";
 
 const byRank = <T extends { rank: string }>(a: T, b: T) =>
   a.rank < b.rank ? -1 : a.rank > b.rank ? 1 : 0;
@@ -139,9 +144,26 @@ export function BulkBar({ ids, onClear }: { ids: ReadonlySet<string>; onClear():
   const projects = useStoreState((s) => s.projects);
   const epics = useStoreState((s) => s.epics);
   const tags = useStoreState((s) => s.tags);
+  const teamIds = useStoreState((s) => s.teamIds);
+  const viewer = useViewer();
   const [creatingTag, setCreatingTag] = useState(false);
   const picked = [...ids].flatMap((id) => (allTasks[id] ? [allTasks[id] as Task] : []));
   if (picked.length === 0) return null;
+  const theirs = viewer ? picked.filter((t) => isTeamTask(t, teamIds)).length : 0;
+  if (theirs > 0) {
+    // One batch changes all of them or none: the team's are not a viewer's to change.
+    return (
+      <div role="toolbar" aria-label="Selected tasks" className={BAR}>
+        <span className="px-2 text-ink-2" aria-live="polite">
+          {picked.length} selected · {theirs === picked.length ? "these are" : `${theirs} are`} the
+          team's, which you view
+        </span>
+        <IconButton label="Clear selection (Esc)" onClick={onClear}>
+          <CloseIcon size={14} />
+        </IconButton>
+      </div>
+    );
+  }
 
   const set = (changes: TaskChange[]) => void updateTasks(store, ids, changes);
   const shared = <T,>(f: (t: Task) => T) => common(picked.map(f));
@@ -152,11 +174,7 @@ export function BulkBar({ ids, onClear }: { ids: ReadonlySet<string>; onClear():
   const sharedStatus = statusChoices.find((s) => s.id === shared((t) => t.status_id));
 
   return (
-    <div
-      role="toolbar"
-      aria-label="Selected tasks"
-      className="tm-menu tex-sheet absolute bottom-5 left-1/2 z-30 flex max-w-[calc(100%-2.5rem)] -translate-x-1/2 flex-wrap items-center gap-1 rounded-xl border border-line-strong bg-overlay px-2 py-1.5 text-sm shadow-xl"
-    >
+    <div role="toolbar" aria-label="Selected tasks" className={BAR}>
       <span className="px-2 font-display tracking-wide text-ink" aria-live="polite">
         {picked.length} selected
       </span>

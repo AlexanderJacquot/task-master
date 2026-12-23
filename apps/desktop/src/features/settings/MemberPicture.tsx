@@ -1,4 +1,4 @@
-// Your picture in the team (ADR 047), under the team line of Settings → Sync: pick an
+// Your picture in the team (ADR 047), in Settings → Team: pick an
 // image, the app makes a 128 px square of it and the server sets it on your member.
 // Teammates see it on the tasks assigned to you once their next sync brings it.
 

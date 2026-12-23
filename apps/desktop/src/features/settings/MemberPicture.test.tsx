@@ -11,7 +11,15 @@ import { MemberPicture } from "./MemberPicture";
 const me = { id: "m1", name: "Ada Lovelace" };
 
 function member(picture: string | null): Member {
-  return { ...me, color: null, picture, created_at: 1, updated_at: 1, deleted_at: null };
+  return {
+    ...me,
+    role: "member",
+    color: null,
+    picture,
+    created_at: 1,
+    updated_at: 1,
+    deleted_at: null,
+  };
 }
 
 function setup(picture: string | null) {

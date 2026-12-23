@@ -995,3 +995,41 @@ describe("an image's anchor dots", () => {
     expect(c.dots()).toEqual([]);
   });
 });
+
+describe("a board one may only look at (ADR 048)", () => {
+  it("is selected, panned and commented on, never changed", () => {
+    const a = el();
+    const { c, log, drag, click, key, at, get } = board([a]);
+    c.readOnly = true;
+    click(50, 25);
+    expect([...c.selection]).toEqual([a.id]);
+    expect(c.handles()).toEqual([]);
+    drag([50, 25], [300, 300]);
+    expect([get(a.id).x, get(a.id).y]).toEqual([0, 0]);
+    for (const k of ["Delete", "ArrowUp", "Enter"]) key(k);
+    for (const k of ["d", "b", "]"]) key(k, { mod: true });
+    c.doubleClick(at(50, 25));
+    c.doubleClick(at(600, 600));
+    expect(c.editing).toBeNull();
+    expect(c.pasteText("hello")).toBe(false);
+    expect(c.pasteHere([el()])).toBe(false);
+    // The keys and the pen's other end reach no tool that draws.
+    for (const k of ["p", "e", "s", "t", "r", "c"]) {
+      key(k);
+      expect(c.tool).toBe("select");
+    }
+    drag([10, 10], [90, 40], { button: 5 });
+    expect(log).toEqual([]);
+
+    let placed = 0;
+    c.onComment = () => {
+      placed += 1;
+    };
+    key("k");
+    click(50, 25);
+    expect(placed).toBe(1);
+    key("h");
+    drag([500, 500], [400, 450]);
+    expect(c.camera.x).toBe(100);
+  });
+});

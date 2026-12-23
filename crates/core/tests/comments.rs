@@ -15,7 +15,7 @@ fn team_store(author: &str) -> Store {
                 member: NewMember {
                     id: id.into(),
                     name: name.into(),
-                    color: None,
+                    ..NewMember::default()
                 },
             }])
             .unwrap();

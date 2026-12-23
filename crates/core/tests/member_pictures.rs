@@ -40,7 +40,7 @@ fn add_member(s: &mut Store, id: &str, name: &str) {
         member: NewMember {
             id: id.into(),
             name: name.into(),
-            color: None,
+            ..NewMember::default()
         },
     })
     .unwrap();

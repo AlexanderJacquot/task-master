@@ -1,6 +1,7 @@
 //! The live layer of team boards (ADR 043): a relay that passes the frames of the devices
 //! on a board (cursors, drags, strokes in progress) to each other. Held in memory only:
-//! frames are never stored nor read here, and a restart forgets who was where.
+//! frames are never stored, and read only for their kind (a viewer's edits are left out,
+//! ADR 048); a restart forgets who was where.
 //!
 //! Frames come up as small POSTs and go down as server-sent events. A device is on a board
 //! while its stream is open and it says something at least every [`LIVE_TIMEOUT_MS`].
@@ -23,6 +24,7 @@ use taskmaster_core::{
 };
 use tokio::sync::broadcast;
 
+use crate::auth::User;
 use crate::{ApiError, ApiResult, AppState, blocking, replica};
 
 /// Devices on one board at most.
@@ -274,24 +276,40 @@ async fn send(
     Json(batch): Json<LivePost>,
 ) -> ApiResult<StatusCode> {
     let user = member(&state, &headers).await?;
+    let frames = if user.role.can_edit() {
+        batch.frames
+    } else {
+        batch.frames.into_iter().filter(only_presence).collect()
+    };
+    let user = user.id;
     if batch.leave {
         state.live.close_peer(&board, &batch.peer, &user)?;
     } else {
         state
             .live
-            .relay(&board, &batch.peer, &user, batch.frames, Instant::now())?;
+            .relay(&board, &batch.peer, &user, frames, Instant::now())?;
     }
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// The id of the member a request comes from.
-async fn member(state: &Arc<AppState>, headers: &HeaderMap) -> ApiResult<String> {
+/// Frames that say where someone is and what they point at; the others show an edit, which a
+/// viewer cannot make (ADR 048): the server would refuse the change behind it.
+const PRESENCE: &[&str] = &["cursor", "view", "select", "laser"];
+
+fn only_presence(frame: &serde_json::Value) -> bool {
+    frame
+        .get("t")
+        .and_then(serde_json::Value::as_str)
+        .is_some_and(|t| PRESENCE.contains(&t))
+}
+
+/// The member a request comes from.
+async fn member(state: &Arc<AppState>, headers: &HeaderMap) -> ApiResult<User> {
     let state = state.clone();
     let headers = headers.clone();
     blocking(move || {
         let (_, user) = replica(&state, &headers, Space::Team)?;
-        user.map(|u| u.id)
-            .ok_or_else(|| ApiError::new(StatusCode::FORBIDDEN, "not a team member"))
+        user.ok_or_else(|| ApiError::new(StatusCode::FORBIDDEN, "not a team member"))
     })
     .await
 }
@@ -373,7 +391,7 @@ async fn events(
     if !named {
         return Err(ApiError::new(StatusCode::BAD_REQUEST, "bad peer"));
     }
-    let user = member(&state, &headers).await?;
+    let user = member(&state, &headers).await?.id;
     let shared = state.clone();
     let wanted = board.clone();
     let exists = blocking(move || {

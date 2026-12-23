@@ -7,9 +7,9 @@ use rusqlite::{Connection, OptionalExtension, Row, params_from_iter, types::ToSq
 use crate::error::{Error, Result};
 use crate::model::{
     AgentNote, AgentProvider, AgentRuntime, AgentSession, Attachment, BlockOutcome, Epic,
-    EpicState, Id, Meeting, MeetingState, Priority, Project, ProjectFolder, SessionState, ShowAs,
-    Snapshot, Status, StatusCategory, Tag, Task, TaskOwner, TerminalSession, TimeBlock,
-    TranscriptSegment, View,
+    EpicState, Id, Meeting, MeetingState, MemberRole, Priority, Project, ProjectFolder,
+    SessionState, ShowAs, Snapshot, Status, StatusCategory, Tag, Task, TaskOwner, TerminalSession,
+    TimeBlock, TranscriptSegment, View,
 };
 
 const TASK_COLS: &str = "id, project_id, epic_id, parent_id, status_id, title, description, \
@@ -625,13 +625,15 @@ fn member_row(r: &Row<'_>) -> rusqlite::Result<crate::model::Member> {
         name: r.get(1)?,
         color: r.get(2)?,
         picture: r.get(3)?,
-        created_at: r.get(4)?,
-        updated_at: r.get(5)?,
-        deleted_at: r.get(6)?,
+        // One a newer server knows and this app does not: the server decides anyway.
+        role: MemberRole::parse(&r.get::<_, String>(4)?).unwrap_or_default(),
+        created_at: r.get(5)?,
+        updated_at: r.get(6)?,
+        deleted_at: r.get(7)?,
     })
 }
 
-const MEMBER_COLS: &str = "id, name, color, picture, created_at, updated_at, deleted_at";
+const MEMBER_COLS: &str = "id, name, color, picture, role, created_at, updated_at, deleted_at";
 const COMMENT_COLS: &str = "c.id, c.task_id, c.body, c.author_id, c.created_at, c.updated_at, \
     c.deleted_at";
 

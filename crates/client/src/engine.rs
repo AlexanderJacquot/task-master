@@ -12,7 +12,9 @@ use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
-use taskmaster_core::{AuthMode, Store, TeamInfo, now_ms};
+use taskmaster_core::{
+    AuthMode, InvitePreview, MemberRole, Store, TeamInfo, now_ms, parse_invite_link,
+};
 
 use crate::{Client, Files, SyncReport};
 
@@ -127,6 +129,10 @@ pub struct SyncStatus {
     /// (ADR 033). `None`: the app shows nothing of teams.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub team: Option<TeamInfo>,
+    /// The name of the team the server runs, whoever this device is there: known before
+    /// it signs in, and still when it is no longer a member (ADR 048).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server_team: Option<String>,
     /// The server's database version when the last round failed because it differs from
     /// this device's (one of the two needs an update). Not sent to the desktop's UI.
     #[serde(skip)]
@@ -142,6 +148,53 @@ pub enum JoinMode {
     Merge,
     /// Back up this device's data, empty it, then take the server's.
     Replace,
+}
+
+/// What an invite link offers this device (ADR 048), before it is used.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct InviteOffer {
+    pub server: String,
+    pub invite: InvitePreview,
+    /// What this device calls itself, unless the user picks another name.
+    pub device_name: String,
+}
+
+/// What a team round ends with.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TeamRound {
+    Done,
+    /// The server knows this token no more, or its user left the team: close the space.
+    Left,
+    /// This member became a viewer with edits the server will not take (ADR 048): the copy
+    /// must be read again, or sync stops on them for good.
+    Demoted(TeamInfo),
+}
+
+/// One round of the team space (`client` as for the personal one), and what the shell must
+/// do about its outcome. The error starts with [`TEAM_ERROR`].
+pub fn team_round(
+    client: &Client,
+    store: &Mutex<Option<Store>>,
+    files: Files,
+) -> Result<TeamRound, String> {
+    let failed = match crate::sync_with(&client.team(), store, files) {
+        Ok(_) => return Ok(TeamRound::Done),
+        Err(crate::Error::Unauthorized(_)) => return Ok(TeamRound::Left),
+        Err(e) => e,
+    };
+    // The role may have changed since this device last heard of it: ask.
+    if matches!(failed, crate::Error::Http(400, _))
+        && lock(store)
+            .as_ref()
+            .is_some_and(|s| s.unsent_edits().unwrap_or(false))
+        && let Ok(info) = client.info()
+        && let Some(team) = info.team
+        && (team.me.as_ref()).is_some_and(|me| me.role == MemberRole::Viewer)
+    {
+        return Ok(TeamRound::Demoted(team));
+    }
+    Err(format!("{TEAM_ERROR}{failed}"))
 }
 
 /// A failed account step. `kind` is `invalid` (the user can fix it: wrong address, bad
@@ -257,6 +310,7 @@ struct Run {
     server_empty: Option<bool>,
     server_schema: Option<u32>,
     team: Option<TeamInfo>,
+    server_team: Option<String>,
 }
 
 /// Sync state of one device: what the last round did, and the locks that order rounds
@@ -397,6 +451,7 @@ impl Engine {
             clock_warning: report.clock_offset_ms.abs() > CLOCK_WARNING_MS,
             pending,
             team: run.team.clone(),
+            server_team: run.server_team.clone(),
             server_schema: run.server_schema,
         }
     }
@@ -626,7 +681,11 @@ impl Engine {
         {
             match client_for(&account).info() {
                 Ok(info) => {
-                    lock(&self.run).auth = Some(info.auth);
+                    {
+                        let mut run = lock(&self.run);
+                        run.auth = Some(info.auth);
+                        run.server_team = info.team.map(|t| t.name);
+                    }
                     if let Err(e) = self.probe(&account) {
                         lock(&self.run).last_error = Some(e.message);
                     }
@@ -660,6 +719,7 @@ impl Engine {
         };
         *lock(&self.run) = Run {
             auth: Some(info.auth),
+            server_team: info.team.map(|t| t.name),
             ..Run::default()
         };
         if info.auth == AuthMode::None || account.token.is_some() {
@@ -686,6 +746,85 @@ impl Engine {
         account.token = Some(token);
         self.probe(&account)?;
         self.save(host, Some(account))?;
+        self.announce(host);
+        Ok(self.status(host))
+    }
+
+    /// The server and invite of a link, checked as far as they can be without using it: a
+    /// team server this app can sync with, and an invite that still opens.
+    fn open_invite(&self, host: &impl Host, link: &str) -> EngineResult<(Client, InvitePreview)> {
+        if host.account().is_some_and(|a| a.joined) {
+            return Err(EngineError::invalid(
+                "this device already syncs with a server: disconnect it first",
+            ));
+        }
+        let (server, token) = parse_invite_link(link).ok_or_else(|| {
+            EngineError::invalid(
+                "this is not an invite link: it looks like https://…/join/#tmi_…, with all of \
+                 what follows the #",
+            )
+        })?;
+        let info = Client::new(&server, None).info()?;
+        if info.team.is_none() {
+            return Err(EngineError::invalid("this server runs no team"));
+        }
+        let schema = lock(host.store()).schema_version()?;
+        if info.schema_version != schema {
+            return Err(EngineError::invalid(format!(
+                "this app is at database version {schema} and the server at {}; update the \
+                 older one first, the invite keeps working",
+                info.schema_version
+            )));
+        }
+        let client = Client::new(&server, Some(token));
+        let invite = client.invite_preview().map_err(invite_error)?;
+        Ok((client, invite))
+    }
+
+    /// What an invite link offers (ADR 048). Uses nothing.
+    pub fn preview_invite(&self, host: &impl Host, link: &str) -> EngineResult<InviteOffer> {
+        let (client, invite) = self.open_invite(host, link)?;
+        Ok(InviteOffer {
+            server: client.base_url().to_owned(),
+            invite,
+            device_name: host.device_name(),
+        })
+    }
+
+    /// Joins a team with an invite link (ADR 048): the server makes this device's token,
+    /// kept with the server's address as if both had been typed. How the device starts
+    /// (merge or replace) is then chosen as for any server ([`Engine::join`]).
+    pub fn join_team(
+        &self,
+        host: &impl Host,
+        link: &str,
+        device_name: &str,
+    ) -> EngineResult<SyncStatus> {
+        let _round = lock(&self.round);
+        // Everything that can fail goes before the invite is used: it works once.
+        let (client, invite) = self.open_invite(host, link)?;
+        let device_name = match device_name.trim() {
+            "" => host.device_name(),
+            name => name.to_owned(),
+        };
+        lock(host.store()).restart_sync()?;
+        let issued = client.join_team(&device_name).map_err(invite_error)?;
+        let account = SyncAccount {
+            url: client.base_url().to_owned(),
+            token: Some(issued.token),
+            device_name,
+            joined: false,
+        };
+        *lock(&self.run) = Run {
+            auth: Some(AuthMode::Token),
+            server_team: Some(invite.team),
+            ..Run::default()
+        };
+        self.save(host, Some(account.clone()))?;
+        // Only says whether the server holds something of theirs: signed in either way.
+        if let Err(e) = self.probe(&account) {
+            lock(&self.run).last_error = Some(e.message);
+        }
         self.announce(host);
         Ok(self.status(host))
     }
@@ -787,6 +926,14 @@ impl Engine {
             host.store(),
             host.files(),
         )?)
+    }
+}
+
+/// A refused invite says why, without the HTTP around it.
+fn invite_error(e: crate::Error) -> EngineError {
+    match e {
+        crate::Error::Http(400 | 410, message) => EngineError::invalid(message),
+        e => e.into(),
     }
 }
 

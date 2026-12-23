@@ -10,12 +10,16 @@ export function EditableTitle({
   value,
   placeholder,
   onRename,
+  readOnly = false,
 }: {
   value: string;
   placeholder: string;
   onRename(name: string): void;
+  /** Plain text: a team viewer's (ADR 048). */
+  readOnly?: boolean;
 }) {
   const [editing, setEditing] = useState(false);
+  if (readOnly) return <span className="truncate px-1">{value}</span>;
   if (editing) {
     return (
       <InlineInput

@@ -38,6 +38,7 @@ import {
   updateTask,
 } from "../../store/actions";
 import { useStoreState, useTaskStore } from "../../store/context";
+import { ReadOnly, useReadOnlyTask } from "../../store/readOnly";
 import { SessionsPanel } from "../agents/SessionsPanel";
 import { BoardsSection } from "../boards/BoardsSection";
 import { JiraLink } from "../jira/JiraLink";
@@ -231,6 +232,8 @@ export function TaskEditor({
   const members = useStoreState((s) => s.members);
   // A team task is assigned to a member and moves between team projects only (ADR 033).
   const team = isTeamTask(task, teamIds);
+  // A viewer of the team reads the task and comments (ADR 048).
+  const readOnly = useReadOnlyTask(task);
   const projectOptions = useProjectOptions(task).filter((p) => (teamIds[p.id] === true) === team);
   const memberList = Object.values(members).sort((a, b) => a.name.localeCompare(b.name));
   const files = useTaskFiles(task.id);
@@ -264,31 +267,33 @@ export function TaskEditor({
 
   const title = (
     <div className={cx("flex items-start", page ? "gap-4" : "gap-3")}>
-      <span className={page ? "mt-3.5" : "mt-1.5"}>
-        <TaskCheck
-          checked={done}
-          onChange={() => {
-            void toggleDone(store, task.id);
-            // The optimistic write has already moved the task to its new status.
-            closeIfFinished(store.getState().tasks[task.id]?.status_id);
-          }}
-          label={done ? "Reopen" : "Mark done"}
-          color={status?.color ?? null}
-          size={page ? "lg" : "md"}
+      <ReadOnly when={readOnly}>
+        <span className={page ? "mt-3.5" : "mt-1.5"}>
+          <TaskCheck
+            checked={done}
+            onChange={() => {
+              void toggleDone(store, task.id);
+              // The optimistic write has already moved the task to its new status.
+              closeIfFinished(store.getState().tasks[task.id]?.status_id);
+            }}
+            label={done ? "Reopen" : "Mark done"}
+            color={status?.color ?? null}
+            size={page ? "lg" : "md"}
+          />
+        </span>
+        <TaskTitle
+          key={task.id}
+          title={task.title}
+          onSave={(title) => change([{ title }])}
+          className={cx(
+            "w-full resize-none overflow-hidden rounded-lg border border-transparent bg-transparent px-1 focus:outline-none",
+            page
+              ? "font-display text-[40px] leading-[1.15] tracking-wide"
+              : "font-display text-[22px] leading-tight hover:border-line-strong focus:border-accent",
+            done && "text-ink-3",
+          )}
         />
-      </span>
-      <TaskTitle
-        key={task.id}
-        title={task.title}
-        onSave={(title) => change([{ title }])}
-        className={cx(
-          "w-full resize-none overflow-hidden rounded-lg border border-transparent bg-transparent px-1 focus:outline-none",
-          page
-            ? "font-display text-[40px] leading-[1.15] tracking-wide"
-            : "font-display text-[22px] leading-tight hover:border-line-strong focus:border-accent",
-          done && "text-ink-3",
-        )}
-      />
+      </ReadOnly>
     </div>
   );
 
@@ -320,85 +325,88 @@ export function TaskEditor({
     </div>
   ) : (
     <div>
-      <Field label="Status">{statusSelect("w-full")}</Field>
-      <Field label="Project">
-        <Select
-          value={task.project_id ?? ""}
-          onValueChange={(id) => change([{ project_id: id || null }])}
-          aria-label="Project"
-          className="w-full"
-          create={{
-            label: "New project…",
-            placeholder: "Project name",
-            onCreate: async (name) => {
-              const id = await createProject(store, name, null, team ? "team" : undefined);
-              if (id) change([{ project_id: id }]);
-              return id;
-            },
-          }}
-          options={[
-            { value: "", label: "Inbox (no project)" },
-            ...projectOptions.map((p) => ({
-              value: p.id,
-              label: p.label.trim(),
-              icon: <ProjectMark project={p} />,
-            })),
-          ]}
-        />
-      </Field>
-      <Field label="Epic">
-        <Select
-          value={task.epic_id ?? ""}
-          onValueChange={(id) => change([{ epic_id: id || null }])}
-          aria-label="Epic"
-          className="w-full"
-          create={{
-            label: "New epic…",
-            placeholder: "Epic name",
-            onCreate: async (name) => {
-              const id = await createEpic(store, name, task.project_id);
-              if (id) change([{ epic_id: id }]);
-              return id;
-            },
-          }}
-          options={[
-            { value: "", label: "None" },
-            ...epicOptions.map((e) => ({ value: e.id, label: e.name })),
-          ]}
-        />
-      </Field>
-      <Field label="Priority">
-        <Select
-          value={task.priority}
-          onValueChange={(priority) => change([{ priority }])}
-          aria-label="Priority"
-          className="w-full"
-          options={PRIORITIES.map((p) => ({ ...p, className: PRIORITY_STYLE[p.value] }))}
-        />
-      </Field>
-      {team && (
-        <Field label="Assignee">
+      <ReadOnly when={readOnly}>
+        <Field label="Status">{statusSelect("w-full")}</Field>
+        <Field label="Project">
           <Select
-            value={task.assignee_id ?? ""}
-            onValueChange={(id) => change([{ assignee_id: id || null }])}
-            aria-label="Assignee"
+            value={task.project_id ?? ""}
+            onValueChange={(id) => change([{ project_id: id || null }])}
+            aria-label="Project"
             className="w-full"
+            create={{
+              label: "New project…",
+              placeholder: "Project name",
+              onCreate: async (name) => {
+                const id = await createProject(store, name, null, team ? "team" : undefined);
+                if (id) change([{ project_id: id }]);
+                return id;
+              },
+            }}
             options={[
-              { value: "", label: "Unassigned" },
-              ...memberList.map((m) => ({ value: m.id, label: m.name })),
+              { value: "", label: "Inbox (no project)" },
+              ...projectOptions.map((p) => ({
+                value: p.id,
+                label: p.label.trim(),
+                icon: <ProjectMark project={p} />,
+              })),
             ]}
           />
         </Field>
-      )}
-      <Field label="Due">
-        <DatePicker
-          aria-label="Due date"
-          value={task.due_date}
-          today={today}
-          onValueChange={(due_date) => change([{ due_date }])}
-          className="w-full"
-        />
-      </Field>
+        <Field label="Epic">
+          <Select
+            value={task.epic_id ?? ""}
+            onValueChange={(id) => change([{ epic_id: id || null }])}
+            aria-label="Epic"
+            className="w-full"
+            create={{
+              label: "New epic…",
+              placeholder: "Epic name",
+              onCreate: async (name) => {
+                const id = await createEpic(store, name, task.project_id);
+                if (id) change([{ epic_id: id }]);
+                return id;
+              },
+            }}
+            options={[
+              { value: "", label: "None" },
+              ...epicOptions.map((e) => ({ value: e.id, label: e.name })),
+            ]}
+          />
+        </Field>
+        <Field label="Priority">
+          <Select
+            value={task.priority}
+            onValueChange={(priority) => change([{ priority }])}
+            aria-label="Priority"
+            className="w-full"
+            options={PRIORITIES.map((p) => ({ ...p, className: PRIORITY_STYLE[p.value] }))}
+          />
+        </Field>
+        {team && (
+          <Field label="Assignee">
+            <Select
+              value={task.assignee_id ?? ""}
+              onValueChange={(id) => change([{ assignee_id: id || null }])}
+              aria-label="Assignee"
+              className="w-full"
+              options={[
+                { value: "", label: "Unassigned" },
+                ...memberList.map((m) => ({ value: m.id, label: m.name })),
+              ]}
+            />
+          </Field>
+        )}
+        <Field label="Due">
+          <DatePicker
+            aria-label="Due date"
+            value={task.due_date}
+            today={today}
+            onValueChange={(due_date) => change([{ due_date }])}
+            className="w-full"
+          />
+        </Field>
+      </ReadOnly>
+      {/* Today and the timer are one's own, also on a team task. */}
       <Field label="Today">
         <button
           type="button"
@@ -415,19 +423,23 @@ export function TaskEditor({
           {pickedToday ? "Picked for today" : "Add to today"}
         </button>
       </Field>
-      <Field label="Estimate">
-        <EstimateInput
-          key={task.id}
-          minutes={task.estimate_min}
-          onSave={(estimate_min) => change([{ estimate_min }])}
-        />
-      </Field>
+      <ReadOnly when={readOnly}>
+        <Field label="Estimate">
+          <EstimateInput
+            key={task.id}
+            minutes={task.estimate_min}
+            onSave={(estimate_min) => change([{ estimate_min }])}
+          />
+        </Field>
+      </ReadOnly>
       <Field label="Time">
         <TaskTimer task={task} />
       </Field>
-      <Field label="Tags">
-        <TagPicker task={task} />
-      </Field>
+      <ReadOnly when={readOnly}>
+        <Field label="Tags">
+          <TagPicker task={task} />
+        </Field>
+      </ReadOnly>
     </div>
   );
 
@@ -437,6 +449,7 @@ export function TaskEditor({
       attachments={attachments}
       files={files}
       page={page}
+      readOnly={readOnly}
       onInsert={(markdown) => {
         const text = task.description.replace(/\s+$/, "");
         change([{ description: text ? `${text}\n\n${markdown}` : markdown }]);
@@ -447,14 +460,19 @@ export function TaskEditor({
   const subtasks = (
     <section key="subtasks" aria-label="Subtasks" className={page ? "pl-10" : undefined}>
       {!page && <SectionLabel className="mb-1.5 block">Subtasks</SectionLabel>}
-      <SubtaskList parent={task} variant={variant} />
+      <SubtaskList parent={task} variant={variant} readOnly={readOnly} />
     </section>
   );
 
   return (
     <div className={cx("flex flex-col", page ? "gap-7" : "gap-5")}>
       {title}
-      {task.owner === "agent" && (
+      {readOnly && (
+        <p className={cx("text-[13px] text-ink-3", page && "ml-10")}>
+          You are a viewer in this team: you can read and comment.
+        </p>
+      )}
+      {task.owner === "agent" && !readOnly && (
         <p
           className={cx(
             "flex items-center gap-2 rounded-lg bg-accent/8 px-2.5 py-1.5 text-[13px] text-ink-2",
@@ -475,24 +493,26 @@ export function TaskEditor({
         </p>
       )}
       {properties}
-      <div className={cx("flex items-center gap-4 self-start text-[13px]", page && "ml-10")}>
-        <TaskPicker
-          label={parent ? "Move under another task" : "Make it a subtask of"}
-          trigger={parent ? "Move under another task…" : "Make it a subtask of…"}
-          triggerClassName="text-accent hover:underline"
-          candidates={() => parentCandidates(task.id, store.getState().tasks)}
-          onPick={(p) => void setParent(store, task.id, p.id)}
-        />
-        {parent && (
-          <button
-            type="button"
-            onClick={() => void setParent(store, task.id, null)}
-            className="text-accent hover:underline"
-          >
-            Promote to a top-level task
-          </button>
-        )}
-      </div>
+      {!readOnly && (
+        <div className={cx("flex items-center gap-4 self-start text-[13px]", page && "ml-10")}>
+          <TaskPicker
+            label={parent ? "Move under another task" : "Make it a subtask of"}
+            trigger={parent ? "Move under another task…" : "Make it a subtask of…"}
+            triggerClassName="text-accent hover:underline"
+            candidates={() => parentCandidates(task.id, store.getState().tasks)}
+            onPick={(p) => void setParent(store, task.id, p.id)}
+          />
+          {parent && (
+            <button
+              type="button"
+              onClick={() => void setParent(store, task.id, null)}
+              className="text-accent hover:underline"
+            >
+              Promote to a top-level task
+            </button>
+          )}
+        </div>
+      )}
       <section aria-label="Description" className={page ? "pl-10" : undefined}>
         <button
           type="button"
@@ -526,13 +546,14 @@ export function TaskEditor({
             actions={files.actions}
             upload={files.uploader}
             autoFocus={focusDescription}
+            readOnly={readOnly}
           />
         )}
       </section>
       {/* The page follows the mockup: subtasks right under the text, files after. */}
       {page ? [subtasks, attachmentList] : [attachmentList, subtasks]}
       <DependencyList task={task} page={page} />
-      <TaskNotes task={task} page={page} />
+      <TaskNotes task={task} page={page} readOnly={readOnly} />
       <BoardsSection
         owner={boardOwner}
         shows={task.id}
@@ -572,7 +593,8 @@ export function TaskEditor({
 function DropZones({ taskId }: { taskId: string }) {
   const parent = useTaskDropTarget({ kind: "parent-of", id: taskId });
   const subtask = useTaskDropTarget({ kind: "subtask-of", id: taskId });
-  if (!parent.active && !subtask.active) return null;
+  const readOnly = useReadOnlyTask(useStoreState((s) => s.tasks[taskId]));
+  if (readOnly || (!parent.active && !subtask.active)) return null;
   const zone =
     "flex items-center justify-center rounded-xl border-2 border-dashed border-accent/50 bg-raised/90 text-[13.5px] text-ink-2 backdrop-blur-sm";
   return (
@@ -622,6 +644,7 @@ export function TaskDetail({
 }) {
   const store = useTaskStore();
   const task = useStoreState((s) => s.tasks[taskId]);
+  const readOnly = useReadOnlyTask(task);
   useOpenSound(taskId, !!task, focusDescription);
   const parent = useStoreState((s) => (task?.parent_id ? s.tasks[task.parent_id] : undefined));
   const openTask = useOpenTask();
@@ -676,18 +699,20 @@ export function TaskDetail({
         >
           <Maximize2 size={13} /> Open
         </button>
-        <JiraLink task={task} />
+        {!readOnly && <JiraLink task={task} />}
         <CopyIdButton taskId={task.id} />
-        <IconButton
-          label="Delete (Ctrl+Z to undo)"
-          onClick={() => {
-            void deleteTask(store, task.id);
-            openTask(null);
-          }}
-          className="hover:text-danger"
-        >
-          <Trash2 size={15} />
-        </IconButton>
+        {!readOnly && (
+          <IconButton
+            label="Delete (Ctrl+Z to undo)"
+            onClick={() => {
+              void deleteTask(store, task.id);
+              openTask(null);
+            }}
+            className="hover:text-danger"
+          >
+            <Trash2 size={15} />
+          </IconButton>
+        )}
         <IconButton label="Close" onClick={() => openTask(null)}>
           <X size={16} />
         </IconButton>
@@ -715,6 +740,7 @@ export function TaskPage({
   const store = useTaskStore();
   const navigate = useNavigate();
   const task = useStoreState((s) => s.tasks[taskId]);
+  const readOnly = useReadOnlyTask(task);
   useOpenSound(taskId, !!task, focusDescription);
   const project = useStoreState((s) =>
     task?.project_id ? s.projects[task.project_id] : undefined,
@@ -776,18 +802,20 @@ export function TaskPage({
           </>
         )}
         <span className="flex-1" />
-        <JiraLink task={task} />
+        {!readOnly && <JiraLink task={task} />}
         <CopyIdButton taskId={task.id} />
-        <IconButton
-          label="Delete (Ctrl+Z to undo)"
-          onClick={() => {
-            void deleteTask(store, task.id);
-            void navigate({ ...back, search: {} });
-          }}
-          className="hover:text-danger"
-        >
-          <Trash2 size={15} />
-        </IconButton>
+        {!readOnly && (
+          <IconButton
+            label="Delete (Ctrl+Z to undo)"
+            onClick={() => {
+              void deleteTask(store, task.id);
+              void navigate({ ...back, search: {} });
+            }}
+            className="hover:text-danger"
+          >
+            <Trash2 size={15} />
+          </IconButton>
+        )}
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto px-6 py-8">
         <article className="tex-sheet mx-auto max-w-[820px] rounded-xl border border-line bg-raised px-10 py-11 shadow-xl shadow-black/10 sm:px-14 clean:border-transparent clean:pt-4 clean:shadow-none">

@@ -621,6 +621,45 @@ pub struct Comment {
     pub deleted_at: Option<Timestamp>,
 }
 
+/// What a member may do in the team space (ADR 048). The server enforces it; devices know
+/// it from the member's row.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "snake_case")]
+pub enum MemberRole {
+    /// Also invites people, changes roles and removes people.
+    Admin,
+    /// Edits everything of the team.
+    #[default]
+    Member,
+    /// Reads everything and comments.
+    Viewer,
+}
+
+impl MemberRole {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Admin => "admin",
+            Self::Member => "member",
+            Self::Viewer => "viewer",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        Some(match value {
+            "admin" => Self::Admin,
+            "member" => Self::Member,
+            "viewer" => Self::Viewer,
+            _ => return None,
+        })
+    }
+
+    /// Whether they may change team rows other than their own comments.
+    pub fn can_edit(self) -> bool {
+        self != Self::Viewer
+    }
+}
+
 /// A person in the team space (ADR 033): written by the server from its users, so names
 /// show offline. `id` is the server's user id.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -631,6 +670,9 @@ pub struct Member {
     pub color: Option<String>,
     /// The hash of their picture, a file of the team space (ADR 047); `None`: initials.
     pub picture: Option<String>,
+    /// What they may do (ADR 048).
+    #[serde(default)]
+    pub role: MemberRole,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
     pub deleted_at: Option<Timestamp>,

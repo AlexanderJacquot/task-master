@@ -13,6 +13,7 @@ const ada: Member = {
   id: "m1",
   name: "Ada Lovelace",
   color: null,
+  role: "member",
   picture: HASH,
   created_at: 1,
   updated_at: 1,

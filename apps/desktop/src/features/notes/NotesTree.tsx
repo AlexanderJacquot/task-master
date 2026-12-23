@@ -65,6 +65,7 @@ import {
   updateNoteFolder,
 } from "../../store/actions";
 import { useStoreState, useTaskStore } from "../../store/context";
+import { useReadOnly, useViewer } from "../../store/readOnly";
 import { DROP_OVER_CLASS } from "../shell/taskDrop";
 import { FOLD_CHILDREN_CLASS, FoldChevron } from "../sidebar/FoldChevron";
 import { activeClass, rowBaseClass } from "../sidebar/rows";
@@ -209,7 +210,8 @@ function NoteRow({
   const [renaming, setRenaming] = useState(false);
   const active = useRouterState({ select: (r) => r.location.pathname === `/note/${note.id}` });
   const untitled = !note.title.trim();
-  const drag = useDraggable({ id: `${NOTE_PREFIX}${note.id}` });
+  const readOnly = useReadOnly(note.id);
+  const drag = useDraggable({ id: `${NOTE_PREFIX}${note.id}`, disabled: readOnly });
   const drop = useDroppable({ id: `${NOTE_PREFIX}${note.id}` });
   if (renaming) {
     return (
@@ -263,13 +265,15 @@ function NoteRow({
           {noteTitle(note)}
         </span>
       </Link>
-      <NoteMenu
-        note={note}
-        folders={folders}
-        open={menu}
-        onOpenChange={setMenu}
-        onRename={() => setRenaming(true)}
-      />
+      {!readOnly && (
+        <NoteMenu
+          note={note}
+          folders={folders}
+          open={menu}
+          onOpenChange={setMenu}
+          onRename={() => setRenaming(true)}
+        />
+      )}
     </div>
   );
 }
@@ -386,6 +390,7 @@ function FolderRow({
   const [menu, setMenu] = useState(false);
   const [renaming, setRenaming] = useState(false);
   const [addingFolder, setAddingFolder] = useState(false);
+  const readOnly = useReadOnly(folder.id);
   const drop = useDroppable({ id: `${FOLDER_PREFIX}${folder.id}` });
   const add = () => {
     onToggle(true);
@@ -422,7 +427,7 @@ function FolderRow({
             type="button"
             aria-expanded={open}
             onClick={() => onToggle(!open)}
-            onDoubleClick={() => setRenaming(true)}
+            onDoubleClick={() => !readOnly && setRenaming(true)}
             className={cx("flex min-w-0 flex-1 items-center gap-2.5 py-[5px] text-left", FOCUS)}
           >
             <FoldChevron open={open} size={12} />
@@ -433,25 +438,29 @@ function FolderRow({
             )}
             <span className="min-w-0 flex-1 truncate">{folder.name}</span>
           </button>
-          <IconButton
-            label={`New note in ${folder.name}`}
-            onClick={add}
-            className="size-6 w-0 shrink-0 overflow-hidden opacity-0 group-hover:w-6 group-hover:opacity-100 focus-visible:w-6 focus-visible:opacity-100"
-          >
-            <Plus size={14} />
-          </IconButton>
-          <FolderMenu
-            folder={folder}
-            folders={folders}
-            open={menu}
-            onOpenChange={setMenu}
-            onNewNote={add}
-            onNewFolder={() => {
-              onToggle(true);
-              setAddingFolder(true);
-            }}
-            onRename={() => setRenaming(true)}
-          />
+          {!readOnly && (
+            <>
+              <IconButton
+                label={`New note in ${folder.name}`}
+                onClick={add}
+                className="size-6 w-0 shrink-0 overflow-hidden opacity-0 group-hover:w-6 group-hover:opacity-100 focus-visible:w-6 focus-visible:opacity-100"
+              >
+                <Plus size={14} />
+              </IconButton>
+              <FolderMenu
+                folder={folder}
+                folders={folders}
+                open={menu}
+                onOpenChange={setMenu}
+                onNewNote={add}
+                onNewFolder={() => {
+                  onToggle(true);
+                  setAddingFolder(true);
+                }}
+                onRename={() => setRenaming(true)}
+              />
+            </>
+          )}
           <SidebarCount count={count} />
         </div>
       )}
@@ -534,6 +543,8 @@ export function NotesTree({
   const teamIds = useStoreState((s) => s.teamIds);
   const [isOpen, setOpen] = useOpenFolders();
   const [ownAdding, setOwnAdding] = useState(false);
+  const viewer = useViewer();
+  const readOnly = space === "team" && viewer;
   const addingFolder = shownAdding ?? ownAdding;
   const setAddingFolder = onAddingFolder ?? setOwnAdding;
   // Personal and team notes show in their own sections (ADR 033).
@@ -645,7 +656,8 @@ export function NotesTree({
           onCancel={() => setAddingFolder(false)}
         />
       ) : (
-        shownAdding === undefined && (
+        shownAdding === undefined &&
+        !readOnly && (
           <button
             type="button"
             onClick={() => setAddingFolder(true)}

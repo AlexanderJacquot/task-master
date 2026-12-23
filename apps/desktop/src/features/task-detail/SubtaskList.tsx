@@ -5,6 +5,7 @@ import type { Task } from "../../lib/types";
 import { compareRank } from "../../lib/views";
 import { createTask, moveSubtask, setParent, toggleDone } from "../../store/actions";
 import { useStoreState, useTaskStore } from "../../store/context";
+import { ReadOnly } from "../../store/readOnly";
 import { useOpenTask } from "../shell/useOpenTask";
 import { subtaskCandidates } from "./hierarchy";
 import { TaskPicker } from "./TaskPicker";
@@ -45,9 +46,12 @@ function SquareCheck({
 export function SubtaskList({
   parent,
   variant = "panel",
+  readOnly = false,
 }: {
   parent: Task;
   variant?: "panel" | "page";
+  /** Listed and opened, not changed (a team viewer, ADR 048). */
+  readOnly?: boolean;
 }) {
   const store = useTaskStore();
   const tasks = useStoreState((s) => s.tasks);
@@ -105,11 +109,13 @@ export function SubtaskList({
               page ? "gap-3 px-0.5 py-1.5 text-[15.5px]" : "gap-2 px-1 py-1",
             )}
           >
-            <Box
-              checked={isDone(child)}
-              onChange={() => void toggleDone(store, child.id)}
-              label={`Done: ${child.title}`}
-            />
+            <ReadOnly when={readOnly}>
+              <Box
+                checked={isDone(child)}
+                onChange={() => void toggleDone(store, child.id)}
+                label={`Done: ${child.title}`}
+              />
+            </ReadOnly>
             <button
               type="button"
               onClick={() => openTask(child.id)}
@@ -127,58 +133,65 @@ export function SubtaskList({
               )}
               {child.title}
             </button>
-            <span className="invisible flex gap-1 text-xs text-neutral-500 group-hover:visible">
-              <button
-                type="button"
-                disabled={i === 0}
-                onClick={() => void moveSubtask(store, child.id, -1)}
-                aria-label="Move up"
-                className="px-1 disabled:opacity-30"
-              >
-                ↑
-              </button>
-              <button
-                type="button"
-                disabled={i === children.length - 1}
-                onClick={() => void moveSubtask(store, child.id, 1)}
-                aria-label="Move down"
-                className="px-1 disabled:opacity-30"
-              >
-                ↓
-              </button>
-              <button
-                type="button"
-                onClick={() => void setParent(store, child.id, null)}
-                title="Make it a top-level task"
-                className="px-1"
-              >
-                Promote
-              </button>
-            </span>
+            {!readOnly && (
+              <span className="invisible flex gap-1 text-xs text-neutral-500 group-hover:visible">
+                <button
+                  type="button"
+                  disabled={i === 0}
+                  onClick={() => void moveSubtask(store, child.id, -1)}
+                  aria-label="Move up"
+                  className="px-1 disabled:opacity-30"
+                >
+                  ↑
+                </button>
+                <button
+                  type="button"
+                  disabled={i === children.length - 1}
+                  onClick={() => void moveSubtask(store, child.id, 1)}
+                  aria-label="Move down"
+                  className="px-1 disabled:opacity-30"
+                >
+                  ↓
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void setParent(store, child.id, null)}
+                  title="Make it a top-level task"
+                  className="px-1"
+                >
+                  Promote
+                </button>
+              </span>
+            )}
           </li>
         ))}
       </ul>
-      <InlineInput
-        initial=""
-        clearOnCommit
-        placeholder="Add subtask…"
-        className={
-          page
-            ? "mt-1 border-transparent bg-transparent px-0.5 hover:border-line focus:px-2.5"
-            : "mt-1"
-        }
-        onCommit={(title) => void createTask(store, { title, parent_id: parent.id })}
-      />
-      <TaskPicker
-        label="Add an existing task as a subtask"
-        trigger="Add an existing task…"
-        triggerClassName={cx(
-          "mt-1 block text-[13px] text-ink-3 hover:text-accent hover:underline",
-          page && "px-0.5",
-        )}
-        candidates={() => subtaskCandidates(parent.id, store.getState().tasks)}
-        onPick={(t) => void setParent(store, t.id, parent.id)}
-      />
+      {readOnly && children.length === 0 && <p className="text-[13px] text-ink-3">No subtasks.</p>}
+      {!readOnly && (
+        <>
+          <InlineInput
+            initial=""
+            clearOnCommit
+            placeholder="Add subtask…"
+            className={
+              page
+                ? "mt-1 border-transparent bg-transparent px-0.5 hover:border-line focus:px-2.5"
+                : "mt-1"
+            }
+            onCommit={(title) => void createTask(store, { title, parent_id: parent.id })}
+          />
+          <TaskPicker
+            label="Add an existing task as a subtask"
+            trigger="Add an existing task…"
+            triggerClassName={cx(
+              "mt-1 block text-[13px] text-ink-3 hover:text-accent hover:underline",
+              page && "px-0.5",
+            )}
+            candidates={() => subtaskCandidates(parent.id, store.getState().tasks)}
+            onPick={(t) => void setParent(store, t.id, parent.id)}
+          />
+        </>
+      )}
     </div>
   );
 }

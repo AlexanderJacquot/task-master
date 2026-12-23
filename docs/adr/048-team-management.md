@@ -1,9 +1,9 @@
 # ADR 048: Team management: roles and invite links
 
-Status: proposed (2026-12-07). Not built: written to review before any schema, server or
-IPC change. Follows ADR 033 (team spaces), which deferred "roles (viewer, admin)" and
-"invites by link instead of handing out tokens". Task `01a24131`. An earlier draft of this
-ADR was lost with its worktree; this one starts again from the user's choices below.
+Status: accepted (2026-12-23), built on branch `feat/team-management`. Proposed 2026-12-07.
+Follows ADR 033 (team spaces), which deferred "roles (viewer, admin)" and "invites by link
+instead of handing out tokens". Task `01a24131`. Where the build differs from the proposal,
+"As built" at the end says so and wins.
 
 ## Context
 
@@ -179,14 +179,57 @@ New IPC commands, on the injected `SyncApi` like the share-link ones (ADR 046):
 - **Invites that create a user on first use with the name they type**: the admin names
   people, so the team never sees an unexpected name.
 
-## Open questions
+## As built (2026-12-23)
 
-1. Should members (not only admins) be able to invite **viewers**? Handy for a team lead
-   who is not the admin; off in this proposal.
-2. Should edit share links to team boards be admin-only? They let someone outside the team
-   write; this proposal leaves them to members, as today.
-3. Upgrade default: all existing users become admins (proposed), or only the
-   earliest-created one, the rest members?
+The three open questions took the proposal's own defaults, none of which closes a door:
+
+1. **Only admins invite**, viewers included.
+2. **Members keep making edit links** to team boards, as before.
+3. **On upgrade every existing user becomes an admin.** On a new team server the first user
+   is made an admin whatever role is asked, so a team never starts without one.
+
+What changed on the way:
+
+- **Schema 31** (`0031_member_role.sql`), not 29: other migrations took the numbers between.
+- **The core does check roles**, against the proposal. `Spaces` refuses a viewer's team edits
+  on their own device ("you are a viewer in this team: you can read everything and comment")
+  before anything is written. Without it, one refused op would sit in the local log and block
+  every later push, comments included. It is a guard for this device only: merging never
+  looks at roles, so the reason the proposal gave against it (ops judged by another
+  device's idea of the roles) does not arise. The server stays the authority.
+- **Refusals are 400, not 403.** A desktop reads 401 and 403 as "this device is no longer in
+  the team" and deletes its copy of the team. A role refusal must not do that.
+- **Made a viewer with unsent edits**: the push is refused, so the desktop backs the team
+  copy up, takes the team's state again and carries on, instead of failing at every sync.
+- **Viewers resolve only their own board threads.**
+- **Edit links made by someone who is now a viewer stop writing**; they still show the board.
+- **No rate limit** on `GET /team/invite` and `POST /team/join`: a token has 256 random bits
+  and works once, so there is nothing to guess.
+- **Remote MCP**: nothing to do. Members' tokens never reached the team space there.
+- **IPC names**: `preview_invite`, `join_team`, `team_people`, `change_team_person`,
+  `remove_team_person`, `revoke_team_device`, `team_invites`, `create_team_invite`,
+  `invite_own_device`, `revoke_team_invite`, `leave_team`.
+- **What the desktop hides from viewers**: editing on tasks, notes, boards, projects, epics,
+  the sidebar, board and list views, the team page and the capture pickers. The Lineage and
+  Roadmap screens still let a viewer start a drag on a team row; the core refuses it, the
+  row goes back and the reason shows.
+- **One server per device**, as before (ADR 055, accepted, will allow one's own server and a team's
+  together): someone whose app syncs with their own server
+  disconnects from it before pasting an invite. Settings → Team offers it and the `/join/` page
+  says so.
+- **Everything of the team is in Settings → Team**, not Settings → Sync: the invite link, the
+  team server's address and sign-in, one's picture (ADR 047), this device, leaving. Settings →
+  Sync is for a server of one's own, and points to Team when a team's server does the syncing.
+  `SyncStatus.server_team` (the team's name from `/info`, before signing in and after being
+  removed) decides which page has the connection.
+- **Leaving** (not in the proposal, which only let admins remove people): `DELETE
+  /team/members/me` for any role, `leave_team` in the app. It signs out all the person's devices
+  and disconnects this one; their own tasks stay on it. The only admin is refused.
+- **Joining takes one step less**: when the server holds nothing of theirs, the app starts
+  syncing right after Join.
+- **The time limit is the link's**, never the membership's; the invite form says so.
+- **Phones** follow roles through the same core (an edit is refused with the reason) but show
+  no roles and cannot open an invite link: a phone still signs in with a token.
 
 ## Milestones
 
