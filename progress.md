@@ -4,6 +4,19 @@ Running log for task-master. Read at the start of every session; update at the e
 
 ## Current milestone
 
+**Sidebar: which tasks the project numbers count, numbers in a pill** (2026-12-23, branch
+`feat/sidebar-counts`, off `main` at `85aa523`; task `01a2a00f-17cc`). Desktop UI only.
+- **Settings → Sidebar → Project numbers**: all tasks (cancelled left out, as in an epic's
+  progress), open (the default, as before), to do only (the status category, so a project's own
+  columns count too), or no number. Kept with the sidebar's layout on this computer
+  (`projectCount`, `countsInProject` in `lib/sidebarLayout.ts`). Projects only: Inbox, Today and
+  tags keep their open counts.
+- **Look**: every number in the sidebar is one component, `features/sidebar/SidebarCount.tsx`
+  (soft pill; outline and accent tint were compared in the showcase). Page links have the same
+  right padding as project rows, so the pills line up.
+- Checked: clippy, `cargo test --workspace`, Biome, tsc, `pnpm test`; the showcase in light, dark
+  and parchment. Not tried in the desktop app itself, nor with a team.
+
 **Release 0.42.0** (2026-12-22, on `main`, tag `v0.42.0`; notes `docs/releases/0.42.0.md`):
 PRs #28 to #34 merged. **Schema 30** (migration `0030_project_statuses.sql`): update the sync
 server together with the desktops. The epics ADR became 054, since the Android app has 053.

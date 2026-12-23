@@ -68,6 +68,7 @@ import { useStoreState, useTaskStore } from "../../store/context";
 import { DROP_OVER_CLASS } from "../shell/taskDrop";
 import { FOLD_CHILDREN_CLASS, FoldChevron } from "../sidebar/FoldChevron";
 import { activeClass, rowBaseClass } from "../sidebar/rows";
+import { SidebarCount } from "../sidebar/SidebarCount";
 
 const FOLDERS_KEY = "task-master.note-folders-open";
 
@@ -451,9 +452,7 @@ function FolderRow({
             }}
             onRename={() => setRenaming(true)}
           />
-          <span className="w-5 text-right text-[12.5px] text-ink-3 tabular-nums">
-            {count > 0 ? count : ""}
-          </span>
+          <SidebarCount count={count} />
         </div>
       )}
       {open && (
