@@ -1050,7 +1050,10 @@ impl Engine {
     pub fn disconnect(&self, host: &impl Host) -> EngineResult<SyncStatus> {
         // Held throughout: a round in between would open the team space again.
         let _round = lock(&self.round);
-        let notice = self.forget_copy(host)?;
+        // Where edits were kept when the space closed earlier (removed from the team) is
+        // still worth knowing after this.
+        let before = lock(&self.run).notice.take();
+        let notice = self.forget_copy(host)?.or(before);
         self.save(host, None)?;
         *lock(&self.run) = Run {
             notice,

@@ -271,18 +271,17 @@ pub fn open_saved_team(app: &AppHandle) {
     let Some(team) = saved else {
         return;
     };
+    // Known first: opening tells the UI to read the space, which asks for the status.
+    state.team_sync.set_team((!orphan).then(|| team.clone()));
     if let Err(e) = open_team(app, &team) {
+        state.team_sync.set_team(None);
         eprintln!("cannot open the team space: {e}");
         return;
     }
-    if orphan {
-        // A copy no connection is left for: closing it was cut short.
-        if let Err(e) = close_team(app) {
-            eprintln!("cannot close the team space: {e}");
-        }
-        return;
+    // A copy no connection is left for: closing it was cut short.
+    if orphan && let Err(e) = close_team(app) {
+        eprintln!("cannot close the team space: {e}");
     }
-    state.team_sync.set_team(Some(team));
 }
 
 /// What the server said of the team and this member, for the next start offline. Written

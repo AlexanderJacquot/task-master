@@ -392,7 +392,9 @@ fn someone_removed_loses_the_team_only_and_their_unsent_edits_are_kept() {
     // The next round has nothing to complain of, and where the copy is stays known.
     let status = device.sync_team();
     assert_eq!(status.last_error, None);
-    assert_eq!(status.notice, Some(notice));
+    assert_eq!(status.notice.as_ref(), Some(&notice));
+    let status = device.team_sync.disconnect(&device.team()).unwrap();
+    assert_eq!(status.notice, Some(notice), "nor does clearing the way");
     assert_eq!(device.sync_own().last_error, None);
     assert_eq!(titles(&own.state.store()), ["Mine"]);
 }

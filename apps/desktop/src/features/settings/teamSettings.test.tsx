@@ -317,6 +317,15 @@ describe("team settings", () => {
     expect(calls).toEqual(["disconnect team"]);
   });
 
+  it("lets this device sign in again when its token is gone", async () => {
+    const team = { name: "Platform", me: { id: "a", name: "Ada", role: "member" as const } };
+    await renderAs("member", { start: { ...INVITED, signed_in: false, team } });
+    expect(await screen.findByLabelText("Token")).toBeTruthy();
+    cleanup();
+    await renderAs("member");
+    expect(screen.queryByLabelText("Token")).toBeNull();
+  });
+
   it("warns before leaving when their own tasks sync with the same server", async () => {
     const own = { configured: true, url: "https://t.example", joined: true };
     await renderAs("member", { bob: "admin", own });

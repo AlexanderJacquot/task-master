@@ -346,13 +346,13 @@ impl AppConfig {
             self.accounts_split = true;
             return false;
         };
-        // Without its token (the keychain is locked) the copy would be signed out for good.
-        if !account.joined || account.token.is_none() {
-            return false;
-        }
-        let Some(member) = member else {
+        let Some(member) = member.filter(|_| account.joined) else {
             return false;
         };
+        // Without its token (the keychain is locked) the copy would be signed out for good.
+        if member && account.token.is_none() {
+            return false;
+        }
         if member && self.team_sync.is_none() {
             self.team_sync = Some(account.clone());
         }
@@ -896,6 +896,12 @@ mod tests {
         let mut own = one_account();
         assert!(own.split_accounts(Some(false)));
         assert_eq!(own.team_sync, None);
+
+        // Nor does a server that asks for no token leave the question open.
+        let mut open = one_account();
+        open.sync.as_mut().unwrap().token = None;
+        assert!(open.split_accounts(Some(false)));
+        assert!(open.accounts_split);
 
         // Without an account there is nothing to split, now or once there is one.
         let mut new = AppConfig::default();

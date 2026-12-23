@@ -26,10 +26,14 @@ change. M4 (a team page on the phones) is not started: it comes in a later relea
   own server, with no space of hers made on the team's; the team's server stopped while Sync
   went on; disconnecting with an unsent edit; Alice disconnecting her own tasks, then "Use your
   team's server" and Merge.
-- Not tried on screen: leaving a team whose server also has one's own tasks, being removed,
-  "Open the team here", share links with two servers, signing in with OpenID, a server on
-  another database version (automated tests for the first four, in part). The phone apps were not
-  built; no exported type of `crates/mobile` changed.
+- Also tried: leaving a team whose server had one's own tasks too (both accounts and the team's
+  copy go, the tasks stay). Fixed after the last build of the sim apps, so checked by tests
+  only: the token field in Settings → Team when the sign-in is missing, a notice that outlives
+  "Disconnect from it", and some wording.
+- Not tried on screen: being removed and "Open the team here" (automated tests); a share link
+  with two servers (tests cover the merged list, not making one); signing in to a team with
+  OpenID and a server on another database version (no test for the team's connection).
+- The phone apps were not built; no exported type of `crates/mobile` changed.
 
 **Team management: roles and invites** (2026-12-23, branch `feat/team-management`, on top of
 `feat/capture-in-project`; task `01a24131`, ADR 048). **Schema 31** (migration

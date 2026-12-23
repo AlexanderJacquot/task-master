@@ -155,6 +155,12 @@ function Membership({ connection, api }: { connection: Connection; api: TeamAdmi
         </p>
       )}
       {status?.joined && <SyncState status={status} />}
+      {status?.configured && needsCredentials(status) && (
+        <Credentials
+          connection={connection}
+          hint="This device's sign-in is missing: the team's changes wait until it has one again. Whoever runs the server makes a token."
+        />
+      )}
       <div className="flex flex-wrap items-center gap-2">
         <Disconnect connection={connection} label="Disconnect this device" />
         {!onlyAdmin && (
@@ -164,7 +170,7 @@ function Membership({ connection, api }: { connection: Connection; api: TeamAdmi
             keep="Stay"
             warning={
               shared
-                ? "Your own tasks sync with this server too, and will no longer: they stay on this device, until you connect to a server of your own in Settings → Sync."
+                ? "Your own tasks sync with this server too, and will no longer. They stay on this device; you can connect to a server of your own in Settings → Sync."
                 : undefined
             }
             onConfirm={() => run("leave", () => api.leaveTeam())}

@@ -115,7 +115,7 @@ ensure_guests() {
 
 token_of() {
   local file="$DIR/tokens/$(lower "$1")"
-  [[ -s "$file" ]] || { echo "no token for $1: run '$0 server' first" >&2; exit 1; }
+  [[ -s "$file" ]] || { echo "no token for $1: run '$0 server' and '$0 own' first" >&2; exit 1; }
   cat "$file"
 }
 
