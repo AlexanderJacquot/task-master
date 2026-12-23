@@ -4,6 +4,21 @@ Running log for task-master. Read at the start of every session; update at the e
 
 ## Current milestone
 
+**Android widgets: previews in the picker, settings in the app** (2026-12-23, branch
+`feat/android-widget-previews`, off `main` at `8890c89`; task `01a2a2a0-1818`). Android only, no
+core change.
+- **Previews**: the picker showed only the app's icon, since no widget declared a preview. Each
+  has one now with sample data: a layout (Android 12 on, follows light and dark) and a picture
+  of it (Android 10 and 11). How to redo them: docs/android.md.
+- **Settings → Widgets** lists the placed Calendar and Tasks widgets with what they show; a tap
+  opens the same screen as the launcher's pencil (`Widgets.placed`).
+- Checked: clippy, `cargo test --workspace`, Biome, `pnpm test`, Android build and unit tests.
+  Tried on the emulator (API 36): the picker in light and dark; the calendar changed from
+  Settings and from the pencil, each seen by the other.
+- Not tried: Android 10 and 11 (the pictures), other launchers, Settings with no widget placed,
+  a real phone.
+- There is no week view: Day, 3 days and Month are the choices on both phones.
+
 **Release 0.43.0** (2026-12-23, on `main`, tag `v0.43.0`; notes `docs/releases/0.43.0.md`):
 PRs #35 to #44 merged. **Schema 32** (`0031_member_role.sql`, then `0032_milestones.sql`): update
 the sync server together with the desktops and phones; everyone already on a team becomes an admin.

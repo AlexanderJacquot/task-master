@@ -84,6 +84,27 @@ object Widgets {
         span: CalendarSpan,
     ) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit { putString("span.$widgetId", span.key) }
 
+    /** A widget on the home screen with something to choose, and the screen that changes it. */
+    data class Placed(
+        val id: Int,
+        val title: String,
+        val shows: String,
+        val setup: Class<*>,
+    )
+
+    /** The Calendar and Tasks widgets placed now, for the app's settings (Today has no choice). */
+    fun placed(context: Context): List<Placed> {
+        val manager = AppWidgetManager.getInstance(context)
+
+        fun ids(kind: Class<*>) = manager.getAppWidgetIds(ComponentName(context, kind)).toList()
+        return ids(CalendarWidget::class.java).map {
+            Placed(it, "Calendar", span(context, it).title, CalendarWidgetSetup::class.java)
+        } +
+            ids(ListWidget::class.java).map {
+                Placed(it, "Tasks", list(context, it)?.second ?: "No list picked yet", ListWidgetSetup::class.java)
+            }
+    }
+
     fun forget(
         context: Context,
         widgetIds: IntArray,

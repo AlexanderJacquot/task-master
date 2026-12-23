@@ -1,0 +1,84 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The Calendar widget as the picker shows it: its Day view, with today's date.
+     Sample data: the widget picker draws it before the widget is placed (previewLayout,
+     Android 12 on; drawable-xxhdpi/widget_preview_calendar.png is a picture of it
+     for older ones). The rows are
+     written out, since those of widget_calendar are filled in by the code. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/widget_background"
+    android:orientation="vertical"
+    android:paddingStart="12dp"
+    android:paddingTop="8dp"
+    android:paddingEnd="12dp"
+    android:paddingBottom="8dp">
+
+    <TextClock
+        style="@style/WidgetPreview.Header"
+        android:layout_width="match_parent"
+        android:layout_height="26dp"
+        android:format12Hour="EEE d MMM"
+        android:format24Hour="EEE d MMM"
+        android:paddingStart="4dp" />
+
+    <LinearLayout style="@style/WidgetPreview.Row">
+
+        <ImageView
+            style="@style/WidgetPreview.Mark"
+            android:src="@drawable/widget_bar"
+            android:tint="@color/widget_accent" />
+
+        <TextView
+            style="@style/WidgetPreview.Time"
+            android:text="9:30" />
+
+        <TextView
+            style="@style/WidgetPreview.RowTitle"
+            android:text="Team meeting" />
+    </LinearLayout>
+
+    <LinearLayout style="@style/WidgetPreview.Row">
+
+        <ImageView
+            style="@style/WidgetPreview.Mark"
+            android:src="@drawable/widget_bar"
+            android:tint="@color/widget_accent" />
+
+        <TextView
+            style="@style/WidgetPreview.Time"
+            android:text="11:00" />
+
+        <TextView
+            style="@style/WidgetPreview.RowTitle"
+            android:text="Write the report" />
+    </LinearLayout>
+
+    <LinearLayout style="@style/WidgetPreview.Row">
+
+        <ImageView
+            style="@style/WidgetPreview.Mark"
+            android:src="@drawable/widget_ring"
+            android:tint="@color/widget_accent" />
+
+        <TextView
+            style="@style/WidgetPreview.RowTitle"
+            android:text="Call the bank" />
+    </LinearLayout>
+
+    <LinearLayout style="@style/WidgetPreview.Row">
+
+        <ImageView
+            style="@style/WidgetPreview.Mark"
+            android:src="@drawable/widget_flag"
+            android:tint="@color/widget_due" />
+
+        <TextView
+            style="@style/WidgetPreview.Time"
+            android:text="Due" />
+
+        <TextView
+            style="@style/WidgetPreview.RowTitle"
+            android:text="Send the invoice" />
+    </LinearLayout>
+</LinearLayout>
