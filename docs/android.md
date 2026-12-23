@@ -100,8 +100,8 @@ has no APK: Android numbers versions with digits only.
 
 - **Background sync:** `SyncJob` (JobScheduler), about every 15 minutes with a network.
   Run it now with `adb shell cmd jobscheduler run -f space.solarnexus.taskmaster.debug 1`.
-- **Widgets:** Today, Tasks (a list picked when it is placed) and Calendar, in
-  `Widgets.kt`. Hold the home screen, Widgets, Task Master. `adb shell dumpsys appwidget`
+- **Widgets:** Today and Tasks (a list picked when it is placed) in `Widgets.kt`, Calendar
+  (a day, three days or the month, picked when it is placed) in `CalendarWidgets.kt`. Hold the home screen, Widgets, Task Master. `adb shell dumpsys appwidget`
   lists the placed ones.
 - **Launcher shortcuts:** New task (`taskmaster://capture`) and Today; hold the app's icon.
 - **Share:** text, a link or up to 5 images from another app's share sheet.

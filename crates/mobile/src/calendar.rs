@@ -2,7 +2,7 @@
 //! in the app, read-only, beside the time blocks.
 //!
 //! Events are not ops: whoever runs the calendar sync keeps them (ADR 014). When that is
-//! the server, the phone fetches the coming days from `/calendar/events` after a sync
+//! the server, the phone fetches the weeks around today from `/calendar/events` after a sync
 //! round (at most every few minutes) or when asked, and keeps them in `calendar.json`, so
 //! the day plan reads them offline and never waits on the network. When a desktop runs
 //! the calendar sync (classic Outlook always does), its events stay on that desktop and
@@ -21,10 +21,10 @@ use crate::{AppError, AppResult, Core, Day, Inner, lock};
 const CALENDAR_CACHE: &str = "calendar.json";
 /// A round refreshes the events when they are older than this.
 const REFRESH_AFTER_MS: i64 = 5 * 60_000;
-/// The days fetched around today: a little before (time zones, yesterday's plan) and two
-/// weeks ahead.
-const DAYS_BEFORE: i64 = 2;
-const DAYS_AFTER: i64 = 15;
+/// The days fetched around today: whole weeks around any month today falls in (the Calendar
+/// widget's month), with a day to spare for time zones.
+const DAYS_BEFORE: i64 = 38;
+const DAYS_AFTER: i64 = 45;
 
 /// Where the calendar's events come from, as far as the phone can tell.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
@@ -127,15 +127,15 @@ fn window(now: Timestamp) -> EventRange {
     }
 }
 
-/// Whether an event shows on the local day starting at `start` (Unix ms) dated `date`.
-fn on_day(event: &CalendarEvent, start: Timestamp, date: &str) -> bool {
+/// Whether an event shows on the local day from `start` to `end` (Unix ms) dated `date`.
+fn on_day(event: &CalendarEvent, start: Timestamp, end: Timestamp, date: &str) -> bool {
     match (
         event.start_at,
         event.end_at,
         &event.start_date,
         &event.end_date,
     ) {
-        (Some(from), Some(to), _, _) => from < start + DAY_MS && to > start,
+        (Some(from), Some(to), _, _) => from < end && to > start,
         (_, _, Some(first), Some(after)) => first.as_str() <= date && date < after.as_str(),
         _ => false,
     }
@@ -192,6 +192,67 @@ impl Inner {
         }
     }
 
+    /// The events on the day dated `date`, from `start` to `end` (Unix ms), all-day ones
+    /// first, then by start.
+    pub(crate) fn events_between(
+        &self,
+        date: &str,
+        start: Timestamp,
+        end: Timestamp,
+    ) -> Vec<EventItem> {
+        let cache = self.calendar();
+        let name = |id: &str| {
+            cache
+                .sources
+                .iter()
+                .find(|s| s.id == id)
+                .map(|s| s.name.clone())
+                .unwrap_or_default()
+        };
+        let mut events: Vec<EventItem> = cache
+            .events
+            .iter()
+            .filter(|e| on_day(e, start, end, date))
+            .map(|e| EventItem {
+                id: e.id.clone(),
+                calendar_id: e.calendar_id.clone(),
+                calendar_name: name(&e.calendar_id),
+                title: e.title.clone(),
+                start_at: e.start_at,
+                end_at: e.end_at,
+                start_date: e.start_date.clone(),
+                end_date: e.end_date.clone(),
+                location: e.location.clone(),
+                link: e.link.clone(),
+                color: e.color.clone(),
+            })
+            .collect();
+        events.sort_by(|a, b| {
+            (a.start_at.is_some(), a.start_at, &a.title).cmp(&(
+                b.start_at.is_some(),
+                b.start_at,
+                &b.title,
+            ))
+        });
+        events
+    }
+
+    /// Reads the events another process of the app fetched since (the iPhone's widgets run
+    /// in their own). A file that cannot be read (the phone is locked) changes nothing.
+    pub(crate) fn reload_calendar(&self) {
+        // Held while reading: a fetch writes the file and the copy under the same lock.
+        let mut cache = self.calendar();
+        match std::fs::read(self.dir.join(CALENDAR_CACHE)) {
+            Ok(bytes) => {
+                if let Ok(saved) = serde_json::from_slice(&bytes) {
+                    *cache = saved;
+                }
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => *cache = CalendarCache::default(),
+            Err(_) => {}
+        }
+    }
+
     /// Forgets the server's events (the phone left the server).
     pub(crate) fn forget_calendar(&self) {
         *self.calendar() = CalendarCache::default();
@@ -236,41 +297,7 @@ impl Core {
             });
         }
         let start = local_midnight(&date, &day)?;
-        let cache = self.inner.calendar();
-        let name = |id: &str| {
-            cache
-                .sources
-                .iter()
-                .find(|s| s.id == id)
-                .map(|s| s.name.clone())
-                .unwrap_or_default()
-        };
-        let mut events: Vec<EventItem> = cache
-            .events
-            .iter()
-            .filter(|e| on_day(e, start, &date))
-            .map(|e| EventItem {
-                id: e.id.clone(),
-                calendar_id: e.calendar_id.clone(),
-                calendar_name: name(&e.calendar_id),
-                title: e.title.clone(),
-                start_at: e.start_at,
-                end_at: e.end_at,
-                start_date: e.start_date.clone(),
-                end_date: e.end_date.clone(),
-                location: e.location.clone(),
-                link: e.link.clone(),
-                color: e.color.clone(),
-            })
-            .collect();
-        events.sort_by(|a, b| {
-            (a.start_at.is_some(), a.start_at, &a.title).cmp(&(
-                b.start_at.is_some(),
-                b.start_at,
-                &b.title,
-            ))
-        });
-        Ok(events)
+        Ok(self.inner.events_between(&date, start, start + DAY_MS))
     }
 
     /// Where the events come from and when they were fetched.
@@ -305,12 +332,15 @@ mod tests {
     }
 
     #[test]
-    fn the_window_covers_the_coming_two_weeks() {
+    fn the_window_covers_whole_weeks_around_the_month() {
         let now = 20_777 * DAY_MS + 3_600_000;
         let range = window(now);
-        assert_eq!(range.from_date, "2026-11-18");
-        assert_eq!(range.to_date, "2026-12-05");
-        assert_eq!(range.from, 20_775 * DAY_MS);
+        assert_eq!(range.from_date, "2026-10-13");
+        assert_eq!(range.to_date, "2027-01-04");
+        assert_eq!(range.from, 20_739 * DAY_MS);
+        // The longest reach of a month of whole weeks: a 31-day month after or before six
+        // days of its neighbour.
+        const { assert!(DAYS_BEFORE > 30 + 6 && DAYS_AFTER > 30 + 6 + 1) };
     }
 
     #[test]
@@ -342,15 +372,15 @@ mod tests {
             None,
             None,
         );
-        assert!(on_day(&late, start, "2026-11-20"));
-        assert!(!on_day(&late, start - DAY_MS, "2026-11-19"));
+        assert!(on_day(&late, start, start + DAY_MS, "2026-11-20"));
+        assert!(!on_day(&late, start - DAY_MS, start, "2026-11-19"));
         // Ends exactly at midnight: not on the next day.
         let evening = event(Some(start - 3_600_000), Some(start), None, None);
-        assert!(!on_day(&evening, start, "2026-11-20"));
+        assert!(!on_day(&evening, start, start + DAY_MS, "2026-11-20"));
         let trip = event(None, None, Some("2026-11-19"), Some("2026-11-21"));
-        assert!(on_day(&trip, start, "2026-11-20"));
+        assert!(on_day(&trip, start, start + DAY_MS, "2026-11-20"));
         assert!(
-            !on_day(&trip, start + DAY_MS, "2026-11-21"),
+            !on_day(&trip, start + DAY_MS, start + 2 * DAY_MS, "2026-11-21"),
             "end_date is exclusive"
         );
     }

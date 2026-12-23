@@ -58,7 +58,8 @@ enum class SearchOrder(val label: String) {
 }
 
 /**
- * What the person set on this phone only (not synced): the dock and the search options.
+ * What the person set on this phone only (not synced): the dock, the search options and
+ * whether lists show completed tasks.
  * Changes are published, so the screens follow them at once.
  */
 class Prefs(private val store: SharedPreferences) {
@@ -73,6 +74,11 @@ class Prefs(private val store: SharedPreferences) {
 
     private val _hideClosed = MutableStateFlow(store.getBoolean(HIDE_CLOSED, false))
     val hideClosed: StateFlow<Boolean> = _hideClosed.asStateFlow()
+
+    private val _showClosed = MutableStateFlow(store.getBoolean(SHOW_CLOSED, false))
+
+    /** Whether a project's (or tag's, or any scope's) list shows completed tasks: not until asked. */
+    val showClosed: StateFlow<Boolean> = _showClosed.asStateFlow()
 
     val isStandard: Boolean get() = _dock.value == STANDARD
     val isFull: Boolean get() = _dock.value.size >= MAX_ITEMS
@@ -109,6 +115,11 @@ class Prefs(private val store: SharedPreferences) {
         store.edit().putBoolean(HIDE_CLOSED, hide).apply()
     }
 
+    fun setShowClosed(show: Boolean) {
+        _showClosed.value = show
+        store.edit().putBoolean(SHOW_CLOSED, show).apply()
+    }
+
     private fun read(): List<DockItem> =
         store.getString(DOCK, null)?.split(',')?.mapNotNull { DockItem.parse(it.trim()) } ?: STANDARD
 
@@ -127,6 +138,7 @@ class Prefs(private val store: SharedPreferences) {
         private const val DOCK = "dock.items"
         private const val ORDER = "search.order"
         private const val HIDE_CLOSED = "search.hideClosed"
+        private const val SHOW_CLOSED = "list.showClosed"
 
         /** No duplicates, Browse in, at most [MAX_ITEMS]. */
         fun valid(items: List<DockItem>): List<DockItem> {

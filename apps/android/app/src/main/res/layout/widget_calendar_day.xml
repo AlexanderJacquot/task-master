@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The Calendar widget (CalendarWidgets.kt): the heading of a day. -->
+<TextView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/text"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:ellipsize="end"
+    android:singleLine="true"
+    android:textColor="@color/widget_ink"
+    android:textSize="12sp"
+    android:textStyle="bold"
+    android:paddingStart="2dp"
+    android:paddingTop="2dp"
+    android:paddingBottom="2dp" />

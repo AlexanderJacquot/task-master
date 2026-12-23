@@ -20,19 +20,23 @@ use taskmaster_core::{
 uniffi::setup_scaffolding!();
 
 mod account;
+mod agenda;
 mod browse;
 mod calendar;
+mod capture;
 mod edit;
 mod notes;
 mod plan;
 mod team;
 
 pub use account::{AttachmentFile, SignIn};
+pub use agenda::{AgendaDay, AgendaItem, AgendaKind, DaySpan};
 pub use browse::{
     ActivityItem, AttachmentItem, BoardColumn, Counts, EpicItem, EpicStage, FieldEdit, Navigation,
     ProjectItem, SavedView, StatusItem, TagItem, TaskDetail, TaskRef, ViewLayout,
 };
 pub use calendar::{CalendarAvailability, CalendarInfo, EventItem};
+pub use capture::{CaptureOrigin, CapturePlace};
 pub use edit::{NewTaskInput, Placement, TaskEdit, UndoState};
 pub use notes::{
     NewNoteInput, NewProjectInput, NoteDetail, NoteEdit, NoteFolderItem, NoteItem, NoteLink,
@@ -178,6 +182,30 @@ fn spec_for(scope: Scope, snapshot: &Snapshot) -> AppResult<ViewSpec> {
     })
 }
 
+/// The rows of a view, ready to draw.
+fn list_rows(data: &Data, spec: &ViewSpec, day: &Day) -> Vec<ListRow> {
+    taskmaster_core::views::list_rows(data, spec, &view_options(day, data))
+        .into_iter()
+        .map(|row| match row {
+            ViewRow::Group { group, count, .. } => ListRow::Group {
+                key: group.key,
+                label: group.label,
+                color: group.color,
+                count,
+            },
+            ViewRow::Task {
+                task,
+                depth,
+                child_count,
+                child_done,
+                ..
+            } => ListRow::Task {
+                task: task_row(&task, depth, child_count, child_done, data, &day.today),
+            },
+        })
+        .collect()
+}
+
 fn view_options(day: &Day, data: &Data) -> ViewOptions {
     ViewOptions {
         today: day.today.clone(),
@@ -287,6 +315,14 @@ pub enum ListRow {
     Task {
         task: TaskRow,
     },
+}
+
+/// A list without its completed tasks.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct OpenList {
+    pub rows: Vec<ListRow>,
+    /// The done and cancelled tasks left out.
+    pub closed: u32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
@@ -687,30 +723,65 @@ impl Core {
     /// The rows of a list: grouped and ordered as the scope says (by status in the default
     /// order unless a saved view says otherwise), subtasks under their parent.
     pub fn list(&self, scope: Scope, day: Day) -> AppResult<Vec<ListRow>> {
-        let snapshot = self.inner.data()?;
-        let spec = spec_for(scope, &snapshot)?;
-        let rows =
-            taskmaster_core::views::list_rows(&snapshot, &spec, &view_options(&day, &snapshot));
-        Ok(rows
-            .into_iter()
-            .map(|row| match row {
-                ViewRow::Group { group, count, .. } => ListRow::Group {
-                    key: group.key,
-                    label: group.label,
-                    color: group.color,
-                    count,
-                },
-                ViewRow::Task {
-                    task,
-                    depth,
-                    child_count,
-                    child_done,
-                    ..
-                } => ListRow::Task {
-                    task: task_row(&task, depth, child_count, child_done, &snapshot, &day.today),
-                },
+        let data = self.inner.data()?;
+        let spec = spec_for(scope, &data)?;
+        Ok(list_rows(&data, &spec, &day))
+    }
+
+    /// [`Core::list`] without the done and cancelled tasks, and how many that leaves out.
+    /// An open subtask of a completed task takes its place in the list. A saved view of
+    /// completed statuses only keeps showing them: that is what it was saved for.
+    pub fn list_open(&self, scope: Scope, day: Day) -> AppResult<OpenList> {
+        let data = self.inner.data()?;
+        let mut spec = spec_for(scope, &data)?;
+        let all = list_rows(&data, &spec, &day);
+        let closed = all
+            .iter()
+            .filter(|row| match row {
+                ListRow::Task { task } => matches!(task.stage, Stage::Done | Stage::Cancelled),
+                ListRow::Group { .. } => false,
             })
-            .collect())
+            .count();
+        if closed == 0 {
+            return Ok(OpenList {
+                rows: all,
+                closed: 0,
+            });
+        }
+        let ended = |id: &str| {
+            data.statuses
+                .iter()
+                .find(|st| st.id == id)
+                .is_some_and(|st| {
+                    matches!(
+                        st.category,
+                        StatusCategory::Done | StatusCategory::Cancelled
+                    )
+                })
+        };
+        let wanted = &mut spec.filter.status_ids;
+        if wanted.is_empty() {
+            // From the tasks, so one whose status is gone (shown as to do) stays listed.
+            let in_use: std::collections::BTreeSet<_> =
+                data.tasks.iter().map(|t| t.status_id.clone()).collect();
+            wanted.extend(in_use);
+        } else if wanted.iter().all(|id| ended(id)) {
+            return Ok(OpenList {
+                rows: all,
+                closed: 0,
+            });
+        }
+        wanted.retain(|id| !ended(id));
+        // An empty filter would let everything through.
+        let rows = if wanted.is_empty() {
+            Vec::new()
+        } else {
+            list_rows(&data, &spec, &day)
+        };
+        Ok(OpenList {
+            rows,
+            closed: closed as u32,
+        })
     }
 
     // -----------------------------------------------------------------------------------
@@ -760,11 +831,39 @@ impl Core {
                 message: "type what needs doing".into(),
             });
         }
+        let (picked, picked_epic) = if parsed.project.is_none() && parsed.epic.is_none() {
+            (project_id, epic_id)
+        } else {
+            (None, None)
+        };
+        // A team task takes team tags only: the names are looked up there instead.
+        let team_tags: Option<Vec<_>> = {
+            let data = self.inner.data()?;
+            [&picked_epic, &picked]
+                .into_iter()
+                .flatten()
+                .next()
+                .is_some_and(|id| data.is_team(id))
+                .then(|| {
+                    data.tags
+                        .iter()
+                        .filter(|t| data.is_team(&t.id))
+                        .map(|t| (t.id.clone(), t.name.clone()))
+                        .collect()
+                })
+        };
         // A tag nobody has yet is created with the task, in the same batch (one undo).
         let mut commands = Vec::new();
         let mut tag_ids = Vec::new();
         for tag in parsed.tags {
-            let id = tag.id.unwrap_or_else(|| {
+            let known = match &team_tags {
+                Some(tags) => tags
+                    .iter()
+                    .find(|(_, name)| name.eq_ignore_ascii_case(&tag.name))
+                    .map(|(id, _)| id.clone()),
+                None => tag.id,
+            };
+            let id = known.unwrap_or_else(|| {
                 let id = taskmaster_core::new_id();
                 commands.push(Command::CreateTag {
                     tag: NewTag {
@@ -777,11 +876,6 @@ impl Core {
             });
             tag_ids.push(id);
         }
-        let (picked, picked_epic) = if parsed.project.is_none() && parsed.epic.is_none() {
-            (project_id, epic_id)
-        } else {
-            (None, None)
-        };
         let id = taskmaster_core::new_id();
         commands.push(Command::CreateTask {
             task: NewTask {

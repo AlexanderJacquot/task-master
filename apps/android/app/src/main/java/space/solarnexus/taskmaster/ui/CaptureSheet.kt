@@ -54,19 +54,19 @@ import kotlinx.coroutines.withContext
 import space.solarnexus.taskmaster.Attachments
 import space.solarnexus.taskmaster.Session
 import space.solarnexus.taskmaster.describe
+import uniffi.taskmaster_mobile.CapturePlace
 
 /**
  * Quick capture: one line read by the desktop's parser as it is typed (`Call Ana ^friday
- * !high #calls @Clients`), with what it understood shown below. As on the iPhone: pick a
- * project and an epic (kept for the next one), today, a photo, and "More fields" to add it
- * and open its page.
+ * !high #calls @Clients`), with what it understood shown below. As on the iPhone: it starts
+ * in the project it was opened from ([place]); pick another project and an epic, today, a
+ * photo, and "More fields" to add it and open its page.
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun CaptureSheet(
     initial: String,
-    forToday: Boolean,
-    project: String? = null,
+    place: CapturePlace,
     onDismiss: () -> Unit,
 ) {
     val actions = LocalActions.current
@@ -75,9 +75,9 @@ fun CaptureSheet(
     val sheet = rememberBottomSheetState(SheetValue.Hidden, setOf(SheetValue.Hidden, SheetValue.Expanded))
     val scope = rememberCoroutineScope()
     var text by remember { mutableStateOf(initial) }
-    var today by remember { mutableStateOf(forToday) }
-    var projectId by remember { mutableStateOf(project) }
-    var epicId by remember { mutableStateOf<String?>(null) }
+    var today by remember { mutableStateOf(place.today) }
+    var projectId by remember { mutableStateOf(place.projectId) }
+    var epicId by remember { mutableStateOf(place.epicId) }
     var photo by remember { mutableStateOf<Uri?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var pickProject by remember { mutableStateOf(false) }
@@ -85,10 +85,14 @@ fun CaptureSheet(
     val focus = remember { FocusRequester() }
     val preview by rememberRead(text) { previewCapture(text, Session.day()) }
     val nav by rememberRead { navigation(Session.day()) }
-    val projects = nav?.getOrNull()?.projects.orEmpty().filter { !it.team }
+    // The personal projects, and the team project it was opened from.
+    val projects = nav?.getOrNull()?.projects.orEmpty().filter { !it.team || it.id == place.projectId }
+    val looseEpics = nav?.getOrNull()?.looseEpics.orEmpty()
     val picked = projects.firstOrNull { it.id == projectId }
+    // A task lives in one space: a team project (or loose epic) offers the team's epics.
+    val team = picked?.team ?: looseEpics.firstOrNull { it.id == epicId }?.team ?: false
     val epics =
-        (picked?.epics ?: projects.flatMap { it.epics }) + nav?.getOrNull()?.looseEpics.orEmpty()
+        (picked?.epics ?: projects.filter { it.team == team }.flatMap { it.epics }) + looseEpics.filter { it.team == team }
     val pickedEpic = epics.firstOrNull { it.id == epicId }
     val c = Theme.colors
     val p = preview?.getOrNull()
@@ -233,8 +237,13 @@ fun CaptureSheet(
                 onDismiss()
                 actions.go("newproject")
             } else {
+                // An epic of another project, or of the other space, does not follow.
+                val next = projects.firstOrNull { it.id == id }
+                val home = projects.firstOrNull { pr -> pr.epics.any { it.id == epicId } }
+                val elsewhere = home != null && home.id != id
+                val otherSpace = next != null && pickedEpic != null && pickedEpic.team != next.team
+                if (elsewhere || otherSpace) epicId = null
                 projectId = id
-                if (pickedEpic != null && picked?.epics?.none { it.id == epicId } != false) epicId = null
             }
         }
     }

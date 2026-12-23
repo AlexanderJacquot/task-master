@@ -107,6 +107,30 @@ describe("Scribe", () => {
     expect(await screen.findByText("In progress")).toBeTruthy();
   });
 
+  it("starts a meeting about the project the list is filtered to", async () => {
+    await renderApp("/scribe", { projects: [client], meetings: [meeting({ title: "Kick-off" })] });
+    await pickOption("Project", "Client");
+    fireEvent.click(screen.getByRole("button", { name: /Start meeting/ }));
+    await waitFor(() => expect(fake.executed).toHaveLength(1));
+    expect(fake.executed[0]?.[0]).toMatchObject({ meeting: { project_id: client.id } });
+  });
+
+  it("adds a new task to the project of the meeting on screen", async () => {
+    const m = meeting({ title: "Kick-off", project_id: client.id });
+    await renderApp(`/meeting/${m.id}`, { projects: [client], meetings: [m] });
+    await screen.findByLabelText("Add a participant");
+    fireEvent.keyDown(window, { key: "n", code: "KeyN", ctrlKey: true });
+    const dialog = await screen.findByRole("dialog", { name: "New task in Client" });
+    const line = within(dialog).getByLabelText("New task");
+    fireEvent.change(line, { target: { value: "Send the quote" } });
+    fireEvent.keyDown(line, { key: "Enter" });
+    await waitFor(() => expect(fake.executed).toHaveLength(1));
+    expect(fake.executed[0]?.[0]).toMatchObject({
+      type: "create_task",
+      task: { title: "Send the quote", project_id: client.id },
+    });
+  });
+
   it("edits participants with suggestions from earlier meetings", async () => {
     const earlier = meeting({ participants: ["Ada Lovelace", "Grace Hopper"], started_at: 1 });
     const current = meeting({ title: "Planning", participants: [] });

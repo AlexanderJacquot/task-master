@@ -6,10 +6,11 @@ import { Kbd } from "../../components/ui";
 import { withDefaultProject } from "../../lib/capturePrefs";
 import { isoDate } from "../../lib/dates";
 import { FIXED_SHORTCUTS, SHORTCUT_DEFS, useKeymap } from "../../lib/keymap";
+import { defaultsForPath, withEpicHome } from "../../lib/newTaskPlace";
 import { RegionZoomContext } from "../../lib/zoom";
 import type { AppSearch } from "../../router";
 import type { NewTaskInput } from "../../store/actions";
-import { useStoreState } from "../../store/context";
+import { useStoreState, useTaskStore } from "../../store/context";
 import { NewBoardHost } from "../boards/NewBoardHost";
 import { CaptureBox } from "../capture/CaptureBox";
 import { AssetLab } from "../ornaments/AssetLab";
@@ -30,16 +31,6 @@ import { useSwipeNavigation } from "./useSwipeNavigation";
 import { useUiZoom } from "./useUiZoom";
 
 type Defaults = Omit<NewTaskInput, "title">;
-
-/** What a task created from the New task dialog gets, from the page it was opened on. */
-export function defaultsForPath(pathname: string, today: string): Defaults {
-  const [, kind, id] = pathname.split("/");
-  if (kind === "project" && id) return { project_id: id };
-  if (kind === "epic" && id) return { epic_id: id };
-  if (kind === "tag" && id) return { tag_ids: [id] };
-  if (kind === "today") return { today_on: today };
-  return {};
-}
 
 const COLLAPSED_KEY = "task-master.sidebar-collapsed";
 
@@ -66,7 +57,7 @@ export function Layout() {
   const order = useProjectOrder();
   const [palette, setPalette] = useState(false);
   const [help, setHelp] = useState(false);
-  const projects = useStoreState((s) => s.projects);
+  const store = useTaskStore();
   const [newTask, setNewTask] = useState<Defaults | null>(null);
   const [collapsedPref, setCollapsedPref] = useState(loadCollapsed);
   const [expandOnTaskPage, setExpandOnTaskPage] = useState(false);
@@ -89,15 +80,12 @@ export function Layout() {
   };
 
   const openNewTask = useCallback(
-    (defaults?: Defaults) =>
-      setNewTask(
-        withDefaultProject(
-          defaults ?? defaultsForPath(pathname, isoDate()),
-          projects,
-          pathname === "/inbox",
-        ),
-      ),
-    [pathname, projects],
+    (defaults?: Defaults) => {
+      const s = store.getState();
+      const place = defaults ?? defaultsForPath(pathname, isoDate(), s);
+      setNewTask(withDefaultProject(withEpicHome(place, s), s.projects, pathname === "/inbox"));
+    },
+    [pathname, store],
   );
   const shell: ShellActions = useMemo(
     () => ({

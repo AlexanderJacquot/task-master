@@ -75,7 +75,17 @@
             </intent-filter>
         </activity>
 
-        <!-- The home-screen widgets (Widgets.kt). -->
+        <!-- Picks what a Calendar widget shows: a day, three days or the month. -->
+        <activity
+            android:name=".CalendarWidgetSetup"
+            android:exported="true"
+            android:label="Calendar widget">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_CONFIGURE" />
+            </intent-filter>
+        </activity>
+
+        <!-- The home-screen widgets (Widgets.kt, CalendarWidgets.kt). -->
         <receiver
             android:name=".TodayWidget"
             android:exported="true"

@@ -3,6 +3,7 @@
 
 import { LozengeIcon as Diamond } from "../../components/TaskIcons";
 import { epicsForProject } from "../../lib/epics";
+import { epicBesideTyped } from "../../lib/newTaskPlace";
 import type { Capture, Project } from "../../lib/types";
 import { createProject, type NewTaskInput } from "../../store/actions";
 import { useStoreState, useTaskStore } from "../../store/context";
@@ -90,7 +91,7 @@ export function CapturePickers({
     ? typedEpic.id
     : pick.epic !== undefined
       ? (pick.epic?.id ?? null)
-      : (defaults?.epic_id ?? null);
+      : epicBesideTyped(defaults, typedProject, { epics });
   const epic = epicId ? epics[epicId] : undefined;
   const epicName = typedEpic?.name ?? pick.epic?.name ?? epic?.name;
 

@@ -17,6 +17,7 @@ import { Button, cx, FOCUS, InlineInput, Select } from "../../components/ui";
 import { buildBoard, type Lane, laneFields } from "../../lib/board";
 import { loadOpenInPanel, withDefaultProject } from "../../lib/capturePrefs";
 import { isoDate } from "../../lib/dates";
+import { defaultsForView, withEpicHome } from "../../lib/newTaskPlace";
 import {
   type ClickMods,
   clickSelect,
@@ -38,7 +39,6 @@ import {
   createTask,
   createView,
   deleteView,
-  type NewTaskInput,
   toggleDone,
   updateTask,
   updateView,
@@ -137,22 +137,6 @@ const SORTS: Array<{ value: SortBy; label: string }> = [
   { value: "title", label: "Title (A–Z)" },
   { value: "updated", label: "Recently updated" },
 ];
-
-/** What a task captured in this scope gets, so it shows up where it was typed. */
-function captureDefaults(scope: ViewScope, today: string): Omit<NewTaskInput, "title"> {
-  switch (scope.kind) {
-    case "project":
-      return { project_id: scope.id };
-    case "epic":
-      return { epic_id: scope.id };
-    case "tag":
-      return { tag_ids: [scope.id] };
-    case "today":
-      return { today_on: today };
-    default:
-      return {};
-  }
-}
 
 /** A built-in view (Inbox, Today, a project...): display choices are kept per machine. */
 export function ViewPage({
@@ -454,19 +438,23 @@ function ViewBody({
   /** The "+" by a swimlane's name: the view's capture defaults, then the lane's field. */
   const addToLane = useCallback(
     (lane: Lane, title: string) => {
-      const input: Omit<NewTaskInput, "title"> = {
-        ...captureDefaults(stableScope, today),
-        ...laneFields(lane),
-      };
       // An epic lane outside a project: the task goes to the epic's home project.
-      const home = input.epic_id ? epics[input.epic_id]?.project_id : null;
-      if (input.project_id === undefined && home) input.project_id = home;
+      const input = withEpicHome(
+        {
+          ...defaultsForView({ scope: stableScope, filter: display.filter }, today, {
+            projects,
+            epics,
+          }),
+          ...laneFields(lane),
+        },
+        { projects, epics },
+      );
       void createTask(store, {
         ...withDefaultProject(input, projects, stableScope.kind === "inbox"),
         title,
       });
     },
-    [store, stableScope, today, epics, projects],
+    [store, stableScope, display.filter, today, epics, projects],
   );
   const taskCount = boardModel
     ? boardModel.columns.reduce((n, c) => n + c.count, 0)
@@ -838,7 +826,7 @@ function ViewBody({
                 id={NEW_TASK_INPUT_ID}
                 className="min-w-0"
                 defaults={withDefaultProject(
-                  captureDefaults(scope, today),
+                  defaultsForView({ scope, filter: display.filter }, today, { projects, epics }),
                   projects,
                   scope.kind === "inbox",
                 )}

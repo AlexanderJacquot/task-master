@@ -157,3 +157,26 @@ struct TaskListConfiguration: WidgetConfigurationIntent {
 
     init(list: ListEntity) { self.list = list }
 }
+
+/// What the Calendar widget shows. The raw values are `CalendarSpan`'s.
+enum CalendarSpanOption: String, AppEnum {
+    case day
+    case threeDays = "three_days"
+    case month
+
+    static let typeDisplayRepresentation: TypeDisplayRepresentation = "Calendar view"
+    static let caseDisplayRepresentations: [CalendarSpanOption: DisplayRepresentation] = [
+        .day: "Day", .threeDays: "3 days", .month: "Month",
+    ]
+
+    var span: CalendarSpan { CalendarSpan(rawValue: rawValue) ?? .day }
+}
+
+/// The Calendar widget's settings: how much of the calendar it shows.
+struct CalendarConfiguration: WidgetConfigurationIntent {
+    static let title: LocalizedStringResource = "Calendar"
+    static let description = IntentDescription("A day, three days or the month.")
+
+    @Parameter(title: "Show", default: .day)
+    var view: CalendarSpanOption
+}

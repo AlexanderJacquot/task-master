@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The Calendar widget (CalendarWidgets.kt): one thing of the day: its mark, its time, its title. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/row"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="horizontal"
+    android:gravity="center_vertical"
+    android:minHeight="26dp"
+    android:paddingStart="2dp">
+
+    <ImageView
+        android:id="@+id/mark"
+        android:layout_width="14dp"
+        android:layout_height="16dp"
+        android:contentDescription="@null"
+        android:scaleType="fitCenter"
+        android:src="@drawable/widget_bar" />
+
+    <TextView
+        android:id="@+id/time"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:ellipsize="end"
+        android:singleLine="true"
+        android:textColor="@color/widget_muted"
+        android:textSize="12sp"
+        android:paddingStart="6dp" />
+
+    <TextView
+        android:id="@+id/text"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:ellipsize="end"
+        android:singleLine="true"
+        android:textColor="@color/widget_ink"
+        android:textSize="14sp"
+        android:layout_weight="1"
+        android:paddingStart="6dp" />
+</LinearLayout>

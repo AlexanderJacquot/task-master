@@ -159,8 +159,18 @@ private fun layout(
  * it off. On today a line marks now.
  */
 @Composable
-fun PlanScreen() {
-    var dayText by rememberSaveable { mutableStateOf(Session.today().toString()) }
+fun PlanScreen(
+    /** A day to go to (a widget's link), until [shown] says it is there. */
+    date: String? = null,
+    shown: () -> Unit = {},
+) {
+    var dayText by rememberSaveable { mutableStateOf(date ?: Session.today().toString()) }
+    LaunchedEffect(date) {
+        if (date != null) {
+            dayText = date
+            shown()
+        }
+    }
     val day = LocalDate.parse(dayText)
     val isToday = day == Session.today()
     val c = Theme.colors

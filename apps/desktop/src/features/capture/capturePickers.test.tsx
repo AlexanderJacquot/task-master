@@ -164,6 +164,24 @@ describe("the project and epic pickers of quick capture", () => {
     expect(executed[0]?.[0]).toMatchObject({ task: { project_id: garden.id } });
   });
 
+  it("drop the page's epic when the line names another project", async () => {
+    const { executed } = await renderBox({ project_id: homelab.id, epic_id: "1" });
+    const input = screen.getByRole("textbox", { name: "New task" });
+    fireEvent.change(input, { target: { value: "Dig @Garden" } });
+    await screen.findByRole("button", { name: "Project: Garden" });
+    expect(pill(/^Epic: No epic/)).toBeTruthy();
+    fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() => expect(executed).toHaveLength(1));
+    expect(executed[0]?.[0]).toMatchObject({ task: { project_id: garden.id, epic_id: null } });
+  });
+
+  it("keep the page's epic when the line names its own project", async () => {
+    const { executed } = await renderBox({ project_id: homelab.id, epic_id: "1" });
+    await save("Wire it @Homelab");
+    await waitFor(() => expect(executed).toHaveLength(1));
+    expect(executed[0]?.[0]).toMatchObject({ task: { project_id: homelab.id, epic_id: "1" } });
+  });
+
   it("show and lock a project set by a marker", async () => {
     await renderBox();
     fireEvent.change(screen.getByRole("textbox", { name: "New task" }), {

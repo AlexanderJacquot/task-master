@@ -31,13 +31,16 @@ sealed interface Link {
     /** The identity provider sent the sign-in back. */
     data class SignedIn(val url: String) : Link
 
+    /** The plan of a day (`YYYY-MM-DD`): the Calendar widget's days. */
+    data class Day(val date: String) : Link
+
     /** A screen of the app: a dock item's key ("today", "inbox", "plan") or a route. */
     data class Place(val place: String) : Link
 
     companion object {
         /**
          * Reads a `taskmaster://` link, the same as the iPhone's: `task/<id>`, `inbox`,
-         * `today`, `day` (the plan), `list/<key>?title=` (a widget's list), `capture`
+         * `today`, `day` (the plan; `day?date=` that day's), `list/<key>?title=` (a widget's list), `capture`
          * (only opens the sheet: a link never adds a task by itself). The sign-in return
          * is `oidc/callback`.
          */
@@ -48,7 +51,10 @@ sealed interface Link {
                 "task" -> uri.pathSegments.firstOrNull()?.let(::Task)
                 "inbox" -> Place("inbox")
                 "today" -> Place("today")
-                "day" -> Place("plan")
+                "day" -> {
+                    val date = uri.getQueryParameter("date")
+                    if (date != null && runCatching { java.time.LocalDate.parse(date) }.isSuccess) Day(date) else Place("plan")
+                }
                 "capture" -> Capture("")
                 "list" -> {
                     val key = uri.pathSegments.firstOrNull() ?: return null

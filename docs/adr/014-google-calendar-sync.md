@@ -49,7 +49,8 @@ names nothing here are deleted. Events added by hand to the task-master calendar
 shown like other events.
 
 **Other calendars.** The shown ones (the primary one at first; checkboxes in Settings) are
-read each sync over a window from 14 days back to 180 days ahead (`singleEvents=true`, so
+read each sync over a window from 40 days back (14 until 0.42; a whole month
+view needs more) to 180 days ahead (`singleEvents=true`, so
 recurring events come expanded) and replace their cached copy. A window plus a full
 refresh avoids sync-token rules that conflict with time filters. The calendar view
 reads them with `calendar_events(range)` and draws them outlined in the calendar's color,

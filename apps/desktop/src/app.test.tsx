@@ -2,7 +2,6 @@
 import { createMemoryHistory, RouterProvider } from "@tanstack/react-router";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { defaultsForPath } from "./features/shell/Layout";
 import type { Api } from "./lib/api";
 import { isoDate } from "./lib/dates";
 import { reloadKeymap } from "./lib/keymap";
@@ -804,14 +803,6 @@ async function renderWith(path: string, projects: ReturnType<typeof project>[] =
 }
 
 describe("redesign", () => {
-  it("gives a new task the page's project, epic, tag or today", () => {
-    expect(defaultsForPath("/project/p1", "2026-11-05")).toEqual({ project_id: "p1" });
-    expect(defaultsForPath("/epic/e1", "2026-11-05")).toEqual({ epic_id: "e1" });
-    expect(defaultsForPath("/tag/t1", "2026-11-05")).toEqual({ tag_ids: ["t1"] });
-    expect(defaultsForPath("/today", "2026-11-05")).toEqual({ today_on: "2026-11-05" });
-    expect(defaultsForPath("/inbox", "2026-11-05")).toEqual({});
-  });
-
   it("opens a task as a full page from the panel and edits it there", async () => {
     const router = await renderWith(`/inbox?task=${existing.id}`);
     const panel = await screen.findByRole("complementary", { name: "Task details" });

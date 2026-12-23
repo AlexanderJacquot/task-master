@@ -14,7 +14,8 @@ struct RootView: View {
     @State private var spotlight: Spotlight
     @State private var tab: AppTab
     @State private var paths: [AppTab: [Route]] = [:]
-    @State private var composing = false
+    /// The composer, while it is open, and where it was opened.
+    @State private var composing: Composing?
     @State private var showingSync = false
     @State private var showingSettings = false
     private let router = Router.shared
@@ -50,12 +51,12 @@ struct RootView: View {
         }
         .environment(\.dock, actions)
         .tabViewBottomAccessory {
-            CaptureBar { composing = true }
+            CaptureBar { composing = Composing(place: capturePlace()) }
         }
         .tabBarMinimizeBehavior(.onScrollDown)
         .tint(Theme.accent)
-        .sheet(isPresented: $composing) {
-            CaptureView(session: session, forToday: tab == .item(.today))
+        .sheet(item: $composing) { composing in
+            CaptureView(session: session, place: composing.place)
         }
         .sheet(isPresented: $showingSync) {
             SyncView(sync: sync)
@@ -76,7 +77,7 @@ struct RootView: View {
             router.pending = nil
             showingSync = false
             showingSettings = false
-            composing = false
+            composing = nil
             switch link {
             case .task(let id):
                 paths[tab, default: []] = [.task(id: id)]
@@ -85,6 +86,9 @@ struct RootView: View {
             case .today:
                 open(.today, fresh: true)
             case .dayPlan:
+                open(.plan, fresh: true)
+            case .day(let date):
+                router.planDate = date
                 open(.plan, fresh: true)
             case .list(let key, let title):
                 // A widget's list; a key this version does not know opens nothing.
@@ -126,6 +130,14 @@ struct RootView: View {
             open: { open($0, fresh: false) })
     }
 
+    /// Where a task captured now goes: the project of what is open on this tab, front first.
+    private func capturePlace() -> CapturePlace {
+        var trail = (paths[tab] ?? []).reversed().map(\.captureOrigin)
+        if case .item(let item) = tab { trail.append(item.captureOrigin) }
+        return (try? session.core.capturePlace(trail: trail))
+            ?? CapturePlace(projectId: nil, epicId: nil, today: false)
+    }
+
     /// Goes to a screen: its tab when it is in the dock (at its root when `fresh`), or
     /// pushed on the current tab when it is not.
     private func open(_ item: DockItem, fresh: Bool) {
@@ -147,6 +159,12 @@ struct RootView: View {
         }
         .environment(\.push, PushAction(stack: which) { paths[which, default: []].append($0) })
     }
+}
+
+/// One opening of the composer.
+private struct Composing: Identifiable {
+    let id = UUID()
+    let place: CapturePlace
 }
 
 enum AppTab: Hashable {

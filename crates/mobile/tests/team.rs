@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use taskmaster_client::{Client, sync};
 use taskmaster_core::{AuthMode, Command, NewProject, NewTask, Store, Task, TaskChange};
 use taskmaster_mobile::{
-    Core, Day, JoinMode, ListRow, NewTaskInput, Scope, Stage, TaskEdit, TaskRow,
+    CaptureOrigin, Core, Day, JoinMode, ListRow, NewTaskInput, Scope, Stage, TaskEdit, TaskRow,
 };
 use taskmaster_server::auth::{Scope as TokenScope, Tokens};
 use taskmaster_server::config::Config;
@@ -287,6 +287,39 @@ fn a_member_phone_syncs_the_team_space_beside_its_own() {
             day(),
         )
         .unwrap();
+    // Captured from the team project's screen: the task is the team's, with the team's tag
+    // of that name even though she has one of her own.
+    app.create_tag("backend".into(), None).unwrap();
+    let place = app
+        .capture_place(vec![CaptureOrigin::List {
+            scope: Scope::Project {
+                id: project.id.clone(),
+            },
+        }])
+        .unwrap();
+    assert_eq!(place.project_id.as_deref(), Some(&*project.id));
+    let captured = app
+        .capture_to(
+            "Cache it #backend #perf".into(),
+            day(),
+            false,
+            place.project_id,
+            None,
+        )
+        .unwrap();
+    let captured = app.task(captured, day()).unwrap();
+    assert!(captured.row.team);
+    let mut tags: Vec<_> = captured
+        .tags
+        .into_iter()
+        .map(|t| (t.name, t.team))
+        .collect();
+    tags.sort();
+    assert_eq!(tags, [("backend".into(), true), ("perf".into(), true)]);
+    // One undo takes the capture back, its new team tag with it; then her own tag.
+    assert!(app.undo().unwrap());
+    assert!(!titles(&app, Scope::All).contains(&"Cache it".to_owned()));
+    assert!(app.undo().unwrap());
     assert!(titles(&app, Scope::Today).contains(&"Ship the API".to_owned()));
     assert!(app.sync_status().pending > 0);
     assert_eq!(app.sync_now().last_error, None);

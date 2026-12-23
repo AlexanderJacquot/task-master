@@ -216,6 +216,8 @@ export function ScribePage() {
       .map((p) => ({ value: p.id, label: p.name, icon: <ProjectMark project={p} /> })),
   ];
   const total = Object.keys(meetings).length;
+  // Looking at one project's meetings: a new one is about it too.
+  const links = projects[filter.project] ? { project_id: filter.project } : {};
   const next = useMemo(() => upNext(Object.values(meetings), now), [meetings, now]);
 
   return (
@@ -231,10 +233,10 @@ export function ScribePage() {
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <Button onClick={() => void newMeeting(false)}>
+          <Button onClick={() => void newMeeting(false, links)}>
             <Plus size={14} /> Plan a meeting
           </Button>
-          <Button variant="primary" onClick={() => void newMeeting(true)}>
+          <Button variant="primary" onClick={() => void newMeeting(true, links)}>
             <PlayIcon size={14} /> Start meeting
           </Button>
         </div>

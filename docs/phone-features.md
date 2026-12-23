@@ -22,7 +22,7 @@ Metrics, backups, the calendar sync runner, textured themes) are in ADR 040.
 | Add a task from every tab (capture bar / + button) | ✅ | ✅ | |
 | Undo, and Redo from the same menu | ✅ | ✅ | |
 | Pull to refresh (sync now, calendar) on Today, Browse, lists, Plan | ✅ | ✅ | |
-| Links: `taskmaster://task/<id>`, `inbox`, `today`, `day`, `list/<key>?title=` (a widget's list) | ✅ | ✅ | Android also has `capture`, which only opens the sheet (its New task shortcut). |
+| Links: `taskmaster://task/<id>`, `inbox`, `today`, `day` (the plan; `day?date=YYYY-MM-DD` that day's), `list/<key>?title=` (a widget's list) | ✅ | ✅ | Android also has `capture`, which only opens the sheet (its New task shortcut). |
 | Sync state shown in the top bar, opening sync | ✅ | ✅ | |
 | Haptic tick when a task is completed or captured | ✅ | ✅ | |
 
@@ -53,6 +53,7 @@ Metrics, backups, the calendar sync runner, textured themes) are in ADR 040.
 | New project: name, colour, parent | ✅ | ✅ | |
 | List or board for any scope | ✅ | ✅ | |
 | A project's list grouped by epic, with progress | ✅ | ✅ | |
+| Lists leave out completed tasks; show or hide them, kept on the phone | ✅ | ✅ | One setting for every list (projects, epics, tags, saved views, All tasks). iPhone: the eye button in the top bar. Android: "Show N completed" above the list. A saved view of completed tasks always shows them; boards keep their Done column. |
 | Board: status chips with counts, one column at a time | ✅ | ✅ | |
 | Board: opens on the first column with cards | ✅ | ✅ | |
 | Board: over the work-in-progress limit warning | ✅ | ✅ | |
@@ -87,6 +88,7 @@ Metrics, backups, the calendar sync runner, textured themes) are in ADR 040.
 | Quick syntax with a live preview (`#tag @Project !priority ^date`) | ✅ | ✅ | |
 | For Today | ✅ | ✅ | |
 | Pick the project and epic (and make a new project) | ✅ | ✅ | |
+| Starts in the project, epic or Today on screen | ✅ | 🟡 | `capture_place` in the core. iPhone: from a task or note page too (its project), where its capture bar stays. Android: from lists only; its task and note pages have no + button (never had one, not asked for yet). |
 | Attach a photo | ✅ | ✅ | |
 | "More fields": add, then open the task | ✅ | ✅ | |
 
@@ -138,7 +140,7 @@ Metrics, backups, the calendar sync runner, textured themes) are in ADR 040.
 | Sync in the background while the app is closed | ✅ | ✅ | iPhone: BGAppRefresh. Android: a JobScheduler job about every 15 minutes with a network; it also redoes reminders and widgets. |
 | Widget "Today": today's open tasks, complete one from it | ✅ | ✅ | |
 | Widget "Tasks": the open tasks of a list picked for it (Inbox, Today, All, a project, a tag, a saved view), complete one from it | ✅ | ✅ | The list keys are the same on both (`inbox`, `project:<id>`, `tag:<id>`, `view:<id>`, …). iPhone: the widget's settings; Android: a picker when it is placed, and its settings. |
-| Widget "Calendar": today's plan from now on (all-day events, then blocks and events, "Now" first), redrawn as they start and end | ✅ | ✅ | Reads the phone's copy of the calendar; never the network. |
+| Widget "Calendar": the day from now on, three days or the month, with all that is on the calendar (events, meetings, time blocks, planned tasks, due tasks), redrawn as things start and end | ✅ | ✅ | `Core.agenda`. Reads the phone's copy of the calendar; never the network. Saved values `day`, `three_days`, `month` on both; Day when none was picked. iPhone: the widget's settings; Android: a picker when it is placed, and its settings. The month shows titles when there is room (iPhone: the large size), else dots. A tap opens the task, or that day's plan. The iPhone also has it on the lock screen (always the day). |
 | Shortcuts: add a task, show today, complete a task | ✅ | 🟡 | iPhone: App Intents and Siri. Android: launcher shortcuts New task (to the Inbox) and Today; a launcher shortcut cannot take a task, so completing one is the widgets' check. |
 | Share to Task Master: text, a link, images (up to 5): an editable title, the link and text as the description | ✅ | ✅ | The text is not read as capture syntax. |
 | Tasks in the phone's search | ✅ | — | iPhone: Spotlight. Android has no system index for apps. |

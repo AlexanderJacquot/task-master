@@ -18,18 +18,15 @@ import uniffi.taskmaster_mobile.ListRow
 import uniffi.taskmaster_mobile.Scope
 import uniffi.taskmaster_mobile.Stage
 import uniffi.taskmaster_mobile.TaskRow
-import java.time.Instant
 import java.time.ZoneId
-import java.time.format.DateTimeFormatter
-import java.time.format.FormatStyle
 
 /**
  * The home-screen widgets, the same three as the iPhone's (docs/phone-features.md):
  * - Today: today's open tasks, each with a check that completes it there;
  * - Tasks: the same for a list the person picks (Inbox, a project, a tag, a saved view);
- * - Calendar: what is on now and next today, blocks and events.
+ * - Calendar (CalendarWidgets.kt): the day from now on, three days or the month.
  *
- * Drawn with RemoteViews and a fixed number of rows (no collection view), so each row
+ * The first two are drawn with RemoteViews and a fixed number of rows (no collection view), so each row
  * carries its own two actions: complete (a broadcast; the app stays closed) and open.
  * They are redrawn after every change to the data, after a sync in the background, when
  * a block or an event starts or ends, and after midnight.
@@ -48,7 +45,6 @@ object Widgets {
     private val rows = intArrayOf(R.id.row0, R.id.row1, R.id.row2, R.id.row3, R.id.row4, R.id.row5, R.id.row6, R.id.row7)
     private val checks = intArrayOf(R.id.check0, R.id.check1, R.id.check2, R.id.check3, R.id.check4, R.id.check5, R.id.check6, R.id.check7)
     private val texts = intArrayOf(R.id.text0, R.id.text1, R.id.text2, R.id.text3, R.id.text4, R.id.text5, R.id.text6, R.id.text7)
-    private val times = intArrayOf(R.id.time0, R.id.time1, R.id.time2, R.id.time3, R.id.time4, R.id.time5, R.id.time6, R.id.time7)
 
     // What the Tasks widget shows, per widget: the list's key (the iPhone's ListEntity id) and name.
 
@@ -71,6 +67,23 @@ object Widgets {
         putString("name.$widgetId", name)
     }
 
+    /** What a Calendar widget was set to show; null for one placed before there was a choice. */
+    fun pickedSpan(
+        context: Context,
+        widgetId: Int,
+    ): CalendarSpan? = CalendarSpan.parse(context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("span.$widgetId", null))
+
+    fun span(
+        context: Context,
+        widgetId: Int,
+    ): CalendarSpan = pickedSpan(context, widgetId) ?: CalendarSpan.DAY
+
+    fun setSpan(
+        context: Context,
+        widgetId: Int,
+        span: CalendarSpan,
+    ) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit { putString("span.$widgetId", span.key) }
+
     fun forget(
         context: Context,
         widgetIds: IntArray,
@@ -78,6 +91,7 @@ object Widgets {
         for (id in widgetIds) {
             remove("list.$id")
             remove("name.$id")
+            remove("span.$id")
         }
     }
 
@@ -92,7 +106,7 @@ object Widgets {
         val calendars = manager.getAppWidgetIds(ComponentName(context, CalendarWidget::class.java))
         drawTasks(context, session, manager, today, null)
         drawTasks(context, session, manager, lists, ListWidget::class.java)
-        drawCalendar(context, session, manager, calendars)
+        CalendarWidgets.draw(context, session, manager, calendars)
         scheduleRefresh(context, session, today.isNotEmpty() || lists.isNotEmpty(), calendars.isNotEmpty())
     }
 
@@ -146,7 +160,6 @@ object Widgets {
     ) {
         views.setViewVisibility(rows[i], View.VISIBLE)
         views.setViewVisibility(checks[i], View.VISIBLE)
-        views.setViewVisibility(times[i], View.GONE)
         views.setTextViewText(texts[i], task.title)
         if (task.overdue) tint(context, views, texts[i], R.color.widget_danger)
         views.setContentDescription(checks[i], "Complete ${task.title}")
@@ -161,74 +174,12 @@ object Widgets {
         views.setOnClickPendingIntent(texts[i], open(context, Uri.parse("taskmaster://task/${task.id}")))
     }
 
-    /** Today's plan from now on: blocks and timed events, all-day events first. */
-    private fun drawCalendar(
-        context: Context,
-        session: Session,
-        manager: AppWidgetManager,
-        widgetIds: IntArray,
-    ) {
-        if (widgetIds.isEmpty()) return
-        val day = Session.day()
-        val now = System.currentTimeMillis()
-        // The phone's copy of the calendar: a widget never goes to the network for it.
-        val blocks = runCatching { session.core.dayBlocks(day.today, day) }.getOrDefault(emptyList())
-        val events = runCatching { session.core.dayEvents(day.today, day) }.getOrDefault(emptyList())
-        val allDay = events.filter { it.startAt == null }
-        val ahead = Agenda.ahead(Agenda.slots(blocks, events), now)
-        val clock = DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT).withZone(ZoneId.systemDefault())
-        val date = DateTimeFormatter.ofPattern("EEE d MMM").withZone(ZoneId.systemDefault())
-        for (id in widgetIds) {
-            val views = RemoteViews(context.packageName, R.layout.widget_tasks)
-            views.setTextViewText(R.id.header, date.format(Instant.ofEpochMilli(now)))
-            views.setOnClickPendingIntent(R.id.header, open(context, Uri.parse("taskmaster://day")))
-            if (allDay.isEmpty() && ahead.isEmpty()) {
-                show(views, R.id.empty, "Nothing more planned today.")
-            } else {
-                views.setViewVisibility(R.id.empty, View.GONE)
-            }
-            val limit = rowsFor(manager.getAppWidgetOptions(id))
-            var i = 0
-            for (event in allDay) {
-                if (i == limit) break
-                slotRow(context, views, i++, "All day", event.title, null, false)
-            }
-            for (slot in ahead) {
-                if (i == limit) break
-                val on = slot.start <= now
-                val time = if (on) "Now" else clock.format(Instant.ofEpochMilli(slot.start))
-                slotRow(context, views, i++, time, slot.title, slot.taskId, on)
-            }
-            hideRows(views, i)
-            manager.updateAppWidget(id, views)
-        }
-    }
-
-    private fun slotRow(
-        context: Context,
-        views: RemoteViews,
-        i: Int,
-        time: String,
-        title: String,
-        taskId: String?,
-        now: Boolean,
-    ) {
-        views.setViewVisibility(rows[i], View.VISIBLE)
-        views.setViewVisibility(checks[i], View.GONE)
-        views.setViewVisibility(times[i], View.VISIBLE)
-        views.setTextViewText(times[i], time)
-        if (now) tint(context, views, times[i], R.color.widget_accent)
-        views.setTextViewText(texts[i], title)
-        val link = taskId?.let { "taskmaster://task/$it" } ?: "taskmaster://day"
-        views.setOnClickPendingIntent(texts[i], open(context, Uri.parse(link)))
-    }
-
     /**
      * A text colour other than the layout's. From Android 12 it is the resource, so it
      * follows the light or dark theme when the launcher redraws; before, the colour of the
      * moment. Rows left alone keep the layout's own colours, which always follow it.
      */
-    private fun tint(
+    fun tint(
         context: Context,
         views: RemoteViews,
         id: Int,
@@ -265,7 +216,7 @@ object Widgets {
     }
 
     /** Opens the app on a `taskmaster://` link. Its data URI keeps each row's intent apart. */
-    private fun open(
+    fun open(
         context: Context,
         uri: Uri,
     ): PendingIntent =
@@ -306,10 +257,11 @@ object Widgets {
             Session.today().plusDays(1).atStartOfDay(zone).plusMinutes(1).toInstant().toEpochMilli()
         var at = midnight
         if (calendar) {
-            val day = Session.day()
-            val blocks = runCatching { session.core.dayBlocks(day.today, day) }.getOrDefault(emptyList())
-            val events = runCatching { session.core.dayEvents(day.today, day) }.getOrDefault(emptyList())
-            Agenda.nextChange(Agenda.slots(blocks, events), now)?.let { at = minOf(at, it) }
+            runCatching { session.core.agenda(CalendarSpan.DAY.days(Session.today()), now) }
+                .getOrNull()
+                ?.firstOrNull()
+                ?.let { Agenda.nextStartOrEnd(it.items, now) }
+                ?.let { at = minOf(at, it) }
         }
         // On time when the phone lets the app set exact alarms (as the reminders), else
         // within a few minutes.
@@ -387,7 +339,7 @@ class ListWidget : AppWidgetProvider() {
     ) = Widgets.forget(context, widgetIds)
 }
 
-/** Today's plan: what is on now, then next. */
+/** The day, three days or the month (CalendarWidgets, CalendarWidgetSetup). */
 class CalendarWidget : AppWidgetProvider() {
     override fun onUpdate(
         context: Context,
@@ -401,6 +353,11 @@ class CalendarWidget : AppWidgetProvider() {
         widgetId: Int,
         options: Bundle,
     ) = work(context) { Widgets.update(context, it) }
+
+    override fun onDeleted(
+        context: Context,
+        widgetIds: IntArray,
+    ) = Widgets.forget(context, widgetIds)
 }
 
 /** A widget's check (complete the task without opening the app) and the timed redraw. */
