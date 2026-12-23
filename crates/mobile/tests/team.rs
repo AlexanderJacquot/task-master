@@ -683,8 +683,9 @@ fn each_space_syncs_with_its_own_server_and_neither_sees_the_others_token() {
     assert_eq!(store_titles(&own_state.store()), ["Mine"]);
     assert_eq!(on_team(&t), ["Ours"]);
 
-    // Another phone of hers, on the team only, opens the team's file from the team's server.
+    // Another phone of hers, with both servers too, opens the team's file from the team's.
     let other = open(&temp_dir("other"));
+    connect_own(&other, &own.url, &mine);
     other
         .sync_connect(SyncSpace::Team, team.url.clone())
         .unwrap();

@@ -22,11 +22,12 @@ top of `feat/own-and-team-server`; ADR 055 M4). No schema change, no server chan
   (`scripts/team-sim`): joining by invite link beside one's own server (iPhone) and without one
   (Android), a team task written while its server was down and the other space going on, "Use your
   team's server" and Merge, leaving with one's own tasks on the same server (Android), being
-  removed with an unsent edit (iPhone), and an update from one `account.json` for a member and for someone with their
-  own server.
-- Not tried on screen: leaving on the iPhone (only its dialog), signing in to a team with OpenID, a token typed for a team, "Open the
-  team here", a server on another database version, a widget after joining (Rust test), real
-  devices.
+  removed with an unsent edit (iPhone), and an update from one `account.json` for a member and for
+  someone with their own server.
+- Not tried on screen: leaving on the iPhone (only its dialog), signing in to a team with OpenID, a
+  token typed for a team, "Open the team here", a server on another database version, a widget
+  after joining (Rust test), real devices. The desktop's Leave now goes through the shared
+  `engine::leave_team` and was compiled, not tried again.
 
 **Your own server and a team's at the same time** (2026-12-23, branch `feat/own-and-team-server`,
 on top of `feat/team-management`; task `01a2a040`, ADR 055 M1 to M3). No schema change, no server
