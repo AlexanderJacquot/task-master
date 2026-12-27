@@ -50,7 +50,7 @@ manual-only `ci.yml` stub stays. Forks can ignore the `.forgejo/` folder.
    Windows files unsigned. To set it up:
    1. Turn on two-factor authentication on GitHub (SignPath requires it for every
       team member), and check that the
-      [code signing policy](https://alexanderjacquot.github.io/task-master/code-signing.html)
+      [code signing policy](https://task-master.solarnexus.space/code-signing.html)
       is online (`site/code-signing.html`, published by `pages.yml`).
    2. Apply at https://signpath.org/apply with the repository URL, the policy page and
       the release workflow. Approval is at SignPath's discretion.

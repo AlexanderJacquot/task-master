@@ -4,6 +4,16 @@ Running log for task-master. Read at the start of every session; update at the e
 
 ## Current milestone
 
+**Website on `task-master.solarnexus.space`** (2026-12-27, branch `docs/custom-domain`, stacked
+on `feat/ics-feeds-and-calendar-ux`). Pages and docs only, no app code.
+- GitHub Pages stays the host: the homelab's public routes are geoblocked. The homelab
+  repository only gets the CNAME (branch `feat/task-master-site-dns`).
+- Canonical URLs, README and docs use the new address. `site/privacy.html`: one-step disconnect
+  (also on the server), what the server keeps, private `.ics` links, new effective date.
+- **To do by hand**, in the order of `docs/github-pages.md`: the custom domain in GitHub, the
+  CNAME, then Search Console, Branding and the scope review. Merge this branch once the domain
+  answers, with the release that contains the one-step disconnect.
+
 **Read-only `.ics` subscriptions, outbound private `.ics` feeds & calendar right-click UX**
 (2026-12-27, branch `feat/ics-feeds-and-calendar-ux`, stacked off `feat/calendar-revamp`;
 ADR 057; tasks `01a207b6-ad53`, `01a2b452-7618`, `01a2b72a-d223`). No SQLite schema
