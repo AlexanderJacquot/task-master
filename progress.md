@@ -4,6 +4,12 @@ Running log for task-master. Read at the start of every session; update at the e
 
 ## Current milestone
 
+**Release 0.44.0** (2026-12-27, on `main`, tag `v0.44.0`; notes `docs/releases/0.44.0.md`): PRs #46
+to #49 (Google 1-click connect, Settings → Calendar, `.ics` feeds, calendar right-click, the site on
+its own domain). Schema 32, unchanged; the sync server needs the update for its new routes. First
+build with the built-in Google client: try the sign-in by hand. Next: Google's branding and scope
+verification (`docs/github-pages.md`).
+
 **Website on `task-master.solarnexus.space`** (2026-12-27, branch `docs/custom-domain`, stacked
 on `feat/ics-feeds-and-calendar-ux`). Pages and docs only, no app code.
 - GitHub Pages stays the host: the homelab's public routes are geoblocked. The homelab

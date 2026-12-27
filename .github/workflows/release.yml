@@ -52,13 +52,15 @@ jobs:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       TAG: ${{ github.ref_name }}
       BODY: |
-        The Android widget picker shows what each widget looks like before you place it, and the app's Settings now changes what a placed widget shows.
+        Connect Google Calendar in one click, follow read-only .ics calendars, and add tasks by right-clicking in the calendar.
 
-        Database schema 32, the same as 0.43.0. Coming from 0.42 or older (schema 30), update your sync server together with your desktops and phones, and read the 0.43.0 notes first: everyone already on a team becomes an admin. Server image: ghcr.io/alexanderjacquot/task-master-server:v0.43.1.
+        Database schema 32, unchanged since 0.43.0. Update your sync server too: disconnecting Calendar from the server and private .ics links need it. Coming from 0.42 or older (schema 30), update it together with your desktops and phones, and read the 0.43.0 notes first: everyone already on a team becomes an admin. Server image: ghcr.io/alexanderjacquot/task-master-server:v0.44.0.
+
+        Google has not verified the app yet, so its sign-in shows a warning first; the release notes say how to continue.
 
         Intel Macs stay on 0.39.1: macOS is built for Apple silicon only.
 
-        Full release notes: https://github.com/AlexanderJacquot/task-master/blob/v0.43.1/docs/releases/0.43.1.md
+        Full release notes: https://github.com/AlexanderJacquot/task-master/blob/v0.44.0/docs/releases/0.44.0.md
 
         Installed apps (0.2.0 and later) pick this up from Settings → About.
         New install: Windows setup .exe, macOS .dmg (Apple silicon), Android .apk; Linux .deb/.rpm, or the .AppImage elsewhere.
