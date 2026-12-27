@@ -505,6 +505,89 @@ describe("creating a task on the grid", () => {
     await waitFor(() => expect(screen.queryByTestId("draft-block")).toBeNull());
     expect(fake.executed).toHaveLength(0);
   });
+
+  it("adds an all-day task by right-clicking a day header or all-day lane", async () => {
+    await renderCalendar();
+    const header = await screen.findByTestId(`day-header-${today}`);
+    fireEvent.contextMenu(header);
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Add all-day task" }));
+
+    const dialog = await screen.findByRole("dialog", { name: "New all-day task" });
+    const input = within(dialog).getByLabelText("New all-day task");
+    fireEvent.change(input, { target: { value: "Renew passport" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+
+    await waitFor(() => expect(fake.executed).toHaveLength(1));
+    expect(fake.executed[0]).toMatchObject([
+      { type: "create_task", task: { title: "Renew passport", today_on: today } },
+    ]);
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog", { name: "New all-day task" })).toBeNull(),
+    );
+    expect(
+      within(screen.getByTestId(`day-lane-${today}`)).getByText("Renew passport"),
+    ).toBeTruthy();
+
+    // Right-clicking directly in the all-day lane also opens the menu.
+    fireEvent.contextMenu(screen.getByTestId(`day-lane-${today}`));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Add all-day task" }));
+    const second = await screen.findByRole("dialog", { name: "New all-day task" });
+    fireEvent.change(within(second).getByLabelText("New all-day task"), {
+      target: { value: "Call plumber" },
+    });
+    fireEvent.click(within(second).getByRole("button", { name: "Add all-day task" }));
+    await waitFor(() => expect(fake.executed).toHaveLength(2));
+    expect(fake.executed[1]).toMatchObject([
+      { type: "create_task", task: { title: "Call plumber", today_on: today } },
+    ]);
+  });
+
+  it("right-clicks an empty spot on the time column to add a timed task there", async () => {
+    await renderCalendar();
+    const column = await screen.findByTestId(`time-column-${today}`);
+    fireEvent.contextMenu(column, { clientY: y(15) });
+    fireEvent.click(await screen.findByRole("menuitem", { name: /^Add task at / }));
+
+    const box = await screen.findByRole("dialog", { name: "New task on the calendar" });
+    const input = within(box).getByLabelText("New task");
+    fireEvent.change(input, { target: { value: "Deep work" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+
+    await waitFor(() => expect(fake.executed).toHaveLength(1));
+    expect(fake.executed[0]).toMatchObject([
+      { type: "create_task", task: { title: "Deep work" } },
+      {
+        type: "create_time_block",
+        block: { start_at: atMinute(today, 15 * 60), end_at: atMinute(today, 16 * 60) },
+      },
+    ]);
+  });
+
+  it("adds an all-day task or opens day view by right-clicking a month cell", async () => {
+    await renderCalendar();
+    fireEvent.click(await screen.findByRole("button", { name: "month" }));
+    const cell = await screen.findByTestId(`month-cell-${today}`);
+    fireEvent.contextMenu(cell);
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Add all-day task" }));
+
+    const dialog = await screen.findByRole("dialog", { name: "New all-day task" });
+    const input = within(dialog).getByLabelText("New all-day task");
+    fireEvent.change(input, { target: { value: "Submit taxes" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+
+    await waitFor(() => expect(fake.executed).toHaveLength(1));
+    expect(fake.executed[0]).toMatchObject([
+      { type: "create_task", task: { title: "Submit taxes", today_on: today } },
+    ]);
+    await waitFor(() => expect(within(cell).getByText("Submit taxes")).toBeTruthy());
+
+    fireEvent.contextMenu(cell);
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Open day view" }));
+    expect(
+      (screen.getByRole("button", { name: "day" }) as HTMLElement).getAttribute("aria-pressed"),
+    ).toBe("true");
+    expect(screen.getByTestId(`time-column-${today}`)).toBeTruthy();
+  });
 });
 
 describe("resizing a block", () => {

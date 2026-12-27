@@ -18,6 +18,7 @@ import {
   allDayOn,
   atMinute,
   DAY_MIN,
+  DEFAULT_BLOCK_MIN,
   dropId,
   type EventSpan,
   formatDuration,
@@ -45,7 +46,14 @@ import { BlockOutcomes } from "./BlockOutcome";
 import { EventChip, EventView } from "./events";
 import { GREYED_CLASS, ItemMenu, KeptOut } from "./ItemMenu";
 import { type MeetingSpan, MeetingView, useMeetingSpans } from "./meetings";
-import { DraftBlock, useDrawBlock } from "./NewBlock";
+import {
+  clampMin,
+  DayMenu,
+  DraftBlock,
+  floorSnap,
+  NewAllDayPopover,
+  useDrawBlock,
+} from "./NewBlock";
 import { blockStyle, DayChip, type DragData, dayTasks, projectColor, useCalendar } from "./shared";
 
 /** Where a dragged item would land, drawn as a ghost in that day's column. */
@@ -79,6 +87,7 @@ export function TimeGrid({
 }) {
   const { tasks, statuses, today, now, show } = useCalendar();
   const scroller = useRef<HTMLDivElement>(null);
+  const [addingDay, setAddingDay] = useState<string | null>(null);
   const showsToday = days.includes(today);
   const allTasks = useMemo(() => (show.tasks ? Object.values(tasks) : []), [tasks, show.tasks]);
   const spans = useMemo(() => timedSpans(events), [events]);
@@ -116,44 +125,63 @@ export function TimeGrid({
           const date = parseIso(iso);
           const isToday = iso === today;
           return (
-            <div key={iso} className="min-w-0 flex-1 border-l border-line px-2 py-1.5">
-              <button
-                type="button"
-                disabled={!onPickDay}
-                onClick={() => onPickDay?.(iso)}
-                aria-label={date.toLocaleDateString(undefined, {
-                  weekday: "long",
-                  month: "long",
-                  day: "numeric",
-                })}
-                className={cx(
-                  "flex items-baseline gap-1.5 rounded-md px-1 text-left",
-                  onPickDay && "hover:bg-hover",
-                  FOCUS,
-                )}
+            <DayMenu
+              key={iso}
+              onAddAllDay={() => setAddingDay(iso)}
+              onPickDay={onPickDay ? () => onPickDay(iso) : undefined}
+            >
+              <div
+                data-testid={`day-header-${iso}`}
+                className="min-w-0 flex-1 border-l border-line px-2 py-1.5"
               >
-                <span className="text-[14px] tracking-wide text-rubric uppercase">
-                  {date.toLocaleDateString(undefined, { weekday: "short" })}
-                </span>
-                <span
+                <button
+                  type="button"
+                  disabled={!onPickDay}
+                  onClick={() => onPickDay?.(iso)}
+                  aria-label={date.toLocaleDateString(undefined, {
+                    weekday: "long",
+                    month: "long",
+                    day: "numeric",
+                  })}
                   className={cx(
-                    "font-display text-[22px] leading-8",
-                    isToday
-                      ? "inline-flex size-8 items-center justify-center rounded-full bg-accent text-accent-ink"
-                      : "text-rubric",
+                    "flex items-baseline gap-1.5 rounded-md px-1 text-left",
+                    onPickDay && "hover:bg-hover",
+                    FOCUS,
                   )}
                 >
-                  {date.getDate()}
-                </span>
-              </button>
-            </div>
+                  <span className="text-[14px] tracking-wide text-rubric uppercase">
+                    {date.toLocaleDateString(undefined, { weekday: "short" })}
+                  </span>
+                  <span
+                    className={cx(
+                      "font-display text-[22px] leading-8",
+                      isToday
+                        ? "inline-flex size-8 items-center justify-center rounded-full bg-accent text-accent-ink"
+                        : "text-rubric",
+                    )}
+                  >
+                    {date.getDate()}
+                  </span>
+                </button>
+              </div>
+            </DayMenu>
           );
         })}
       </div>
       <div className="flex border-b border-line [scrollbar-gutter:stable] overflow-y-hidden">
         <div className={cx(GUTTER, "pt-1.5 pr-2 text-right text-[11px] text-ink-3")}>All day</div>
         {days.map((iso) => (
-          <DayLane key={iso} iso={iso} tasks={allTasks} statuses={statuses} events={events} />
+          <DayLane
+            key={iso}
+            iso={iso}
+            tasks={allTasks}
+            statuses={statuses}
+            events={events}
+            adding={addingDay === iso}
+            onAddAllDay={() => setAddingDay(iso)}
+            onCloseAdd={() => setAddingDay(null)}
+            onPickDay={onPickDay ? () => onPickDay(iso) : undefined}
+          />
         ))}
       </div>
       <div
@@ -183,6 +211,8 @@ export function TimeGrid({
               onDropProposal={onDropProposal}
               preview={preview?.iso === iso ? preview : null}
               showNow={iso === today}
+              onAddAllDay={() => setAddingDay(iso)}
+              onPickDay={onPickDay ? () => onPickDay(iso) : undefined}
             />
           ))}
         </div>
@@ -197,34 +227,50 @@ function DayLane({
   tasks,
   statuses,
   events,
+  adding,
+  onAddAllDay,
+  onCloseAdd,
+  onPickDay,
 }: {
   iso: string;
   tasks: Task[];
   statuses: ReturnType<typeof useCalendar>["statuses"];
   events: CalendarEvent[];
+  adding: boolean;
+  onAddAllDay(): void;
+  onCloseAdd(): void;
+  onPickDay?(): void;
 }) {
   const { setNodeRef, isOver } = useDroppable({ id: dropId.day(iso) });
   const { planned, due } = useMemo(() => dayTasks(tasks, iso, statuses), [tasks, iso, statuses]);
   const allDay = useMemo(() => allDayOn(events, iso), [events, iso]);
   return (
-    <div
-      ref={setNodeRef}
-      data-testid={`day-lane-${iso}`}
-      className={cx(
-        "flex max-h-24 min-h-8 min-w-0 flex-1 flex-col gap-0.5 overflow-y-auto border-l border-line p-1",
-        isOver && "bg-accent/10",
-      )}
+    <NewAllDayPopover
+      iso={iso}
+      open={adding}
+      onOpen={onAddAllDay}
+      onClose={onCloseAdd}
+      onPickDay={onPickDay}
     >
-      {allDay.map((e) => (
-        <EventChip key={`${e.calendar_id}:${e.id}`} event={e} />
-      ))}
-      {planned.map((t) => (
-        <DayChip key={t.id} task={t} dragKey={`lane:${iso}:${t.id}`} />
-      ))}
-      {due.map((t) => (
-        <DayChip key={t.id} task={t} due />
-      ))}
-    </div>
+      <div
+        ref={setNodeRef}
+        data-testid={`day-lane-${iso}`}
+        className={cx(
+          "flex max-h-24 min-h-8 min-w-0 flex-1 flex-col gap-0.5 overflow-y-auto border-l border-line p-1",
+          isOver && "bg-accent/10",
+        )}
+      >
+        {allDay.map((e) => (
+          <EventChip key={`${e.calendar_id}:${e.id}`} event={e} />
+        ))}
+        {planned.map((t) => (
+          <DayChip key={t.id} task={t} dragKey={`lane:${iso}:${t.id}`} />
+        ))}
+        {due.map((t) => (
+          <DayChip key={t.id} task={t} due />
+        ))}
+      </div>
+    </NewAllDayPopover>
   );
 }
 
@@ -236,6 +282,8 @@ function TimeColumn({
   onDropProposal,
   preview,
   showNow,
+  onAddAllDay,
+  onPickDay,
 }: {
   iso: string;
   blocks: TimeBlock[];
@@ -244,11 +292,14 @@ function TimeColumn({
   onDropProposal?(id: string): void;
   preview: DropPreview | null;
   showNow: boolean;
+  onAddAllDay(): void;
+  onPickDay?(): void;
 }) {
   const { now, show } = useCalendar();
   const meetings = useMeetingSpans(now, show.meetings);
   const { setNodeRef } = useDroppable({ id: dropId.time(iso) });
   const { draft, setDraft, onPointerDown } = useDrawBlock();
+  const [contextMin, setContextMin] = useState(9 * 60);
   // Blocks, meetings, events and proposals share the day's width where they overlap.
   const placed = useMemo(
     () =>
@@ -261,55 +312,74 @@ function TimeColumn({
     [blocks, meetings, events, proposals, iso],
   );
   return (
-    <div
-      ref={setNodeRef}
-      data-time-column={iso}
-      data-testid={`time-column-${iso}`}
-      onPointerDown={onPointerDown}
-      className="relative min-w-0 flex-1 cursor-cell border-l border-line"
-      style={{
-        backgroundImage: `repeating-linear-gradient(to bottom, var(--tm-line) 0 1px, transparent 1px ${HOUR_PX}px)`,
+    <DayMenu
+      onAddAllDay={onAddAllDay}
+      onPickDay={onPickDay}
+      onContextMenu={(e) => {
+        const columnTop = e.currentTarget.getBoundingClientRect().top;
+        const zoom = zoomOf(e.currentTarget);
+        setContextMin(clampMin(floorSnap(minuteAt(e.clientY, columnTop, zoom))));
+      }}
+      addAtTime={{
+        label: `Add task at ${formatTime(atMinute(iso, contextMin))}`,
+        onSelect: () =>
+          setDraft({
+            startMin: contextMin,
+            endMin: Math.min(contextMin + DEFAULT_BLOCK_MIN, DAY_MIN),
+            drawn: true,
+          }),
       }}
     >
-      {placed.map((p) =>
-        "event" in p.item ? (
-          <EventView key={p.item.id} placed={p as Placed<EventSpan>} />
-        ) : "meeting" in p.item ? (
-          <MeetingView key={p.item.id} placed={p as Placed<MeetingSpan>} />
-        ) : "outcome" in p.item ? (
-          <BlockView key={p.item.id} iso={iso} placed={p as Placed<TimeBlock>} />
-        ) : (
-          <ProposalView
-            key={p.item.id}
-            placed={p as Placed<ProposedBlock>}
-            onDrop={onDropProposal}
-          />
-        ),
-      )}
-      {draft && <DraftBlock iso={iso} draft={draft} onClose={() => setDraft(null)} />}
-      {preview && (
-        <div
-          aria-hidden
-          className="pointer-events-none absolute inset-x-1 rounded-md border-2 border-dashed border-accent bg-accent/10 px-1.5 text-[11px] text-accent"
-          style={{
-            top: (preview.startMin / 60) * HOUR_PX,
-            height: Math.max(((preview.endMin - preview.startMin) / 60) * HOUR_PX, 14),
-          }}
-        >
-          {formatTime(atMinute(iso, preview.startMin))}
-        </div>
-      )}
-      {showNow && (
-        <div
-          aria-hidden
-          data-testid="now-line"
-          className="pointer-events-none absolute inset-x-0 z-10 h-0.5 bg-danger"
-          style={{ top: (minuteOfDay(now) / 60) * HOUR_PX }}
-        >
-          <span className="absolute -top-[3px] -left-1 size-2 rounded-full bg-danger" />
-        </div>
-      )}
-    </div>
+      <div
+        ref={setNodeRef}
+        data-time-column={iso}
+        data-testid={`time-column-${iso}`}
+        onPointerDown={onPointerDown}
+        className="relative min-w-0 flex-1 cursor-cell border-l border-line"
+        style={{
+          backgroundImage: `repeating-linear-gradient(to bottom, var(--tm-line) 0 1px, transparent 1px ${HOUR_PX}px)`,
+        }}
+      >
+        {placed.map((p) =>
+          "event" in p.item ? (
+            <EventView key={p.item.id} placed={p as Placed<EventSpan>} />
+          ) : "meeting" in p.item ? (
+            <MeetingView key={p.item.id} placed={p as Placed<MeetingSpan>} />
+          ) : "outcome" in p.item ? (
+            <BlockView key={p.item.id} iso={iso} placed={p as Placed<TimeBlock>} />
+          ) : (
+            <ProposalView
+              key={p.item.id}
+              placed={p as Placed<ProposedBlock>}
+              onDrop={onDropProposal}
+            />
+          ),
+        )}
+        {draft && <DraftBlock iso={iso} draft={draft} onClose={() => setDraft(null)} />}
+        {preview && (
+          <div
+            aria-hidden
+            className="pointer-events-none absolute inset-x-1 rounded-md border-2 border-dashed border-accent bg-accent/10 px-1.5 text-[11px] text-accent"
+            style={{
+              top: (preview.startMin / 60) * HOUR_PX,
+              height: Math.max(((preview.endMin - preview.startMin) / 60) * HOUR_PX, 14),
+            }}
+          >
+            {formatTime(atMinute(iso, preview.startMin))}
+          </div>
+        )}
+        {showNow && (
+          <div
+            aria-hidden
+            data-testid="now-line"
+            className="pointer-events-none absolute inset-x-0 z-10 h-0.5 bg-danger"
+            style={{ top: (minuteOfDay(now) / 60) * HOUR_PX }}
+          >
+            <span className="absolute -top-[3px] -left-1 size-2 rounded-full bg-danger" />
+          </div>
+        )}
+      </div>
+    </DayMenu>
   );
 }
 

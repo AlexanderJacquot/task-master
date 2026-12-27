@@ -280,6 +280,7 @@ const status: CalendarStatus = {
   outlook_available: false,
   outlook: null,
   caldav: null,
+  ics_feeds: [],
 };
 const same = async () => status;
 export const demoCalendar: CalendarApi = {

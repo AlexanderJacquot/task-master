@@ -3,7 +3,7 @@
 // there at the same time of day.
 
 import { useDraggable, useDroppable } from "@dnd-kit/core";
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { cx, FOCUS } from "../../components/ui";
 import {
   allDayOn,
@@ -20,6 +20,7 @@ import type { CalendarEvent, Task, TimeBlock } from "../../lib/types";
 import { EventChip } from "./events";
 import { GREYED_CLASS, ItemMenu, KeptOut } from "./ItemMenu";
 import { MeetingChip, type MeetingSpan, useMeetingSpans } from "./meetings";
+import { NewAllDayPopover } from "./NewBlock";
 import { blockStyle, DayChip, type DragData, dayTasks, projectColor, useCalendar } from "./shared";
 
 /** Items shown in a cell before "+N more". */
@@ -38,6 +39,7 @@ export function MonthGrid({
   onPickDay(iso: string): void;
 }) {
   const { tasks, show } = useCalendar();
+  const [addingDay, setAddingDay] = useState<string | null>(null);
   const spans = useMemo(() => timedSpans(events), [events]);
   const weeks = useMemo(() => monthWeeks(date), [date]);
   const allTasks = useMemo(() => (show.tasks ? Object.values(tasks) : []), [tasks, show.tasks]);
@@ -66,6 +68,9 @@ export function MonthGrid({
             blocks={blocks}
             events={events}
             spans={spans}
+            adding={addingDay === iso}
+            onAddAllDay={() => setAddingDay(iso)}
+            onCloseAdd={() => setAddingDay(null)}
             onPickDay={onPickDay}
           />
         ))}
@@ -81,6 +86,9 @@ function MonthCell({
   blocks,
   events,
   spans,
+  adding,
+  onAddAllDay,
+  onCloseAdd,
   onPickDay,
 }: {
   iso: string;
@@ -89,6 +97,9 @@ function MonthCell({
   blocks: TimeBlock[];
   events: CalendarEvent[];
   spans: EventSpan[];
+  adding: boolean;
+  onAddAllDay(): void;
+  onCloseAdd(): void;
   onPickDay(iso: string): void;
 }) {
   const { statuses, today, now, show } = useCalendar();
@@ -123,42 +134,53 @@ function MonthCell({
   const hidden = items.length - VISIBLE;
   const date = parseIso(iso);
   return (
-    <div
-      ref={setNodeRef}
-      data-testid={`month-cell-${iso}`}
-      className={cx(
-        "flex min-h-0 min-w-0 flex-col gap-0.5 overflow-hidden border-r border-b border-line p-1",
-        !inMonth && "bg-hover/40",
-        isOver && "bg-accent/10",
-      )}
+    <NewAllDayPopover
+      iso={iso}
+      open={adding}
+      onOpen={onAddAllDay}
+      onClose={onCloseAdd}
+      onPickDay={() => onPickDay(iso)}
     >
-      <button
-        type="button"
-        onClick={() => onPickDay(iso)}
-        aria-label={`Open ${date.toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" })}`}
+      <div
+        ref={setNodeRef}
+        data-testid={`month-cell-${iso}`}
         className={cx(
-          "flex size-7 shrink-0 items-center justify-center self-start rounded-full text-[15px] tabular-nums hover:bg-hover",
-          iso === today
-            ? "bg-accent text-accent-ink hover:bg-accent-hover"
-            : inMonth
-              ? "text-rubric"
-              : "text-ink-3",
-          FOCUS,
+          "flex min-h-0 min-w-0 flex-col gap-0.5 overflow-hidden border-r border-b border-line p-1",
+          !inMonth && "bg-hover/40",
+          isOver && "bg-accent/10",
         )}
       >
-        {date.getDate()}
-      </button>
-      {items.slice(0, hidden > 0 ? VISIBLE - 1 : VISIBLE)}
-      {hidden > 0 && (
         <button
           type="button"
           onClick={() => onPickDay(iso)}
-          className={cx("rounded-md px-1.5 text-left text-[12px] text-ink-3 hover:bg-hover", FOCUS)}
+          aria-label={`Open ${date.toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" })}`}
+          className={cx(
+            "flex size-7 shrink-0 items-center justify-center self-start rounded-full text-[15px] tabular-nums hover:bg-hover",
+            iso === today
+              ? "bg-accent text-accent-ink hover:bg-accent-hover"
+              : inMonth
+                ? "text-rubric"
+                : "text-ink-3",
+            FOCUS,
+          )}
         >
-          +{hidden + 1} more
+          {date.getDate()}
         </button>
-      )}
-    </div>
+        {items.slice(0, hidden > 0 ? VISIBLE - 1 : VISIBLE)}
+        {hidden > 0 && (
+          <button
+            type="button"
+            onClick={() => onPickDay(iso)}
+            className={cx(
+              "rounded-md px-1.5 text-left text-[12px] text-ink-3 hover:bg-hover",
+              FOCUS,
+            )}
+          >
+            +{hidden + 1} more
+          </button>
+        )}
+      </div>
+    </NewAllDayPopover>
   );
 }
 

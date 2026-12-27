@@ -1,10 +1,13 @@
-// Creating a task straight on the time grid: press on an empty spot and drag to draw its
-// time (a plain click makes a one-hour block), then type the task in the box that opens.
-// The task and its block are one batch, so a single undo takes both away.
+// Creating a task straight on the calendar:
+// - Press/drag on an empty spot in the time grid to draw a timed block (or right-click to
+//   create a timed block at that slot).
+// - Right-click a day header, all-day lane, time column, or month cell to add an all-day
+//   task (today_on = that day) or jump to day view.
 
-import { Popover } from "radix-ui";
-import { useState } from "react";
-import { Button, cx } from "../../components/ui";
+import { ContextMenu, Popover } from "radix-ui";
+import { type ReactNode, useRef, useState } from "react";
+import { AddIcon, CalendarIcon, CalendarPlusIcon } from "../../components/TaskIcons";
+import { Button, cx, MENU, MENU_ITEM } from "../../components/ui";
 import {
   atMinute,
   DAY_MIN,
@@ -13,6 +16,7 @@ import {
   formatTime,
   HOUR_PX,
   minuteAt,
+  parseIso,
   SNAP_MIN,
 } from "../../lib/calendar";
 import { isoDate } from "../../lib/dates";
@@ -31,8 +35,8 @@ export interface Draft {
 /** Below this many pixels of movement, a press is a click, not a drag. */
 const CLICK_PX = 4;
 
-const floorSnap = (minute: number) => Math.floor(minute / SNAP_MIN) * SNAP_MIN;
-const clampMin = (minute: number) => Math.min(Math.max(minute, 0), DAY_MIN);
+export const floorSnap = (minute: number) => Math.floor(minute / SNAP_MIN) * SNAP_MIN;
+export const clampMin = (minute: number) => Math.min(Math.max(minute, 0), DAY_MIN);
 
 /** Pointer handling for drawing a new block on a day column. */
 export function useDrawBlock() {
@@ -76,27 +80,27 @@ export function useDrawBlock() {
   return { draft, setDraft, onPointerDown };
 }
 
-/** The drawn range on its column, with the "new task" box once the pointer is up. */
-export function DraftBlock({
-  iso,
-  draft,
+function CapturePopoverForm({
+  header,
+  inputLabel,
+  submitLabel,
+  onCapture,
   onClose,
 }: {
-  iso: string;
-  draft: Draft;
+  header: string;
+  inputLabel: string;
+  submitLabel: string;
+  onCapture(
+    capture: Awaited<ReturnType<ReturnType<typeof useApi>["parseCapture"]>>,
+  ): Promise<string | null>;
   onClose(): void;
 }) {
-  const store = useTaskStore();
   const api = useApi();
   const { revealTasks } = useCalendar();
   const [text, setText] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const start = atMinute(iso, draft.startMin);
-  const end = atMinute(iso, draft.endMin);
-  const range = `${formatTime(start)} – ${formatTime(end)}`;
-  const minutes = draft.endMin - draft.startMin;
 
   const submit = async () => {
     if (!text.trim() || busy) return;
@@ -112,7 +116,7 @@ export function DraftBlock({
         setConfirm(`Enter again to also create ${missing.join(" and ")}.`);
         return;
       }
-      const id = await captureTask(store, capture, {}, { start_at: start, end_at: end });
+      const id = await onCapture(capture);
       if (id) {
         revealTasks();
         onClose();
@@ -123,6 +127,65 @@ export function DraftBlock({
       setBusy(false);
     }
   };
+
+  return (
+    <>
+      <div className="text-[12.5px] text-ink-2 tabular-nums">{header}</div>
+      <input
+        aria-label={inputLabel}
+        placeholder="Task name… #tag !high +Project"
+        value={text}
+        onChange={(e) => {
+          setText(e.target.value);
+          setError(null);
+          setConfirm(null);
+        }}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") {
+            e.preventDefault();
+            void submit();
+          }
+        }}
+        className="h-8 rounded-md border border-line-strong bg-transparent px-2 text-ink outline-none placeholder:text-ink-3 focus:border-accent"
+      />
+      {(error || confirm) && (
+        <p role="status" className={cx("text-xs", error ? "text-danger" : "text-ink-2")}>
+          {error ?? confirm}
+        </p>
+      )}
+      <div className="flex items-center justify-end gap-2">
+        <span className="mr-auto text-[11px] text-ink-3">Esc cancels</span>
+        <Button size="sm" variant="ghost" onClick={onClose}>
+          Cancel
+        </Button>
+        <Button
+          size="sm"
+          variant="primary"
+          disabled={!text.trim() || busy}
+          onClick={() => void submit()}
+        >
+          {submitLabel}
+        </Button>
+      </div>
+    </>
+  );
+}
+
+/** The drawn range on its column, with the "new task" box once the pointer is up. */
+export function DraftBlock({
+  iso,
+  draft,
+  onClose,
+}: {
+  iso: string;
+  draft: Draft;
+  onClose(): void;
+}) {
+  const store = useTaskStore();
+  const start = atMinute(iso, draft.startMin);
+  const end = atMinute(iso, draft.endMin);
+  const range = `${formatTime(start)} – ${formatTime(end)}`;
+  const minutes = draft.endMin - draft.startMin;
 
   return (
     <Popover.Root open={draft.drawn} onOpenChange={(open) => !open && onClose()}>
@@ -152,47 +215,136 @@ export function DraftBlock({
           }}
           className="tm-menu tex-sheet z-40 flex w-72 flex-col gap-2 rounded-xl border border-line-strong bg-overlay p-3 text-sm"
         >
-          <div className="text-[12.5px] text-ink-2 tabular-nums">
-            {range} · {formatDuration(minutes)}
-          </div>
-          <input
-            aria-label="New task"
-            placeholder="Task name… #tag !high +Project"
-            value={text}
-            onChange={(e) => {
-              setText(e.target.value);
-              setError(null);
-              setConfirm(null);
-            }}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") {
-                e.preventDefault();
-                void submit();
-              }
-            }}
-            className="h-8 rounded-md border border-line-strong bg-transparent px-2 text-ink outline-none placeholder:text-ink-3 focus:border-accent"
+          <CapturePopoverForm
+            header={`${range} · ${formatDuration(minutes)}`}
+            inputLabel="New task"
+            submitLabel="Add to calendar"
+            onCapture={(capture) =>
+              captureTask(store, capture, {}, { start_at: start, end_at: end })
+            }
+            onClose={onClose}
           />
-          {(error || confirm) && (
-            <p role="status" className={cx("text-xs", error ? "text-danger" : "text-ink-2")}>
-              {error ?? confirm}
-            </p>
-          )}
-          <div className="flex items-center justify-end gap-2">
-            <span className="mr-auto text-[11px] text-ink-3">Esc cancels</span>
-            <Button size="sm" variant="ghost" onClick={onClose}>
-              Cancel
-            </Button>
-            <Button
-              size="sm"
-              variant="primary"
-              disabled={!text.trim() || busy}
-              onClick={() => void submit()}
-            >
-              Add to calendar
-            </Button>
-          </div>
         </Popover.Content>
       </Popover.Portal>
+    </Popover.Root>
+  );
+}
+
+/** Right-click menu for a day surface (day header, all-day lane, time column, or month cell). */
+export function DayMenu({
+  onAddAllDay,
+  addAtTime,
+  onPickDay,
+  onContextMenu,
+  children,
+}: {
+  onAddAllDay(): void;
+  addAtTime?: { label: string; onSelect(): void };
+  onPickDay?(): void;
+  onContextMenu?(e: React.MouseEvent<HTMLElement>): void;
+  children: ReactNode;
+}) {
+  const suppressFocus = useRef(false);
+  return (
+    <ContextMenu.Root modal={false}>
+      <ContextMenu.Trigger asChild onContextMenu={onContextMenu}>
+        {children}
+      </ContextMenu.Trigger>
+      <ContextMenu.Portal>
+        <ContextMenu.Content
+          className={cx(MENU, "min-w-48")}
+          onCloseAutoFocus={(e) => {
+            if (suppressFocus.current) {
+              e.preventDefault();
+              suppressFocus.current = false;
+            }
+          }}
+        >
+          {addAtTime && (
+            <ContextMenu.Item
+              className={MENU_ITEM}
+              onSelect={() => {
+                suppressFocus.current = true;
+                addAtTime.onSelect();
+              }}
+            >
+              <CalendarPlusIcon size={14} />
+              {addAtTime.label}
+            </ContextMenu.Item>
+          )}
+          <ContextMenu.Item
+            className={MENU_ITEM}
+            onSelect={() => {
+              suppressFocus.current = true;
+              onAddAllDay();
+            }}
+          >
+            <AddIcon size={14} />
+            Add all-day task
+          </ContextMenu.Item>
+          {onPickDay && (
+            <ContextMenu.Item className={MENU_ITEM} onSelect={onPickDay}>
+              <CalendarIcon size={14} />
+              Open day view
+            </ContextMenu.Item>
+          )}
+        </ContextMenu.Content>
+      </ContextMenu.Portal>
+    </ContextMenu.Root>
+  );
+}
+
+/** Anchored popover for adding an all-day task (planned on `iso`). */
+export function NewAllDayPopover({
+  iso,
+  open,
+  onOpen,
+  onClose,
+  onPickDay,
+  children,
+}: {
+  iso: string;
+  open: boolean;
+  onOpen(): void;
+  onClose(): void;
+  onPickDay?(): void;
+  children: ReactNode;
+}) {
+  const store = useTaskStore();
+  const dayLabel = parseIso(iso).toLocaleDateString(undefined, {
+    weekday: "short",
+    month: "short",
+    day: "numeric",
+  });
+  return (
+    <Popover.Root open={open} onOpenChange={(next) => !next && onClose()}>
+      <DayMenu onAddAllDay={onOpen} onPickDay={onPickDay}>
+        <Popover.Anchor asChild>{children}</Popover.Anchor>
+      </DayMenu>
+      {open && (
+        <Popover.Portal>
+          <Popover.Content
+            side="bottom"
+            align="start"
+            sideOffset={6}
+            collisionPadding={12}
+            aria-label="New all-day task"
+            onOpenAutoFocus={(e) => {
+              e.preventDefault();
+              (e.currentTarget as HTMLElement).querySelector("input")?.focus();
+            }}
+            className="tm-menu tex-sheet z-40 flex w-72 flex-col gap-2 rounded-xl border border-line-strong bg-overlay p-3 text-sm"
+          >
+            <CapturePopoverForm
+              header={`${dayLabel} · All day`}
+              inputLabel="New all-day task"
+              submitLabel="Add all-day task"
+              onCapture={(capture) => captureTask(store, capture, { today_on: iso })}
+              onClose={onClose}
+            />
+          </Popover.Content>
+        </Popover.Portal>
+      )}
     </Popover.Root>
   );
 }

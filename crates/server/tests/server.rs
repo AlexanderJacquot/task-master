@@ -745,6 +745,7 @@ fn calendar_handoff_relinks_without_duplicates_and_google_edits_sync_back() {
             runner: CalendarRunner::Server,
             device_id: a_id.clone(),
             credentials: Some(credentials.clone()),
+            ics_feeds: Vec::new(),
         })
         .unwrap();
     assert!(
@@ -827,6 +828,7 @@ fn calendar_handoff_relinks_without_duplicates_and_google_edits_sync_back() {
             runner: CalendarRunner::ThisDevice,
             device_id: b_id.clone(),
             credentials: None,
+            ics_feeds: Vec::new(),
         })
         .unwrap();
     assert!(transfer.credentials == Some(credentials));
@@ -838,7 +840,8 @@ fn calendar_handoff_relinks_without_duplicates_and_google_edits_sync_back() {
                 caldav: None,
                 runner: CalendarRunner::Server,
                 device_id: a_id.clone(),
-                credentials: None
+                credentials: None,
+                ics_feeds: Vec::new(),
             })
             .is_err()
     );
@@ -884,6 +887,7 @@ fn calendar_controls_require_a_sync_token_and_do_not_expose_credentials() {
                 client_secret: "private-secret".into(),
                 refresh_token: "private-refresh".into(),
             }),
+            ics_feeds: Vec::new(),
         })
         .unwrap();
     let status = serde_json::to_string(&client.calendar_status().unwrap()).unwrap();
@@ -910,6 +914,7 @@ fn calendar_handoff_waits_for_the_active_google_round() {
                 client_secret: "secret".into(),
                 refresh_token: "refresh".into(),
             }),
+            ics_feeds: Vec::new(),
         })
         .unwrap();
     let (started_tx, started_rx) = std::sync::mpsc::channel();
@@ -931,6 +936,7 @@ fn calendar_handoff_waits_for_the_active_google_round() {
             runner: CalendarRunner::ThisDevice,
             device_id: "b".into(),
             credentials: None,
+            ics_feeds: Vec::new(),
         });
         done_tx.send(result.is_ok()).unwrap();
     });
@@ -1939,6 +1945,7 @@ fn a_caldav_account_moves_to_the_server_and_back_with_its_password() {
             password: String::new(),
             ..account.clone()
         }),
+        ics_feeds: Vec::new(),
     });
     assert!(incomplete.is_err(), "a CalDAV account needs its password");
 
@@ -1948,6 +1955,7 @@ fn a_caldav_account_moves_to_the_server_and_back_with_its_password() {
             device_id: a_id.clone(),
             credentials: None,
             caldav: Some(account.clone()),
+            ics_feeds: Vec::new(),
         })
         .unwrap();
     assert!(transfer.caldav.is_none() && transfer.credentials.is_none());
@@ -1962,6 +1970,7 @@ fn a_caldav_account_moves_to_the_server_and_back_with_its_password() {
             device_id: a_id,
             credentials: None,
             caldav: None,
+            ics_feeds: Vec::new(),
         })
         .unwrap();
     let returned = back.caldav.expect("the account comes back");
@@ -2002,6 +2011,7 @@ fn calendar_status_surfaces_active_lease_and_disconnect_clears_server_runner() {
                 refresh_token: "rt".into(),
             }),
             caldav: None,
+            ics_feeds: Vec::new(),
         })
         .unwrap();
     let before = client.calendar_status().unwrap();
@@ -2015,4 +2025,215 @@ fn calendar_status_surfaces_active_lease_and_disconnect_clears_server_runner() {
     assert!(after.sources.is_empty());
     let file = std::fs::read_to_string(state.config.data_dir.join("calendar.json")).unwrap();
     assert!(!file.contains("secret-should-disappear"), "{file}");
+}
+
+#[test]
+fn outbound_private_ics_feed_serves_valid_ical_honors_etag_privacy_and_revocation() {
+    use taskmaster_core::calendar::*;
+    let (url, state) = server(Config {
+        auth: AuthMode::Token,
+        public_url: Some("https://tasks.example.org".into()),
+        ..Config::default()
+    });
+    let sync_token = state.tokens.add("laptop", Scope::Sync).unwrap();
+    let client = Client::new(&url, Some(sync_token));
+
+    // Seed a task + time block + skipped task on the server store.
+    let now = now_ms();
+    let today = utc_date(now);
+    {
+        let mut store = state.store();
+        let t = store
+            .execute(Command::CreateTask {
+                task: NewTask {
+                    title: "Board presentation".into(),
+                    today_on: Some(today.clone()),
+                    due_date: Some(today.clone()),
+                    ..NewTask::default()
+                },
+            })
+            .unwrap()
+            .tasks
+            .remove(0);
+        store
+            .execute(Command::CreateTimeBlock {
+                block: NewTimeBlock {
+                    id: None,
+                    task_id: t.id,
+                    start_at: now,
+                    end_at: now + 3_600_000,
+                    outcome: None,
+                },
+            })
+            .unwrap();
+        let skipped = store
+            .execute(Command::CreateTask {
+                task: NewTask {
+                    title: "Hidden draft".into(),
+                    today_on: Some(today),
+                    ..NewTask::default()
+                },
+            })
+            .unwrap()
+            .tasks
+            .remove(0);
+        store
+            .execute(Command::UpdateTask {
+                id: skipped.id,
+                changes: vec![TaskChange::PlanSkipCalendar(true)],
+            })
+            .unwrap();
+    }
+
+    // Create a normal feed link and a private-titles feed link.
+    let issued = client
+        .create_calendar_feed(&NewCalendarFeedLink {
+            label: "Proton".into(),
+            private_titles: false,
+        })
+        .unwrap();
+    assert!(issued.token.starts_with("tmc_"));
+    assert_eq!(
+        issued.url.as_deref(),
+        Some(
+            format!(
+                "https://tasks.example.org/calendar/feed/{}.ics",
+                issued.token
+            )
+            .as_str()
+        )
+    );
+    let redacted = client
+        .create_calendar_feed(&NewCalendarFeedLink {
+            label: "Work Outlook".into(),
+            private_titles: true,
+        })
+        .unwrap();
+    assert_eq!(client.calendar_feeds().unwrap().len(), 2);
+
+    // Fetch unauthenticated with path token -> valid RFC 5545 + ETag -> 304 on repeat.
+    let http: ureq::Agent = ureq::Agent::config_builder()
+        .http_status_as_error(false)
+        .build()
+        .into();
+    let feed_url = format!("{url}/calendar/feed/{}.ics", issued.token);
+    let mut resp = http.get(&feed_url).call().unwrap();
+    assert_eq!(resp.status().as_u16(), 200);
+    assert!(
+        resp.headers()
+            .get("content-type")
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .contains("text/calendar")
+    );
+    let etag = resp
+        .headers()
+        .get("etag")
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .to_owned();
+    let body = resp.body_mut().read_to_string().unwrap();
+    let parsed = taskmaster_client::ical::parse(&body).unwrap();
+    let events = taskmaster_client::ical::events(&parsed);
+    let titles: Vec<&str> = events.iter().filter_map(|e| e.summary.as_deref()).collect();
+    assert!(titles.contains(&"Board presentation"), "{titles:?}");
+    assert!(!titles.contains(&"Hidden draft"), "{titles:?}");
+
+    let not_mod = http
+        .get(&feed_url)
+        .header("if-none-match", &etag)
+        .call()
+        .unwrap();
+    assert_eq!(not_mod.status().as_u16(), 304);
+
+    // Private-titles link hides task titles.
+    let priv_body = http
+        .get(&format!("{url}/calendar/feed/{}.ics", redacted.token))
+        .call()
+        .unwrap()
+        .body_mut()
+        .read_to_string()
+        .unwrap();
+    assert!(!priv_body.contains("Board presentation"), "{priv_body}");
+    assert!(priv_body.contains("SUMMARY:Focus block"), "{priv_body}");
+
+    // Revoking immediately returns 404.
+    client.revoke_calendar_feed(&issued.link.id).unwrap();
+    let gone = http.get(&feed_url).call().unwrap();
+    assert_eq!(gone.status().as_u16(), 404);
+}
+
+#[test]
+fn server_subscribes_updates_and_removes_inbound_ics_feeds() {
+    use std::io::{BufRead, BufReader, Write};
+    use std::net::TcpListener;
+    use taskmaster_core::calendar::*;
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let now = now_ms();
+    let today = utc_date(now);
+    let date_compact = today.replace('-', "");
+    let ics = format!(
+        "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nX-WR-CALNAME:Team Holidays\r\n\
+         BEGIN:VEVENT\r\nUID:hol-1\r\nDTSTART;VALUE=DATE:{date_compact}\r\n\
+         TRANSP:TRANSPARENT\r\nSUMMARY:Company Day\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+    );
+    let feed_server = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut reader = BufReader::new(stream.try_clone().unwrap());
+        loop {
+            let mut line = String::new();
+            if reader.read_line(&mut line).unwrap() == 0 || line == "\r\n" {
+                break;
+            }
+        }
+        let resp = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: text/calendar\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{ics}",
+            ics.len()
+        );
+        let _ = stream.write_all(resp.as_bytes());
+    });
+
+    let (url, _state) = server(Config::default());
+    let client = Client::new(&url, None);
+    let status = client
+        .calendar_add_ics(&IcsFeedInput {
+            url: format!("http://127.0.0.1:{port}/holidays.ics"),
+            name: String::new(),
+            color: Some("#2f9e44".into()),
+        })
+        .unwrap();
+    feed_server.join().unwrap();
+    assert_eq!(status.ics_feeds.len(), 1);
+    assert_eq!(status.ics_feeds[0].name, "Team Holidays");
+    let feed_id = status.ics_feeds[0].id.clone();
+
+    let events = client
+        .calendar_events(&EventRange {
+            from: now - 86_400_000,
+            to: now + 2 * 86_400_000,
+            from_date: today.clone(),
+            to_date: utc_date(now + 2 * 86_400_000),
+        })
+        .unwrap();
+    assert!(events.iter().any(|e| e.title == "Company Day"));
+
+    let updated = client
+        .calendar_update_ics(
+            &feed_id,
+            &IcsFeedUpdate {
+                name: Some("Holidays".into()),
+                color: None,
+                shown: Some(false),
+            },
+        )
+        .unwrap();
+    assert_eq!(updated.ics_feeds[0].name, "Holidays");
+    assert!(!updated.ics_feeds[0].shown);
+
+    let removed = client.calendar_remove_ics(&feed_id).unwrap();
+    assert!(removed.ics_feeds.is_empty());
 }
