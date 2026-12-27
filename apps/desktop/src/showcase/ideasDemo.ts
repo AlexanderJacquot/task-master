@@ -263,7 +263,12 @@ const events = [
 
 const status: CalendarStatus = {
   configured: true,
+  provider: "google",
+  account_label: "demo@example.com",
   runner: "this_device",
+  runner_state: "local_only",
+  server_host: null,
+  google_builtin: true,
   can_set_runner: false,
   client_id: "",
   connected: true,

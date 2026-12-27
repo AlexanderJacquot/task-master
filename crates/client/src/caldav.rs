@@ -445,9 +445,8 @@ impl<T: Transport> CaldavCalendar<T> {
                 key: event.key.clone(),
                 location: event.location.clone(),
                 link: None,
-                // TRANSP and CLASS are not read yet (ADR 038): the meeting is left as it is.
-                show_as: None,
-                private: None,
+                show_as: Some(ical::show_as(event, Some(&self.account.username))),
+                private: Some(ical::is_private(event)),
             });
         }
         out
@@ -643,8 +642,8 @@ impl<T: Transport> CaldavCalendar<T> {
             key: Some(body.key.clone()),
             location: None,
             link: None,
-            show_as: None,
-            private: None,
+            show_as: Some(body.show_as),
+            private: body.private,
         }
     }
 }
@@ -809,8 +808,8 @@ impl<T: Transport> CalendarProvider for CaldavCalendar<T> {
                     key: event.key.clone(),
                     location: event.location.clone(),
                     link: None,
-                    show_as: None,
-                    private: None,
+                    show_as: Some(ical::show_as(event, Some(&self.account.username))),
+                    private: Some(ical::is_private(event)),
                 });
             }
         }

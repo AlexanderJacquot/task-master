@@ -349,5 +349,76 @@ fn writes_a_meetings_show_as_and_privacy() {
     let free = write_event("uid-m", &meeting(ShowAs::Free, Some(true)), 0);
     assert!(free.contains("TRANSP:TRANSPARENT\r\n"));
     // Written tentative, read back as a live event.
-    assert!(!read(&maybe)[0].cancelled);
+    let read_maybe = &read(&maybe)[0];
+    assert!(!read_maybe.cancelled);
+    assert_eq!(show_as(read_maybe, None), ShowAs::Tentative);
+    assert!(!is_private(read_maybe));
+    let read_busy = &read(&busy)[0];
+    assert_eq!(show_as(read_busy, None), ShowAs::Busy);
+    assert!(is_private(read_busy));
+    let read_free = &read(&free)[0];
+    assert_eq!(show_as(read_free, None), ShowAs::Free);
+    assert!(is_private(read_free));
+    // Leaving `private: None` omits `CLASS` (dedicated task-master calendar default).
+    let plain = write_event("uid-p", &meeting(ShowAs::Busy, None), 0);
+    assert!(!plain.contains("CLASS:"));
+}
+
+#[test]
+fn reads_show_as_and_privacy_from_transp_status_partstat_and_class() {
+    let ics = "\
+BEGIN:VCALENDAR\r\n\
+VERSION:2.0\r\n\
+BEGIN:VEVENT\r\n\
+UID:holiday\r\n\
+DTSTART;VALUE=DATE:20261105\r\n\
+TRANSP:TRANSPARENT\r\n\
+CLASS:PUBLIC\r\n\
+SUMMARY:Holiday\r\n\
+END:VEVENT\r\n\
+BEGIN:VEVENT\r\n\
+UID:maybe\r\n\
+DTSTART:20261105T100000Z\r\n\
+DTEND:20261105T110000Z\r\n\
+STATUS:TENTATIVE\r\n\
+CLASS:CONFIDENTIAL\r\n\
+SUMMARY:Maybe\r\n\
+END:VEVENT\r\n\
+BEGIN:VEVENT\r\n\
+UID:declined\r\n\
+DTSTART:20261105T120000Z\r\n\
+DTEND:20261105T130000Z\r\n\
+TRANSP:OPAQUE\r\n\
+ATTENDEE;PARTSTAT=ACCEPTED:mailto:other@example.com\r\n\
+ATTENDEE;PARTSTAT=DECLINED:MAILTO:Alice@Example.com\r\n\
+CLASS:PRIVATE\r\n\
+SUMMARY:Skipped\r\n\
+END:VEVENT\r\n\
+BEGIN:VEVENT\r\n\
+UID:tentative-rsvp\r\n\
+DTSTART:20261105T140000Z\r\n\
+DTEND:20261105T150000Z\r\n\
+ATTENDEE;PARTSTAT=TENTATIVE:mailto:alice@example.com\r\n\
+SUMMARY:RSVP maybe\r\n\
+END:VEVENT\r\n\
+END:VCALENDAR\r\n";
+    let events = read(ics);
+    assert_eq!(events.len(), 4);
+    assert_eq!(show_as(&events[0], Some("alice@example.com")), ShowAs::Free);
+    assert!(!is_private(&events[0]));
+    assert_eq!(
+        show_as(&events[1], Some("alice@example.com")),
+        ShowAs::Tentative
+    );
+    assert!(is_private(&events[1]));
+    // Self declined overrides TRANSP:OPAQUE.
+    assert_eq!(show_as(&events[2], Some("alice@example.com")), ShowAs::Free);
+    // Another account doesn't match the declined attendee, so it stays Busy.
+    assert_eq!(show_as(&events[2], Some("other@example.com")), ShowAs::Busy);
+    assert!(is_private(&events[2]));
+    assert_eq!(
+        show_as(&events[3], Some("alice@example.com")),
+        ShowAs::Tentative
+    );
+    assert!(!is_private(&events[3]));
 }

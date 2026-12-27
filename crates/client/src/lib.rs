@@ -454,6 +454,10 @@ impl Client {
         self.post_json("/calendar/runner", request)
     }
 
+    pub fn calendar_disconnect(&self) -> Result<taskmaster_core::calendar::RunnerStatus> {
+        self.post_json("/calendar/disconnect", &())
+    }
+
     pub fn calendar_lease(&self, device_id: &str, release: bool) -> Result<bool> {
         self.post_json(
             "/calendar/lease",

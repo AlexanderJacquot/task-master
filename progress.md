@@ -4,6 +4,44 @@ Running log for task-master. Read at the start of every session; update at the e
 
 ## Current milestone
 
+**Calendar fixes, Google 1-click connect & Settings → Calendar revamp** (2026-12-27, branch
+`feat/calendar-revamp`, off `main` at `be2f8ca`; tasks `01a2b44c-58a4`..`58eb`, `01a29d3c`).
+No database schema change; sync server adds `POST /calendar/disconnect` and `active_device_id`
+on `GET /calendar/status`.
+- **7 calendar bugs fixed**:
+  1. Sync-server disconnect (`server_sync::disconnect`) now pauses both Google (when signed in)
+     and CalDAV identically so a detached desktop never runs unleased, and `CalendarStatus`
+     surfaces the explicit `paused_no_server` state with working **Resume on this device** and
+     **Disconnect** actions (plus 1-step **Disconnect** directly from `Server` via
+     `POST /calendar/disconnect`).
+  2. Multi-desktop handoff (`set_calendar_runner`) clears the opposite provider (`google` vs
+     `caldav`), demotes stale local `runner: Server` config when the server reports
+     `runner != Server`, and exposes live desktop leases via `RunnerStatus.active_device_id`
+     (`other_device` state).
+  3. Server worker (`crates/server/src/calendar.rs`) caches `GoogleCalendar` and
+     `CaldavCalendar` instances across sync cycles while credentials are unchanged (preserving
+     Google access tokens and CalDAV ETags/UIDs/clock).
+  4. Desktop background loop (`calendar_sync::run`) tracks `server_running` and stops polling
+     `GET /calendar/status` on every task edit when neither this device nor the server runs
+     Calendar.
+  5. CalDAV (`crates/client/src/ical/mod.rs`, `caldav.rs`) reads `TRANSP`, `STATUS`, `CLASS`
+     and self `ATTENDEE` `PARTSTAT` into `show_as` / `private` on both meetings and shown
+     calendars, and omits `CLASS` when `EventBody.private` is `None`.
+  6. Planner (`CalendarPage.tsx`) excludes `show_as === "free"` timed events and meetings from
+     `busyEvents`.
+  7. `EventDetails` labels external links by destination/provider (`Open in Google Calendar`,
+     `Open in Outlook`, or `Open event link`), and Settings surfaces the connected Google email
+     from the primary `calendarList` entry.
+- **Google 1-click connect & Settings → Calendar UI revamp**:
+  - `build.rs` and `.github/workflows/release.yml` inject optional `TM_GOOGLE_CLIENT_ID` and
+    `TM_GOOGLE_CLIENT_SECRET` at CI build time (ADR 014 amendment). Built-in connections keep
+    empty `client_id`/`client_secret` locally, resolve full credentials for sync and server
+    handoff, and normalize back on return.
+  - Revamped `CalendarSettings.tsx` and `CaldavConnect.tsx` with 3 provider cards, 1-click
+    Google connect with collapsed **Advanced: use your own Google Cloud OAuth client**, 5
+    explicit connection/runner states, named `Sync server (<host>)` switch with 1-step
+    Disconnect, and split write-target vs read-only calendar lists.
+
 **Release 0.43.1** (2026-12-23, on `main`, tag `v0.43.1`; notes `docs/releases/0.43.1.md`): PR #45
 (Android widget previews and Settings → Widgets). Schema 32, unchanged; no server change.
 

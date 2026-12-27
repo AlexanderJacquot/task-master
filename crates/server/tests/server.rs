@@ -1968,3 +1968,51 @@ fn a_caldav_account_moves_to_the_server_and_back_with_its_password() {
     assert!(returned == account, "with its password and home");
     assert!(back.credentials.is_none());
 }
+
+#[test]
+fn calendar_status_surfaces_active_lease_and_disconnect_clears_server_runner() {
+    use taskmaster_core::calendar::*;
+    let (url, state) = server(Config::default());
+    let client = Client::new(&url, None);
+    let a = device();
+    let a_id = a.lock().unwrap().device_id().to_owned();
+
+    // Active desktop lease is surfaced on /calendar/status and cleared on release.
+    assert!(client.calendar_status().unwrap().active_device_id.is_none());
+    assert!(client.calendar_lease(&a_id, false).unwrap());
+    assert_eq!(
+        client
+            .calendar_status()
+            .unwrap()
+            .active_device_id
+            .as_deref(),
+        Some(a_id.as_str())
+    );
+    assert!(client.calendar_lease(&a_id, true).unwrap());
+    assert!(client.calendar_status().unwrap().active_device_id.is_none());
+
+    // Move Google to Server, then disconnect in one step.
+    client
+        .calendar_runner(&RunnerRequest {
+            runner: CalendarRunner::Server,
+            device_id: a_id,
+            credentials: Some(GoogleCredentials {
+                client_id: "cid".into(),
+                client_secret: "secret-should-disappear".into(),
+                refresh_token: "rt".into(),
+            }),
+            caldav: None,
+        })
+        .unwrap();
+    let before = client.calendar_status().unwrap();
+    assert_eq!(before.runner, CalendarRunner::Server);
+    assert!(before.connected);
+    assert!(before.active_device_id.is_none());
+
+    let after = client.calendar_disconnect().unwrap();
+    assert_eq!(after.runner, CalendarRunner::ThisDevice);
+    assert!(!after.connected);
+    assert!(after.sources.is_empty());
+    let file = std::fs::read_to_string(state.config.data_dir.join("calendar.json")).unwrap();
+    assert!(!file.contains("secret-should-disappear"), "{file}");
+}

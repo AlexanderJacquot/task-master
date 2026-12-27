@@ -28,7 +28,7 @@ use tauri::{AppHandle, Manager, State};
 use tauri_plugin_opener::OpenerExt;
 use tauri_specta::Event;
 
-use crate::config::{CaldavConfig, GoogleAccount, OutlookAccount};
+use crate::config::{AppConfig, CaldavConfig, GoogleAccount, OutlookAccount};
 use crate::google::{self, GoogleCalendar};
 use crate::{AppState, CommandResult, internal, invalid, keychain, with_store};
 
@@ -41,15 +41,46 @@ const FIRST: Duration = Duration::from_secs(10);
 const LOG_FILE: &str = "calendar.log";
 const LOG_MAX: u64 = 512 * 1024;
 
+/// Which calendar provider is currently connected (or `None`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "snake_case")]
+pub enum CalendarKind {
+    #[default]
+    None,
+    Google,
+    OutlookCom,
+    Caldav,
+}
+
+/// Where calendar sync runs, explicitly distinguishing all 5 UI states.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "snake_case")]
+pub enum CalendarRunnerState {
+    #[default]
+    ThisDevice,
+    Server,
+    OtherDevice,
+    PausedNoServer,
+    LocalOnly,
+}
+
 /// What settings and the calendar page show.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, specta::Type)]
 pub struct CalendarStatus {
-    /// An OAuth client is saved.
+    /// An OAuth client or account is saved.
     pub configured: bool,
+    pub provider: CalendarKind,
+    /// Google primary email, Outlook mailbox, or CalDAV user name.
+    pub account_label: Option<String>,
     pub runner: CalendarRunner,
+    pub runner_state: CalendarRunnerState,
+    /// Host of the joined personal sync server (e.g. `tasks.solarnexus.space`).
+    pub server_host: Option<String>,
+    /// Whether this build ships built-in Google Desktop OAuth credentials.
+    pub google_builtin: bool,
     pub can_set_runner: bool,
     pub client_id: String,
-    /// Signed in (a refresh token is saved).
+    /// Signed in (a refresh token, CalDAV account, or Outlook profile is saved).
     pub connected: bool,
     pub syncing: bool,
     pub last_sync_at: Option<i64>,
@@ -83,6 +114,12 @@ pub struct CalendarRuntime {
     kick: Sender<()>,
     /// The next sync may start Outlook (connecting, "Sync now"); others wait for it.
     start_outlook: AtomicBool,
+    /// Last known state of whether the joined personal sync server is running Calendar.
+    /// Avoids polling `GET /calendar/status` on every task edit when no calendar is connected.
+    server_running: AtomicBool,
+    /// True while `set_calendar_runner` is moving ownership, preventing status reads from
+    /// treating the in-flight local `runner: Server` pause as stale.
+    handoff_in_progress: AtomicBool,
 }
 
 impl CalendarRuntime {
@@ -94,6 +131,8 @@ impl CalendarRuntime {
                 gate: Mutex::new(()),
                 kick,
                 start_outlook: AtomicBool::new(false),
+                server_running: AtomicBool::new(false),
+                handoff_in_progress: AtomicBool::new(false),
             },
             kicks,
         )
@@ -102,6 +141,23 @@ impl CalendarRuntime {
     /// Asks for a sync soon.
     pub fn kick(&self) {
         let _ = self.kick.send(());
+    }
+
+    pub fn is_server_running(&self) -> bool {
+        self.server_running.load(Ordering::Relaxed)
+    }
+
+    pub fn set_server_running(&self, running: bool) {
+        self.server_running.store(running, Ordering::Relaxed);
+    }
+
+    fn is_handoff_in_progress(&self) -> bool {
+        self.handoff_in_progress.load(Ordering::SeqCst)
+    }
+
+    fn begin_handoff(&self) -> HandoffGuard<'_> {
+        self.handoff_in_progress.store(true, Ordering::SeqCst);
+        HandoffGuard(self)
     }
 
     /// Whether a committed batch touched what is pushed (tasks, time blocks, meetings).
@@ -115,56 +171,396 @@ impl CalendarRuntime {
     }
 }
 
+struct HandoffGuard<'a>(&'a CalendarRuntime);
+
+impl Drop for HandoffGuard<'_> {
+    fn drop(&mut self) {
+        self.0.handoff_in_progress.store(false, Ordering::SeqCst);
+    }
+}
+
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
+fn builtin_google_client() -> Option<(&'static str, &'static str)> {
+    resolve_builtin_client(
+        option_env!("TM_GOOGLE_CLIENT_ID"),
+        option_env!("TM_GOOGLE_CLIENT_SECRET"),
+    )
+}
+
+fn resolve_builtin_client<'a>(
+    id: Option<&'a str>,
+    secret: Option<&'a str>,
+) -> Option<(&'a str, &'a str)> {
+    let id = id?.trim();
+    let secret = secret?.trim();
+    (!id.is_empty() && !secret.is_empty()).then_some((id, secret))
+}
+
+fn effective_google_credentials(account: &GoogleAccount) -> Option<GoogleCredentials> {
+    effective_google_credentials_with(account, builtin_google_client())
+}
+
+fn effective_google_credentials_with(
+    account: &GoogleAccount,
+    builtin: Option<(&str, &str)>,
+) -> Option<GoogleCredentials> {
+    let refresh_token = account.refresh_token.as_ref()?.trim();
+    if refresh_token.is_empty() {
+        return None;
+    }
+    let id = account.client_id.trim();
+    let secret = account.client_secret.trim();
+    if !id.is_empty() {
+        if !secret.is_empty() {
+            return Some(GoogleCredentials {
+                client_id: id.to_owned(),
+                client_secret: secret.to_owned(),
+                refresh_token: refresh_token.to_owned(),
+            });
+        }
+        if let Some((bid, bsecret)) = builtin
+            && bid == id
+        {
+            return Some(GoogleCredentials {
+                client_id: bid.to_owned(),
+                client_secret: bsecret.to_owned(),
+                refresh_token: refresh_token.to_owned(),
+            });
+        }
+        return None;
+    }
+    let (bid, bsecret) = builtin?;
+    Some(GoogleCredentials {
+        client_id: bid.to_owned(),
+        client_secret: bsecret.to_owned(),
+        refresh_token: refresh_token.to_owned(),
+    })
+}
+
+fn primary_google_email(sources: &[CalendarSource]) -> Option<String> {
+    sources
+        .iter()
+        .find(|s| s.primary)
+        .map(|s| s.id.trim().to_owned())
+        .filter(|id| !id.is_empty())
+}
+
+fn extract_host(url: &str) -> Option<String> {
+    if let Ok(parsed) = url::Url::parse(url.trim())
+        && let Some(host) = parsed.host_str()
+        && !host.is_empty()
+    {
+        return Some(host.to_owned());
+    }
+    let stripped = url
+        .trim()
+        .split_once("://")
+        .map_or(url.trim(), |(_, rest)| rest)
+        .split('/')
+        .next()
+        .unwrap_or("")
+        .trim();
+    (!stripped.is_empty()).then(|| stripped.to_owned())
+}
+
+fn server_host(state: &AppState) -> Option<String> {
+    lock(&state.config)
+        .sync
+        .as_ref()
+        .filter(|a| a.joined)
+        .and_then(|a| extract_host(&a.url))
+}
+
+/// Pauses any connected local Google or CalDAV calendar when disconnecting the personal
+/// sync server so the detached desktop cannot keep syncing without a server lease.
+pub fn pause_on_sync_disconnect(config: &mut AppConfig) -> bool {
+    let mut changed = false;
+    if let Some(google) = &mut config.google
+        && google.refresh_token.is_some()
+        && google.runner != CalendarRunner::Server
+    {
+        google.runner = CalendarRunner::Server;
+        changed = true;
+    }
+    if let Some(caldav) = &mut config.caldav
+        && caldav.runner != CalendarRunner::Server
+    {
+        caldav.runner = CalendarRunner::Server;
+        changed = true;
+    }
+    changed
+}
+
+fn demote_stale_server_runner(
+    config: &mut AppConfig,
+    removed_caldav: &mut Option<(String, String)>,
+) -> bool {
+    let mut changed = false;
+    if config
+        .caldav
+        .as_ref()
+        .is_some_and(|c| c.runner == CalendarRunner::Server)
+        && let Some(old) = config.caldav.take()
+    {
+        *removed_caldav = Some((old.server_url, old.username));
+        changed = true;
+    }
+    if let Some(google) = &mut config.google
+        && google.runner == CalendarRunner::Server
+    {
+        google.refresh_token = None;
+        google.runner = CalendarRunner::ThisDevice;
+        if google.client_id.trim().is_empty() {
+            config.google = None;
+        }
+        changed = true;
+    }
+    changed
+}
+
+fn clear_stale_server_runner(state: &AppState) -> CommandResult<()> {
+    let mut removed_caldav = None;
+    let changed = {
+        let mut config = lock(&state.config);
+        let changed = demote_stale_server_runner(&mut config, &mut removed_caldav);
+        if changed {
+            config
+                .save(&state.config_path)
+                .map_err(|e| internal(format!("cannot save settings: {e}")))?;
+        }
+        changed
+    };
+    if let Some((server_url, username)) = removed_caldav {
+        let _ = keychain::delete(&keychain::caldav_entry(&server_url, &username));
+    }
+    if changed {
+        with_store(state, |s| s.clear_calendar_sync())?;
+        *lock(&state.calendar.run) = Run::default();
+    }
+    Ok(())
+}
+
+fn apply_caldav_handoff(config: &mut AppConfig, c: CaldavCredentials, runner: CalendarRunner) {
+    config.caldav = Some(CaldavConfig {
+        server_url: c.server_url,
+        username: c.username,
+        home_url: c.home_url,
+        runner,
+    });
+    // Clear any leftover Google connection so one account stays active at a time.
+    if let Some(google) = &mut config.google {
+        google.refresh_token = None;
+        google.runner = CalendarRunner::ThisDevice;
+        if google.client_id.trim().is_empty() {
+            config.google = None;
+        }
+    }
+}
+
+fn apply_google_handoff(
+    config: &mut AppConfig,
+    c: GoogleCredentials,
+    runner: CalendarRunner,
+    builtin: Option<(&str, &str)>,
+) -> Option<(String, String)> {
+    let uses_builtin = builtin.is_some_and(|(bid, _)| bid == c.client_id.trim());
+    let (client_id, client_secret) = if uses_builtin {
+        (String::new(), String::new())
+    } else {
+        (c.client_id, c.client_secret)
+    };
+    config.google = Some(GoogleAccount {
+        client_id,
+        client_secret,
+        refresh_token: Some(c.refresh_token),
+        runner,
+    });
+    // Clear any leftover CalDAV connection (which takes priority in `run` if kept).
+    config
+        .caldav
+        .take()
+        .map(|old| (old.server_url, old.username))
+}
+
+fn should_poll_server_when_disconnected(kicked: bool, server_running: bool) -> bool {
+    !kicked || server_running
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_local_status(
+    account: Option<GoogleAccount>,
+    outlook: Option<OutlookAccount>,
+    caldav: Option<CaldavConfig>,
+    sources: Vec<CalendarSource>,
+    run: &Run,
+    has_server: bool,
+    server_host: Option<String>,
+    other_device_active: bool,
+    google_builtin: bool,
+    outlook_available: bool,
+) -> CalendarStatus {
+    let client_id = account
+        .as_ref()
+        .map(|a| a.client_id.clone())
+        .unwrap_or_default();
+    if let Some(outlook) = outlook {
+        return CalendarStatus {
+            configured: true,
+            provider: CalendarKind::OutlookCom,
+            account_label: Some(outlook.mailbox.clone()),
+            runner: CalendarRunner::ThisDevice,
+            runner_state: CalendarRunnerState::LocalOnly,
+            server_host,
+            google_builtin,
+            can_set_runner: false,
+            client_id,
+            connected: true,
+            syncing: run.syncing,
+            last_sync_at: run.last_sync_at,
+            last_error: run.last_error.clone(),
+            last_report: run.last_report.clone(),
+            sources,
+            outlook_available,
+            outlook: Some(outlook.mailbox),
+            caldav: None,
+        };
+    }
+    if let Some(caldav) = caldav {
+        let runner_state = if caldav.runner == CalendarRunner::Server {
+            if has_server {
+                CalendarRunnerState::Server
+            } else {
+                CalendarRunnerState::PausedNoServer
+            }
+        } else if has_server {
+            CalendarRunnerState::ThisDevice
+        } else {
+            CalendarRunnerState::LocalOnly
+        };
+        return CalendarStatus {
+            configured: true,
+            provider: CalendarKind::Caldav,
+            account_label: Some(caldav.username.clone()),
+            runner: caldav.runner,
+            runner_state,
+            server_host,
+            google_builtin,
+            can_set_runner: has_server,
+            client_id,
+            connected: true,
+            syncing: run.syncing,
+            last_sync_at: run.last_sync_at,
+            last_error: run.last_error.clone(),
+            last_report: run.last_report.clone(),
+            sources,
+            outlook_available,
+            outlook: None,
+            caldav: Some(CaldavAccount {
+                server_url: caldav.server_url,
+                username: caldav.username,
+            }),
+        };
+    }
+    if let Some(google) = account.as_ref().filter(|a| a.refresh_token.is_some()) {
+        let runner_state = if google.runner == CalendarRunner::Server {
+            if has_server {
+                CalendarRunnerState::Server
+            } else {
+                CalendarRunnerState::PausedNoServer
+            }
+        } else if has_server {
+            CalendarRunnerState::ThisDevice
+        } else {
+            CalendarRunnerState::LocalOnly
+        };
+        return CalendarStatus {
+            configured: true,
+            provider: CalendarKind::Google,
+            account_label: primary_google_email(&sources),
+            runner: google.runner,
+            runner_state,
+            server_host,
+            google_builtin,
+            can_set_runner: has_server,
+            client_id,
+            connected: true,
+            syncing: run.syncing,
+            last_sync_at: run.last_sync_at,
+            last_error: run.last_error.clone(),
+            last_report: run.last_report.clone(),
+            sources,
+            outlook_available,
+            outlook: None,
+            caldav: None,
+        };
+    }
+    let runner_state = if other_device_active {
+        CalendarRunnerState::OtherDevice
+    } else if has_server {
+        CalendarRunnerState::ThisDevice
+    } else {
+        CalendarRunnerState::LocalOnly
+    };
+    CalendarStatus {
+        configured: account.is_some(),
+        provider: CalendarKind::None,
+        account_label: None,
+        runner: CalendarRunner::ThisDevice,
+        runner_state,
+        server_host,
+        google_builtin,
+        can_set_runner: false,
+        client_id,
+        connected: false,
+        syncing: run.syncing,
+        last_sync_at: run.last_sync_at,
+        last_error: run.last_error.clone(),
+        last_report: run.last_report.clone(),
+        sources,
+        outlook_available,
+        outlook: None,
+        caldav: None,
+    }
+}
+
 pub fn status(state: &AppState) -> CommandResult<CalendarStatus> {
-    let (account, outlook, caldav) = {
+    status_with_lease(state, false)
+}
+
+fn status_with_lease(state: &AppState, other_device_active: bool) -> CommandResult<CalendarStatus> {
+    let (account, outlook, caldav, has_server, host) = {
         let config = lock(&state.config);
+        let synced = config.sync.as_ref().filter(|a| a.joined);
         (
             config.google.clone(),
             config.outlook.clone(),
             config.caldav.clone(),
+            synced.is_some(),
+            synced.and_then(|a| extract_host(&a.url)),
         )
     };
     let sources = lock(&state.store)
         .calendar_sources()
         .map_err(crate::CommandError::from)?;
     let run = lock(&state.calendar.run);
-    Ok(CalendarStatus {
-        configured: account.is_some() || outlook.is_some() || caldav.is_some(),
-        runner: match &caldav {
-            Some(c) => c.runner,
-            None => account
-                .as_ref()
-                .filter(|_| outlook.is_none())
-                .map(|a| a.runner)
-                .unwrap_or_default(),
-        },
-        can_set_runner: server_client(state).is_some() && outlook.is_none(),
-        client_id: account
-            .as_ref()
-            .map(|a| a.client_id.clone())
-            .unwrap_or_default(),
-        connected: outlook.is_some()
-            || caldav.is_some()
-            || account.as_ref().is_some_and(|a| a.refresh_token.is_some()),
-        syncing: run.syncing,
-        last_sync_at: run.last_sync_at,
-        last_error: run.last_error.clone(),
-        last_report: run.last_report.clone(),
+    Ok(build_local_status(
+        account,
+        outlook,
+        caldav,
         sources,
-        outlook_available: taskmaster_outlook::available(),
-        outlook: outlook.map(|o| o.mailbox),
-        caldav: caldav.map(|c| CaldavAccount {
-            server_url: c.server_url,
-            username: c.username,
-        }),
-    })
+        &run,
+        has_server,
+        host,
+        other_device_active,
+        builtin_google_client().is_some(),
+        taskmaster_outlook::available(),
+    ))
 }
 
-fn announce(app: &AppHandle) {
+pub(crate) fn announce(app: &AppHandle) {
     if let Ok(status) = remote_status(&app.state::<AppState>()) {
         let _ = CalendarSynced(status).emit(app);
     }
@@ -172,17 +568,20 @@ fn announce(app: &AppHandle) {
 
 /// The background loop: waits for a kick or the cycle, then syncs if signed in.
 pub fn run(app: AppHandle, kicks: Receiver<()>) {
-    let mut client: Option<(GoogleAccount, GoogleCalendar)> = None;
+    let mut client: Option<(GoogleCredentials, GoogleCalendar)> = None;
     // Made on this thread and kept on it: COM objects stay where they were made.
     let mut outlook: Option<OutlookCalendar> = None;
     let mut dav: Option<(CaldavConfig, CaldavCalendar)> = None;
     let mut wait = FIRST;
     loop {
-        match kicks.recv_timeout(wait) {
-            Ok(()) => while kicks.recv_timeout(SETTLE).is_ok() {},
-            Err(RecvTimeoutError::Timeout) => {}
+        let kicked = match kicks.recv_timeout(wait) {
+            Ok(()) => {
+                while kicks.recv_timeout(SETTLE).is_ok() {}
+                true
+            }
+            Err(RecvTimeoutError::Timeout) => false,
             Err(RecvTimeoutError::Disconnected) => return,
-        }
+        };
         wait = CYCLE;
         let state = app.state::<AppState>();
         let _gate = lock(&state.calendar.gate);
@@ -199,7 +598,9 @@ pub fn run(app: AppHandle, kicks: Receiver<()>) {
             client = None;
             if config.runner == CalendarRunner::Server {
                 dav = None;
-                announce(&app);
+                if server_client(&state).is_some() {
+                    announce(&app);
+                }
                 continue;
             }
             sync_caldav(&app, config, &mut dav, &kicks);
@@ -209,11 +610,21 @@ pub fn run(app: AppHandle, kicks: Receiver<()>) {
         let account = lock(&state.config).google.clone();
         if account
             .as_ref()
-            .is_some_and(|a| a.runner == CalendarRunner::Server)
-            || (account.as_ref().is_none_or(|a| a.refresh_token.is_none())
-                && server_client(&state).is_some())
+            .is_some_and(|a| a.refresh_token.is_some() && a.runner == CalendarRunner::Server)
         {
-            announce(&app);
+            client = None;
+            if server_client(&state).is_some() {
+                announce(&app);
+            }
+            continue;
+        }
+        if account.as_ref().is_none_or(|a| a.refresh_token.is_none()) {
+            client = None;
+            if server_client(&state).is_some()
+                && should_poll_server_when_disconnected(kicked, state.calendar.is_server_running())
+            {
+                announce(&app);
+            }
             continue;
         }
         let Some(account) =
@@ -222,11 +633,20 @@ pub fn run(app: AppHandle, kicks: Receiver<()>) {
             client = None;
             continue;
         };
-        // Reuse the client (and its access token) while the account is unchanged.
-        if client.as_ref().is_none_or(|(a, _)| *a != account) {
-            let refresh = account.refresh_token.clone().unwrap_or_default();
-            let google = GoogleCalendar::new(&account.client_id, &account.client_secret, &refresh);
-            client = Some((account, google));
+        let Some(creds) = effective_google_credentials(&account) else {
+            client = None;
+            lock(&state.calendar.run).last_error = Some(
+                "this build has no built-in Google OAuth client: reconnect with your own client"
+                    .into(),
+            );
+            announce(&app);
+            continue;
+        };
+        // Reuse the client (and its access token) while the credentials are unchanged.
+        if client.as_ref().is_none_or(|(c, _)| *c != creds) {
+            let google =
+                GoogleCalendar::new(&creds.client_id, &creds.client_secret, &creds.refresh_token);
+            client = Some((creds, google));
         }
         let Some((_, google)) = client.as_mut() else {
             continue;
@@ -431,8 +851,9 @@ pub fn calendar_status(app: AppHandle) -> CommandResult<CalendarStatus> {
     remote_status(&state)
 }
 
-/// Signs in to Google in the browser with the user's OAuth client, then syncs. An empty
-/// secret keeps the stored one. Waits for the sign-in (up to 5 minutes).
+/// Signs in to Google in the browser, then syncs. Empty `client_id` uses the built-in
+/// Desktop OAuth client (when compiled in); a non-empty `client_id` uses the user's own
+/// OAuth client (an empty secret keeps the stored one). Waits for the sign-in (up to 5 min).
 #[tauri::command(async)]
 #[specta::specta]
 pub fn google_connect(
@@ -442,8 +863,10 @@ pub fn google_connect(
 ) -> CommandResult<CalendarStatus> {
     let state = app.state::<AppState>();
     let _gate = lock(&state.calendar.gate);
-    if remote_status(&state)?.runner == CalendarRunner::Server {
-        return Err(invalid("move Calendar to this device before reconnecting"));
+    if remote_status(&state)?.runner_state == CalendarRunnerState::Server {
+        return Err(invalid(
+            "disconnect or move Calendar to this device before reconnecting",
+        ));
     }
     if lock(&state.config).outlook.is_some() {
         return Err(invalid(
@@ -456,20 +879,33 @@ pub fn google_connect(
         ));
     }
     let client_id = client_id.trim().to_owned();
-    if client_id.is_empty() {
-        return Err(invalid("paste the client ID of your Google OAuth client"));
-    }
-    let client_secret = match client_secret.trim() {
-        "" => lock(&state.config)
-            .google
-            .as_ref()
-            .filter(|a| a.client_id == client_id)
-            .map(|a| a.client_secret.clone())
-            .ok_or_else(|| invalid("paste the client secret of your Google OAuth client"))?,
-        secret => secret.to_owned(),
+    let (auth_id, auth_secret, stored_id, stored_secret) = if client_id.is_empty() {
+        let (bid, bsecret) = builtin_google_client().ok_or_else(|| {
+            invalid(
+                "this build has no built-in Google OAuth client; open Advanced to enter your own \
+                 client ID and secret",
+            )
+        })?;
+        (
+            bid.to_owned(),
+            bsecret.to_owned(),
+            String::new(),
+            String::new(),
+        )
+    } else {
+        let secret = match client_secret.trim() {
+            "" => lock(&state.config)
+                .google
+                .as_ref()
+                .filter(|a| a.client_id == client_id && !a.client_secret.is_empty())
+                .map(|a| a.client_secret.clone())
+                .ok_or_else(|| invalid("paste the client secret of your Google OAuth client"))?,
+            secret => secret.to_owned(),
+        };
+        (client_id.clone(), secret.clone(), client_id, secret)
     };
     let opener = app.clone();
-    let refresh = google::sign_in(&client_id, &client_secret, |url| {
+    let refresh = google::sign_in(&auth_id, &auth_secret, |url| {
         opener
             .opener()
             .open_url(url, None::<&str>)
@@ -479,8 +915,8 @@ pub fn google_connect(
     {
         let mut config = lock(&state.config);
         config.google = Some(GoogleAccount {
-            client_id,
-            client_secret,
+            client_id: stored_id,
+            client_secret: stored_secret,
             refresh_token: Some(refresh),
             runner: CalendarRunner::ThisDevice,
         });
@@ -492,33 +928,81 @@ pub fn google_connect(
     with_store(&state, |s| s.clear_calendar_sync())?;
     *lock(&state.calendar.run) = Run::default();
     state.calendar.kick();
-    status(&state)
+    let out = status(&state)?;
+    let _ = CalendarSynced(out.clone()).emit(&app);
+    Ok(out)
 }
 
-/// Signs out: forgets the token and the synced calendars (the events stay in Google). The
-/// OAuth client is kept for reconnecting.
+fn disconnect_server_if_running(state: &AppState) -> CommandResult<bool> {
+    let Some(server) = server_client(state) else {
+        return Ok(false);
+    };
+    let remote = server
+        .calendar_status()
+        .map_err(|e| internal(e.to_string()))?;
+    if remote.runner != CalendarRunner::Server || !remote.connected {
+        state.calendar.set_server_running(false);
+        return Ok(false);
+    }
+    server.calendar_disconnect().map_err(|e| match e {
+        taskmaster_client::Error::Http(404 | 405, _) => invalid(
+            "update your sync server to disconnect directly from the server, or move Calendar to \
+             this device first",
+        ),
+        other => internal(other.to_string()),
+    })?;
+    state.calendar.set_server_running(false);
+    Ok(true)
+}
+
+/// Signs out: forgets the token and the synced calendars (the events stay in Google). A
+/// custom OAuth client is kept for reconnecting; if running on the sync server, stops and
+/// clears the server runner in one step.
 #[tauri::command(async)]
 #[specta::specta]
 pub fn google_disconnect(app: AppHandle) -> CommandResult<CalendarStatus> {
     let state = app.state::<AppState>();
     let _gate = lock(&state.calendar.gate);
-    if remote_status(&state)?.runner == CalendarRunner::Server {
-        return Err(invalid("move Calendar to this device before disconnecting"));
-    }
+    let stopped_server = disconnect_server_if_running(&state)?;
+    let mut removed_caldav = None;
     let token = {
         let mut config = lock(&state.config);
-        let token = config.google.as_mut().and_then(|a| a.refresh_token.take());
+        let token = config.google.as_mut().and_then(|a| {
+            a.runner = CalendarRunner::ThisDevice;
+            a.refresh_token.take()
+        });
+        if config
+            .google
+            .as_ref()
+            .is_some_and(|a| a.client_id.trim().is_empty())
+        {
+            config.google = None;
+        }
+        if stopped_server
+            && config
+                .caldav
+                .as_ref()
+                .is_some_and(|c| c.runner == CalendarRunner::Server)
+            && let Some(old) = config.caldav.take()
+        {
+            removed_caldav = Some((old.server_url, old.username));
+        }
         config
             .save(&state.config_path)
             .map_err(|e| internal(format!("cannot save settings: {e}")))?;
         token
     };
+    if let Some((server_url, username)) = removed_caldav {
+        let _ = keychain::delete(&keychain::caldav_entry(&server_url, &username));
+    }
     if let Some(token) = token {
         google::revoke(&token);
     }
     with_store(&state, |s| s.clear_calendar_sync())?;
     *lock(&state.calendar.run) = Run::default();
-    status(&state)
+    let out = status(&state)?;
+    let _ = CalendarSynced(out.clone()).emit(&app);
+    Ok(out)
 }
 
 /// Connects classic Outlook on this PC (ADR 030): reaches it (starting it if needed),
@@ -531,9 +1015,9 @@ pub fn outlook_connect(app: AppHandle) -> CommandResult<CalendarStatus> {
     if !taskmaster_outlook::available() {
         return Err(invalid(taskmaster_outlook::UNAVAILABLE));
     }
-    if remote_status(&state)?.runner == CalendarRunner::Server {
+    if remote_status(&state)?.runner_state == CalendarRunnerState::Server {
         return Err(invalid(
-            "move Calendar to this device before connecting Outlook",
+            "disconnect or move Calendar to this device before connecting Outlook",
         ));
     }
     if lock(&state.config)
@@ -605,8 +1089,10 @@ pub fn caldav_connect(
 ) -> CommandResult<CalendarStatus> {
     let state = app.state::<AppState>();
     let _gate = lock(&state.calendar.gate);
-    if remote_status(&state)?.runner == CalendarRunner::Server {
-        return Err(invalid("move Calendar to this device before reconnecting"));
+    if remote_status(&state)?.runner_state == CalendarRunnerState::Server {
+        return Err(invalid(
+            "disconnect or move Calendar to this device before reconnecting",
+        ));
     }
     {
         let config = lock(&state.config);
@@ -679,20 +1165,29 @@ pub fn caldav_connect(
 }
 
 /// Stops syncing with the CalDAV account, removes its password from the keychain and
-/// forgets the synced calendars. The events stay on the server.
+/// forgets the synced calendars. The events stay on the server. If running on the sync
+/// server, stops and clears the server runner in one step.
 #[tauri::command(async)]
 #[specta::specta]
 pub fn caldav_disconnect(app: AppHandle) -> CommandResult<CalendarStatus> {
     let state = app.state::<AppState>();
     let _gate = lock(&state.calendar.gate);
-    if remote_status(&state)?.runner == CalendarRunner::Server {
-        return Err(invalid("move Calendar to this device before disconnecting"));
-    }
+    let stopped_server = disconnect_server_if_running(&state)?;
     {
         let mut config = lock(&state.config);
         if let Some(c) = config.caldav.take() {
             keychain::delete(&keychain::caldav_entry(&c.server_url, &c.username))
                 .map_err(internal)?;
+        }
+        if stopped_server
+            && let Some(google) = &mut config.google
+            && google.runner == CalendarRunner::Server
+        {
+            google.refresh_token = None;
+            google.runner = CalendarRunner::ThisDevice;
+            if google.client_id.trim().is_empty() {
+                config.google = None;
+            }
         }
         config
             .save(&state.config_path)
@@ -700,7 +1195,9 @@ pub fn caldav_disconnect(app: AppHandle) -> CommandResult<CalendarStatus> {
     }
     with_store(&state, |s| s.clear_calendar_sync())?;
     *lock(&state.calendar.run) = Run::default();
-    status(&state)
+    let out = status(&state)?;
+    let _ = CalendarSynced(out.clone()).emit(&app);
+    Ok(out)
 }
 
 /// Shows or hides one of the account's calendars, then syncs.
@@ -711,19 +1208,20 @@ pub fn set_calendar_shown(
     calendar_id: String,
     shown: bool,
 ) -> CommandResult<CalendarStatus> {
-    if let Some(server) = server_client(&state)
-        && server
+    if let Some(server) = server_client(&state) {
+        let remote = server
             .calendar_status()
-            .map_err(|e| internal(e.to_string()))?
-            .runner
-            == CalendarRunner::Server
-    {
-        return Ok(from_remote(
-            &state,
-            server
-                .calendar_shown(&calendar_id, shown)
-                .map_err(|e| internal(e.to_string()))?,
-        ));
+            .map_err(|e| internal(e.to_string()))?;
+        let on_server = remote.runner == CalendarRunner::Server && remote.connected;
+        state.calendar.set_server_running(on_server);
+        if on_server {
+            return Ok(from_remote(
+                &state,
+                server
+                    .calendar_shown(&calendar_id, shown)
+                    .map_err(|e| internal(e.to_string()))?,
+            ));
+        }
     }
     with_store(&state, |s| s.set_calendar_shown(&calendar_id, shown))?;
     if shown {
@@ -735,19 +1233,20 @@ pub fn set_calendar_shown(
 #[tauri::command(async)]
 #[specta::specta]
 pub fn calendar_sync_now(state: State<'_, AppState>) -> CommandResult<CalendarStatus> {
-    if let Some(server) = server_client(&state)
-        && server
+    if let Some(server) = server_client(&state) {
+        let remote = server
             .calendar_status()
-            .map_err(|e| internal(e.to_string()))?
-            .runner
-            == CalendarRunner::Server
-    {
-        return Ok(from_remote(
-            &state,
-            server
-                .calendar_sync()
-                .map_err(|e| internal(e.to_string()))?,
-        ));
+            .map_err(|e| internal(e.to_string()))?;
+        let on_server = remote.runner == CalendarRunner::Server && remote.connected;
+        state.calendar.set_server_running(on_server);
+        if on_server {
+            return Ok(from_remote(
+                &state,
+                server
+                    .calendar_sync()
+                    .map_err(|e| internal(e.to_string()))?,
+            ));
+        }
     }
     state.calendar.start_outlook.store(true, Ordering::SeqCst);
     state.calendar.kick();
@@ -761,16 +1260,17 @@ pub fn calendar_events(
     state: State<'_, AppState>,
     range: EventRange,
 ) -> CommandResult<Vec<CalendarEvent>> {
-    if let Some(server) = server_client(&state)
-        && server
+    if let Some(server) = server_client(&state) {
+        let remote = server
             .calendar_status()
-            .map_err(|e| internal(e.to_string()))?
-            .runner
-            == CalendarRunner::Server
-    {
-        return server
-            .calendar_events(&range)
-            .map_err(|e| internal(e.to_string()));
+            .map_err(|e| internal(e.to_string()))?;
+        let on_server = remote.runner == CalendarRunner::Server && remote.connected;
+        state.calendar.set_server_running(on_server);
+        if on_server {
+            return server
+                .calendar_events(&range)
+                .map_err(|e| internal(e.to_string()));
+        }
     }
     with_store(&state, |s| s.calendar_events(&range))
 }
@@ -782,15 +1282,33 @@ fn server_client(state: &AppState) -> Option<Client> {
         .filter(|a| a.joined)
         .map(|a| Client::new(&a.url, a.token.clone()))
 }
+
 fn from_remote(state: &AppState, remote: RunnerStatus) -> CalendarStatus {
+    let provider = if !remote.connected {
+        CalendarKind::None
+    } else if remote.caldav.is_some() {
+        CalendarKind::Caldav
+    } else {
+        CalendarKind::Google
+    };
+    let account_label = match &remote.caldav {
+        Some(c) => Some(c.username.clone()),
+        None if remote.connected => primary_google_email(&remote.sources),
+        None => None,
+    };
     CalendarStatus {
         configured: remote.connected,
+        provider,
+        account_label,
         client_id: lock(&state.config)
             .google
             .as_ref()
             .map(|a| a.client_id.clone())
             .unwrap_or_default(),
         runner: remote.runner,
+        runner_state: CalendarRunnerState::Server,
+        server_host: server_host(state),
+        google_builtin: builtin_google_client().is_some(),
         can_set_runner: true,
         connected: remote.connected,
         syncing: remote.syncing,
@@ -803,19 +1321,34 @@ fn from_remote(state: &AppState, remote: RunnerStatus) -> CalendarStatus {
         caldav: remote.caldav,
     }
 }
+
 fn remote_status(state: &AppState) -> CommandResult<CalendarStatus> {
+    let mut other_device_active = false;
     if let Some(server) = server_client(state) {
         let remote = server
             .calendar_status()
             .map_err(|e| internal(e.to_string()))?;
-        if remote.runner == CalendarRunner::Server {
+        let on_server = remote.runner == CalendarRunner::Server && remote.connected;
+        state.calendar.set_server_running(on_server);
+        if on_server {
             return Ok(from_remote(state, remote));
         }
+        if !state.calendar.is_handoff_in_progress() {
+            clear_stale_server_runner(state)?;
+        }
+        let my_device_id = lock(&state.store).device_id().to_owned();
+        other_device_active = remote
+            .active_device_id
+            .as_deref()
+            .is_some_and(|id| id != my_device_id);
+    } else {
+        state.calendar.set_server_running(false);
     }
-    status(state)
+    status_with_lease(state, other_device_active)
 }
 
 /// Moves runner ownership while both workers are stopped. Credentials never enter ops.
+/// Also resumes a paused local account on `ThisDevice` after disconnecting the sync server.
 #[tauri::command(async)]
 #[specta::specta]
 pub fn set_calendar_runner(
@@ -824,10 +1357,45 @@ pub fn set_calendar_runner(
 ) -> CommandResult<CalendarStatus> {
     let state = app.state::<AppState>();
     let _gate = lock(&state.calendar.gate);
-    let server = server_client(&state).ok_or_else(|| invalid("join a sync server first"))?;
+    let _handoff = state.calendar.begin_handoff();
     if lock(&state.config).outlook.is_some() {
         return Err(invalid("Outlook syncs only on the PC it runs on"));
     }
+    let Some(server) = server_client(&state) else {
+        if runner == CalendarRunner::ThisDevice {
+            let resumed = {
+                let mut config = lock(&state.config);
+                let mut changed = false;
+                if let Some(caldav) = &mut config.caldav
+                    && caldav.runner == CalendarRunner::Server
+                {
+                    caldav.runner = CalendarRunner::ThisDevice;
+                    changed = true;
+                }
+                if let Some(google) = &mut config.google
+                    && google.refresh_token.is_some()
+                    && google.runner == CalendarRunner::Server
+                {
+                    google.runner = CalendarRunner::ThisDevice;
+                    changed = true;
+                }
+                if changed {
+                    config
+                        .save(&state.config_path)
+                        .map_err(|e| internal(e.to_string()))?;
+                }
+                changed
+            };
+            if resumed {
+                lock(&state.calendar.run).last_error = None;
+                state.calendar.kick();
+                let out = status(&state)?;
+                let _ = CalendarSynced(out.clone()).emit(&app);
+                return Ok(out);
+            }
+        }
+        return Err(invalid("join a sync server first"));
+    };
     let device_id = lock(&state.store).device_id().to_owned();
     let dav_config = lock(&state.config).caldav.clone();
     let caldav_credentials = match &dav_config {
@@ -847,13 +1415,11 @@ pub fn set_calendar_runner(
         .google
         .clone()
         .filter(|_| dav_config.is_none());
-    let credentials = account.as_ref().and_then(|a| {
-        a.refresh_token.as_ref().map(|refresh| GoogleCredentials {
-            client_id: a.client_id.clone(),
-            client_secret: a.client_secret.clone(),
-            refresh_token: refresh.clone(),
-        })
-    });
+    let credentials = if runner == CalendarRunner::Server {
+        account.as_ref().and_then(effective_google_credentials)
+    } else {
+        None
+    };
     if runner == CalendarRunner::Server {
         // Persist the pause before sending credentials, even if the HTTP answer is lost.
         let mut config = lock(&state.config);
@@ -876,6 +1442,9 @@ pub fn set_calendar_runner(
             caldav: caldav_credentials,
         })
         .map_err(|e| internal(e.to_string()))?;
+    state
+        .calendar
+        .set_server_running(runner == CalendarRunner::Server);
     if runner == CalendarRunner::ThisDevice
         && let Some(c) = transfer.caldav
     {
@@ -885,12 +1454,7 @@ pub fn set_calendar_runner(
         )
         .map_err(internal)?;
         let mut config = lock(&state.config);
-        config.caldav = Some(CaldavConfig {
-            server_url: c.server_url,
-            username: c.username,
-            home_url: c.home_url,
-            runner,
-        });
+        apply_caldav_handoff(&mut config, c, runner);
         config
             .save(&state.config_path)
             .map_err(|e| internal(e.to_string()))?;
@@ -901,20 +1465,21 @@ pub fn set_calendar_runner(
         let c = transfer
             .credentials
             .ok_or_else(|| internal("the server returned no Calendar credentials"))?;
-        let mut config = lock(&state.config);
-        config.google = Some(GoogleAccount {
-            client_id: c.client_id,
-            client_secret: c.client_secret,
-            refresh_token: Some(c.refresh_token),
-            runner,
-        });
-        config
-            .save(&state.config_path)
-            .map_err(|e| internal(e.to_string()))?;
-        drop(config);
+        let removed_caldav = {
+            let mut config = lock(&state.config);
+            let old = apply_google_handoff(&mut config, c, runner, builtin_google_client());
+            config
+                .save(&state.config_path)
+                .map_err(|e| internal(e.to_string()))?;
+            old
+        };
+        if let Some((server_url, username)) = removed_caldav {
+            let _ = keychain::delete(&keychain::caldav_entry(&server_url, &username));
+        }
         with_store(&state, |s| s.clear_calendar_sync())?;
         state.calendar.kick();
     }
+    drop(_handoff);
     let status = remote_status(&state)?;
     let _ = CalendarSynced(status.clone()).emit(&app);
     Ok(status)
@@ -966,5 +1531,274 @@ mod tests {
             "{fresh}"
         );
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn builtin_and_custom_google_credentials_resolve_and_normalize_on_handoff() {
+        let builtin = Some(("builtin-id.apps.googleusercontent.com", "builtin-secret"));
+        assert_eq!(resolve_builtin_client(Some(" "), Some("s")), None);
+        assert_eq!(resolve_builtin_client(Some("id"), Some("")), None);
+        assert_eq!(
+            resolve_builtin_client(Some(" id "), Some(" sec ")),
+            Some(("id", "sec"))
+        );
+
+        let built = GoogleAccount {
+            client_id: String::new(),
+            client_secret: String::new(),
+            refresh_token: Some("rt-1".into()),
+            runner: CalendarRunner::ThisDevice,
+        };
+        let resolved = effective_google_credentials_with(&built, builtin).unwrap();
+        assert_eq!(resolved.client_id, "builtin-id.apps.googleusercontent.com");
+        assert_eq!(resolved.client_secret, "builtin-secret");
+        assert_eq!(resolved.refresh_token, "rt-1");
+        assert!(effective_google_credentials_with(&built, None).is_none());
+
+        let custom = GoogleAccount {
+            client_id: "custom-id".into(),
+            client_secret: "custom-secret".into(),
+            refresh_token: Some("rt-2".into()),
+            runner: CalendarRunner::ThisDevice,
+        };
+        let resolved_custom = effective_google_credentials_with(&custom, builtin).unwrap();
+        assert_eq!(resolved_custom.client_id, "custom-id");
+        assert_eq!(resolved_custom.client_secret, "custom-secret");
+
+        let mut cfg = AppConfig::default();
+        apply_google_handoff(&mut cfg, resolved, CalendarRunner::ThisDevice, builtin);
+        let stored = cfg.google.as_ref().unwrap();
+        assert_eq!(stored.client_id, "");
+        assert_eq!(stored.client_secret, "");
+        assert_eq!(stored.refresh_token.as_deref(), Some("rt-1"));
+
+        apply_google_handoff(
+            &mut cfg,
+            resolved_custom,
+            CalendarRunner::ThisDevice,
+            builtin,
+        );
+        let stored = cfg.google.as_ref().unwrap();
+        assert_eq!(stored.client_id, "custom-id");
+        assert_eq!(stored.client_secret, "custom-secret");
+    }
+
+    #[test]
+    fn sync_disconnect_pauses_both_google_and_caldav_and_skips_disconnected_google() {
+        let mut disconnected_google = AppConfig {
+            google: Some(GoogleAccount {
+                client_id: "cid".into(),
+                client_secret: "sec".into(),
+                refresh_token: None,
+                runner: CalendarRunner::ThisDevice,
+            }),
+            ..AppConfig::default()
+        };
+        assert!(!pause_on_sync_disconnect(&mut disconnected_google));
+        assert_eq!(
+            disconnected_google.google.unwrap().runner,
+            CalendarRunner::ThisDevice
+        );
+
+        let mut google_cfg = AppConfig {
+            google: Some(GoogleAccount {
+                client_id: String::new(),
+                client_secret: String::new(),
+                refresh_token: Some("rt".into()),
+                runner: CalendarRunner::ThisDevice,
+            }),
+            ..AppConfig::default()
+        };
+        assert!(pause_on_sync_disconnect(&mut google_cfg));
+        assert_eq!(google_cfg.google.unwrap().runner, CalendarRunner::Server);
+
+        let mut caldav_cfg = AppConfig {
+            caldav: Some(CaldavConfig {
+                server_url: "https://caldav.icloud.com".into(),
+                username: "me@icloud.com".into(),
+                home_url: None,
+                runner: CalendarRunner::ThisDevice,
+            }),
+            ..AppConfig::default()
+        };
+        assert!(pause_on_sync_disconnect(&mut caldav_cfg));
+        assert_eq!(caldav_cfg.caldav.unwrap().runner, CalendarRunner::Server);
+    }
+
+    #[test]
+    fn handoff_clears_opposite_provider_and_demotes_stale_server_runner() {
+        let mut cfg = AppConfig {
+            google: Some(GoogleAccount {
+                client_id: String::new(),
+                client_secret: String::new(),
+                refresh_token: Some("old-rt".into()),
+                runner: CalendarRunner::Server,
+            }),
+            ..AppConfig::default()
+        };
+        apply_caldav_handoff(
+            &mut cfg,
+            CaldavCredentials {
+                server_url: "https://caldav.icloud.com".into(),
+                username: "me@icloud.com".into(),
+                password: "pw".into(),
+                home_url: None,
+            },
+            CalendarRunner::ThisDevice,
+        );
+        assert!(cfg.caldav.is_some());
+        assert!(cfg.google.is_none());
+
+        let removed = apply_google_handoff(
+            &mut cfg,
+            GoogleCredentials {
+                client_id: "cid".into(),
+                client_secret: "sec".into(),
+                refresh_token: "rt".into(),
+            },
+            CalendarRunner::ThisDevice,
+            None,
+        );
+        assert_eq!(
+            removed,
+            Some(("https://caldav.icloud.com".into(), "me@icloud.com".into()))
+        );
+        assert!(cfg.caldav.is_none());
+        assert!(cfg.google.as_ref().unwrap().refresh_token.is_some());
+
+        cfg.google.as_mut().unwrap().runner = CalendarRunner::Server;
+        let mut removed_dav = None;
+        assert!(demote_stale_server_runner(&mut cfg, &mut removed_dav));
+        assert!(cfg.google.as_ref().unwrap().refresh_token.is_none());
+        assert_eq!(
+            cfg.google.as_ref().unwrap().runner,
+            CalendarRunner::ThisDevice
+        );
+    }
+
+    #[test]
+    fn status_covers_all_five_runner_states_and_google_primary_email() {
+        let run = Run::default();
+        let sources = vec![
+            CalendarSource {
+                id: "tm".into(),
+                name: "task-master".into(),
+                color: None,
+                primary: false,
+                target: true,
+                shown: false,
+                synced_at: Some(1),
+            },
+            CalendarSource {
+                id: "alex@gmail.com".into(),
+                name: "Alex".into(),
+                color: Some("#0b8043".into()),
+                primary: true,
+                target: false,
+                shown: true,
+                synced_at: Some(1),
+            },
+        ];
+
+        let s = build_local_status(
+            None,
+            None,
+            None,
+            vec![],
+            &run,
+            false,
+            None,
+            false,
+            true,
+            false,
+        );
+        assert_eq!(s.provider, CalendarKind::None);
+        assert_eq!(s.runner_state, CalendarRunnerState::LocalOnly);
+        assert!(s.google_builtin);
+
+        let s = build_local_status(
+            None,
+            None,
+            None,
+            vec![],
+            &run,
+            true,
+            Some("tasks.solarnexus.space".into()),
+            true,
+            true,
+            false,
+        );
+        assert_eq!(s.runner_state, CalendarRunnerState::OtherDevice);
+        assert_eq!(s.server_host.as_deref(), Some("tasks.solarnexus.space"));
+
+        let g = GoogleAccount {
+            client_id: String::new(),
+            client_secret: String::new(),
+            refresh_token: Some("rt".into()),
+            runner: CalendarRunner::ThisDevice,
+        };
+        let s = build_local_status(
+            Some(g.clone()),
+            None,
+            None,
+            sources.clone(),
+            &run,
+            true,
+            Some("tasks.solarnexus.space".into()),
+            false,
+            true,
+            false,
+        );
+        assert_eq!(s.provider, CalendarKind::Google);
+        assert_eq!(s.account_label.as_deref(), Some("alex@gmail.com"));
+        assert_eq!(s.runner_state, CalendarRunnerState::ThisDevice);
+        assert!(s.can_set_runner);
+
+        let paused_g = GoogleAccount {
+            runner: CalendarRunner::Server,
+            ..g
+        };
+        let s = build_local_status(
+            Some(paused_g),
+            None,
+            None,
+            sources,
+            &run,
+            false,
+            None,
+            false,
+            true,
+            false,
+        );
+        assert!(s.connected);
+        assert_eq!(s.runner_state, CalendarRunnerState::PausedNoServer);
+        assert!(!s.can_set_runner);
+
+        let s = build_local_status(
+            None,
+            Some(OutlookAccount {
+                mailbox: "work@corp.example".into(),
+            }),
+            None,
+            vec![],
+            &run,
+            true,
+            Some("tasks.solarnexus.space".into()),
+            false,
+            true,
+            true,
+        );
+        assert_eq!(s.provider, CalendarKind::OutlookCom);
+        assert_eq!(s.account_label.as_deref(), Some("work@corp.example"));
+        assert_eq!(s.runner_state, CalendarRunnerState::LocalOnly);
+        assert!(!s.can_set_runner);
+    }
+
+    #[test]
+    fn disconnected_desktop_stops_polling_server_on_task_edits_unless_server_runs_calendar() {
+        assert!(should_poll_server_when_disconnected(false, false));
+        assert!(should_poll_server_when_disconnected(false, true));
+        assert!(!should_poll_server_when_disconnected(true, false));
+        assert!(should_poll_server_when_disconnected(true, true));
     }
 }

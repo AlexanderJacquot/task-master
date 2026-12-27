@@ -5,9 +5,35 @@ import type { CalendarEvent, CalendarStatus, EventRange } from "../lib/types";
 export function fakeCalendar(initial: Partial<CalendarStatus> = {}, events: CalendarEvent[] = []) {
   const calls: string[] = [];
   const ranges: EventRange[] = [];
+  const inferProvider = (s: Partial<CalendarStatus>): CalendarStatus["provider"] => {
+    if (s.provider) return s.provider;
+    if (s.outlook) return "outlook_com";
+    if (s.caldav) return "caldav";
+    if (s.connected) return "google";
+    return "none";
+  };
+  const inferAccount = (s: Partial<CalendarStatus>): string | null => {
+    if (s.account_label !== undefined) return s.account_label;
+    if (s.outlook) return s.outlook;
+    if (s.caldav) return s.caldav.username;
+    if (s.connected) return s.sources?.find((src) => src.primary)?.id ?? null;
+    return null;
+  };
+  const inferRunnerState = (s: Partial<CalendarStatus>): CalendarStatus["runner_state"] => {
+    if (s.runner_state) return s.runner_state;
+    if (s.runner === "server") return s.can_set_runner === false ? "paused_no_server" : "server";
+    if (s.outlook) return "local_only";
+    if (s.can_set_runner) return "this_device";
+    return "local_only";
+  };
   let status: CalendarStatus = {
     configured: false,
+    provider: inferProvider(initial),
+    account_label: inferAccount(initial),
     runner: "this_device",
+    runner_state: inferRunnerState(initial),
+    server_host: initial.can_set_runner ? "tasks.example.org" : null,
+    google_builtin: false,
     can_set_runner: false,
     client_id: "",
     connected: false,
@@ -26,27 +52,66 @@ export function fakeCalendar(initial: Partial<CalendarStatus> = {}, events: Cale
     status: async () => status,
     setRunner: async (runner) => {
       calls.push(`runner ${runner}`);
-      status = { ...status, runner };
+      const runner_state =
+        runner === "server" ? "server" : status.server_host ? "this_device" : "local_only";
+      status = { ...status, runner, runner_state };
       return status;
     },
     connect: async (clientId, secret) => {
       calls.push(`connect ${clientId} ${secret}`);
-      status = { ...status, configured: true, client_id: clientId, connected: true };
+      status = {
+        ...status,
+        configured: true,
+        provider: "google",
+        account_label: status.sources.find((s) => s.primary)?.id ?? null,
+        client_id: clientId,
+        connected: true,
+        runner: "this_device",
+        runner_state: status.server_host ? "this_device" : "local_only",
+        can_set_runner: Boolean(status.server_host),
+      };
       return status;
     },
     disconnect: async () => {
       calls.push("disconnect");
-      status = { ...status, connected: false, sources: [] };
+      status = {
+        ...status,
+        provider: "none",
+        account_label: null,
+        connected: false,
+        runner: "this_device",
+        runner_state: status.server_host ? "this_device" : "local_only",
+        can_set_runner: false,
+        sources: [],
+      };
       return status;
     },
     connectOutlook: async () => {
       calls.push("connect outlook");
-      status = { ...status, configured: true, connected: true, outlook: "me@company.example" };
+      status = {
+        ...status,
+        configured: true,
+        provider: "outlook_com",
+        account_label: "me@company.example",
+        connected: true,
+        runner: "this_device",
+        runner_state: "local_only",
+        can_set_runner: false,
+        outlook: "me@company.example",
+      };
       return status;
     },
     disconnectOutlook: async () => {
       calls.push("disconnect outlook");
-      status = { ...status, configured: false, connected: false, outlook: null, sources: [] };
+      status = {
+        ...status,
+        configured: false,
+        provider: "none",
+        account_label: null,
+        connected: false,
+        outlook: null,
+        sources: [],
+      };
       return status;
     },
     connectCaldav: async (serverUrl, username, password) => {
@@ -56,14 +121,30 @@ export function fakeCalendar(initial: Partial<CalendarStatus> = {}, events: Cale
       status = {
         ...status,
         configured: true,
+        provider: "caldav",
+        account_label: username,
         connected: true,
+        runner: "this_device",
+        runner_state: status.server_host ? "this_device" : "local_only",
+        can_set_runner: Boolean(status.server_host),
         caldav: { server_url: serverUrl, username },
       };
       return status;
     },
     disconnectCaldav: async () => {
       calls.push("disconnect caldav");
-      status = { ...status, configured: false, connected: false, caldav: null, sources: [] };
+      status = {
+        ...status,
+        configured: false,
+        provider: "none",
+        account_label: null,
+        connected: false,
+        runner: "this_device",
+        runner_state: status.server_host ? "this_device" : "local_only",
+        can_set_runner: false,
+        caldav: null,
+        sources: [],
+      };
       return status;
     },
     openInOutlook: async (eventId) => {

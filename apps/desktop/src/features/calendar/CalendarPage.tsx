@@ -199,16 +199,16 @@ export function CalendarPage() {
   const planDays = mode === "month" ? [] : visibleDays(mode, date);
   const planDaysKey = planDays.join(",");
   const meetings = useStoreState((s) => s.meetings);
-  // The planner works around other calendars' events and meetings.
+  // The planner works around other calendars' busy/tentative events and meetings (Free stays open).
   const busyEvents = useMemo(
     () => [
       ...events.flatMap((e) =>
-        e.start_at != null && e.end_at != null
+        e.start_at != null && e.end_at != null && e.show_as !== "free"
           ? [{ id: `${e.calendar_id}:${e.id}`, start_at: e.start_at, end_at: e.end_at }]
           : [],
       ),
       ...Object.values(meetings).flatMap((m) =>
-        m.ended_at !== null
+        m.ended_at !== null && m.show_as !== "free"
           ? [{ id: `meeting:${m.id}`, start_at: m.started_at, end_at: m.ended_at }]
           : [],
       ),

@@ -492,17 +492,23 @@ pub fn sync_disconnect(app: AppHandle, space: Space) -> CommandResult<SyncStatus
 
 fn disconnect(host: &Desktop<'_>) -> CommandResult<SyncStatus> {
     let _calendar = host.calendar_gate();
-    // A detached desktop must not become an unleased Calendar runner.
+    // A detached desktop must not become an unleased Calendar runner (Google or CalDAV).
     if host.space == Space::Personal {
         let mut config = lock(&host.state.config);
-        if let Some(google) = &mut config.google {
-            google.runner = taskmaster_core::calendar::CalendarRunner::Server;
+        if crate::calendar_sync::pause_on_sync_disconnect(&mut config) {
+            config
+                .save(&host.state.config_path)
+                .map_err(|e| internal(e.to_string()))?;
         }
-        config
-            .save(&host.state.config_path)
-            .map_err(|e| internal(e.to_string()))?;
     }
-    Ok(host.engine().disconnect(host)?)
+    let status = host.engine().disconnect(host)?;
+    if host.space == Space::Personal {
+        host.state.calendar.set_server_running(false);
+        if let Some(app) = host.app {
+            crate::calendar_sync::announce(app);
+        }
+    }
+    Ok(status)
 }
 
 // ---------------------------------------------------------------------------------------

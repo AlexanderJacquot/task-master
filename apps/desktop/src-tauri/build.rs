@@ -1,4 +1,7 @@
 fn main() {
+    println!("cargo:rerun-if-env-changed=TM_GOOGLE_CLIENT_ID");
+    println!("cargo:rerun-if-env-changed=TM_GOOGLE_CLIENT_SECRET");
+
     // Windows: Tauri and the dialog plugin call `TaskDialogIndirect`, which only the
     // Common Controls 6 DLL has, and an executable gets that DLL only when its manifest
     // asks for it. tauri-build puts its manifest in a resource linked into the app alone,

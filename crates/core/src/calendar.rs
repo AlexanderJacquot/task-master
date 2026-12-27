@@ -1331,6 +1331,9 @@ pub struct RunnerStatus {
     /// The account is CalDAV (else Google).
     #[serde(default)]
     pub caldav: Option<CaldavAccount>,
+    /// The device holding a live desktop Calendar lease (when `runner == ThisDevice`).
+    #[serde(default)]
+    pub active_device_id: Option<String>,
 }
 
 #[derive(Serialize, Deserialize)]

@@ -86,6 +86,12 @@ fn status(state: &AppState) -> ApiResult<RunnerStatus> {
     report.runner = saved.runner;
     report.connected = saved.credentials.is_some() || saved.caldav.is_some();
     report.caldav = saved.caldav.as_ref().map(CaldavCredentials::info);
+    report.active_device_id =
+        if saved.runner == CalendarRunner::ThisDevice && saved.expires_at > now_ms() {
+            saved.device_id.clone()
+        } else {
+            None
+        };
     drop(saved);
     report.sources = state.store().calendar_sources()?;
     Ok(report)
@@ -95,11 +101,43 @@ pub async fn get_status(
     headers: HeaderMap,
 ) -> ApiResult<Json<RunnerStatus>> {
     // A team member's devices see no server runner (and none of the server's account or
-    // calendars), so they keep their calendar on the device, in their own space.
-    if team_member(&state, authorize(&state, &headers, Scope::Sync)?).is_some() {
-        return Ok(Json(RunnerStatus::default()));
+    // calendars), so they keep their calendar on the device, in their own space; only
+    // their own active desktop lease is surfaced.
+    if let Some(member) = team_member(&state, authorize(&state, &headers, Scope::Sync)?) {
+        let active_device_id = state
+            .calendar
+            .member_leases
+            .lock()
+            .unwrap()
+            .get(&member.id)
+            .filter(|(_, expires_at)| *expires_at > now_ms())
+            .map(|(device, _)| device.clone());
+        return Ok(Json(RunnerStatus {
+            active_device_id,
+            ..RunnerStatus::default()
+        }));
     }
     blocking(move || status(&state).map(Json)).await
+}
+/// Stops the server Calendar runner and wipes its saved credentials and synced tables in
+/// one step, without requiring a handoff back to a desktop first.
+pub async fn disconnect(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+) -> ApiResult<Json<RunnerStatus>> {
+    own_space_only(&state, authorize(&state, &headers, Scope::Sync)?)?;
+    blocking(move || {
+        let _gate = state.calendar.gate.lock().unwrap();
+        let mut saved = state.calendar.saved.lock().unwrap();
+        let next = Saved::default();
+        Runtime::save(&state, &next)?;
+        *saved = next;
+        drop(saved);
+        state.store().clear_calendar_sync()?;
+        *state.calendar.report.lock().unwrap() = RunnerStatus::default();
+        status(&state).map(Json)
+    })
+    .await
 }
 pub async fn transfer(
     State(state): State<Arc<AppState>>,
@@ -334,9 +372,53 @@ fn cycle_locked(state: &AppState, provider: &mut impl CalendarProvider) -> ApiRe
     let _ = state.heads.send(state.store().last_seq()?);
     Ok(())
 }
+#[derive(Clone, PartialEq, Eq)]
+struct CaldavKey {
+    server_url: String,
+    username: String,
+    password: String,
+}
+
+impl CaldavKey {
+    fn from_creds(c: &CaldavCredentials) -> Self {
+        Self {
+            server_url: c.server_url.clone(),
+            username: c.username.clone(),
+            password: c.password.clone(),
+        }
+    }
+}
+
+/// Keeps the active provider alive across sync cycles so Google reuses its cached access
+/// token and CalDAV keeps its ETag map, UID map and monotonic clock.
+enum CachedProvider {
+    Google(GoogleCredentials, GoogleCalendar),
+    Caldav(CaldavKey, Box<CaldavCalendar>),
+}
+
+impl CachedProvider {
+    fn google_for(&mut self, creds: &GoogleCredentials) -> &mut GoogleCalendar {
+        if !matches!(self, Self::Google(k, _) if k == creds) {
+            *self = Self::Google(
+                creds.clone(),
+                GoogleCalendar::new(&creds.client_id, &creds.client_secret, &creds.refresh_token),
+            );
+        }
+        match self {
+            Self::Google(_, provider) => provider,
+            Self::Caldav(..) => unreachable!(),
+        }
+    }
+
+    fn matches_caldav(&self, key: &CaldavKey) -> bool {
+        matches!(self, Self::Caldav(k, _) if k == key)
+    }
+}
+
 pub fn spawn(state: Arc<AppState>) {
     std::thread::spawn(move || {
         let mut last = Instant::now() - Duration::from_secs(300);
+        let mut cached: Option<CachedProvider> = None;
         loop {
             std::thread::sleep(Duration::from_secs(2));
             if !state.calendar.kick.swap(false, Ordering::Relaxed)
@@ -355,34 +437,51 @@ pub fn spawn(state: Arc<AppState>) {
                 }
             };
             if let Some(c) = caldav {
-                cycle_caldav(&state, c);
+                cycle_caldav(&state, &mut cached, c);
             } else if let Some(c) = credentials {
-                let mut provider =
-                    GoogleCalendar::new(&c.client_id, &c.client_secret, &c.refresh_token);
-                if let Err(e) = cycle_locked(&state, &mut provider) {
+                let provider = match &mut cached {
+                    Some(existing) => existing.google_for(&c),
+                    None => cached
+                        .insert(CachedProvider::Google(
+                            c.clone(),
+                            GoogleCalendar::new(&c.client_id, &c.client_secret, &c.refresh_token),
+                        ))
+                        .google_for(&c),
+                };
+                if let Err(e) = cycle_locked(&state, provider) {
                     eprintln!("server Calendar sync failed: {}", e.1);
                 }
+            } else {
+                cached = None;
             }
         }
     });
 }
 
-/// One CalDAV round; a calendar home found again (it can move) is saved for the next.
-fn cycle_caldav(state: &AppState, c: CaldavCredentials) {
-    let account = caldav::Account {
-        server_url: c.server_url.clone(),
-        username: c.username.clone(),
-        password: c.password.clone(),
-    };
-    let mut provider = match CaldavCalendar::new(account, c.home_url.as_deref()) {
-        Ok(p) => p,
-        Err(e) => {
-            let error = taskmaster_core::Error::from(e).to_string();
-            state.calendar.report.lock().unwrap().last_error = Some(error);
-            return;
+/// One CalDAV round, reusing the cached provider while credentials stay the same; a
+/// calendar home found again (it can move) is saved for the next restart.
+fn cycle_caldav(state: &AppState, cached: &mut Option<CachedProvider>, c: CaldavCredentials) {
+    let key = CaldavKey::from_creds(&c);
+    if !cached.as_ref().is_some_and(|p| p.matches_caldav(&key)) {
+        let account = caldav::Account {
+            server_url: c.server_url.clone(),
+            username: c.username.clone(),
+            password: c.password.clone(),
+        };
+        match CaldavCalendar::new(account, c.home_url.as_deref()) {
+            Ok(p) => *cached = Some(CachedProvider::Caldav(key, Box::new(p))),
+            Err(e) => {
+                *cached = None;
+                let error = taskmaster_core::Error::from(e).to_string();
+                state.calendar.report.lock().unwrap().last_error = Some(error);
+                return;
+            }
         }
+    }
+    let Some(CachedProvider::Caldav(_, provider)) = cached.as_mut() else {
+        return;
     };
-    if let Err(e) = cycle_locked(state, &mut provider) {
+    if let Err(e) = cycle_locked(state, provider.as_mut()) {
         eprintln!("server Calendar sync failed: {}", e.1);
     }
     let home = provider.home_url().map(str::to_owned);
@@ -401,5 +500,59 @@ fn cycle_caldav(state: &AppState, c: CaldavCredentials) {
                 eprintln!("cannot save the calendar home: {}", e.1);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn provider_cache_reuses_matching_credentials_and_replaces_changed_ones() {
+        let g1 = GoogleCredentials {
+            client_id: "cid".into(),
+            client_secret: "sec".into(),
+            refresh_token: "rt1".into(),
+        };
+        let g2 = GoogleCredentials {
+            refresh_token: "rt2".into(),
+            ..g1.clone()
+        };
+        let mut cache = CachedProvider::Google(
+            g1.clone(),
+            GoogleCalendar::new(&g1.client_id, &g1.client_secret, &g1.refresh_token),
+        );
+        let ptr1 = cache.google_for(&g1) as *const GoogleCalendar;
+        let ptr2 = cache.google_for(&g1) as *const GoogleCalendar;
+        assert_eq!(ptr1, ptr2, "unchanged Google credentials reuse the client");
+        let _ = cache.google_for(&g2);
+        assert!(matches!(&cache, CachedProvider::Google(k, _) if k == &g2));
+
+        let c1 = CaldavCredentials {
+            server_url: "https://caldav.icloud.com".into(),
+            username: "me@icloud.com".into(),
+            password: "pw1".into(),
+            home_url: None,
+        };
+        let c1_moved_home = CaldavCredentials {
+            home_url: Some("https://p42-caldav.icloud.com/123/calendars/".into()),
+            ..c1.clone()
+        };
+        let c2 = CaldavCredentials {
+            password: "pw2".into(),
+            ..c1.clone()
+        };
+        let dav = CaldavCalendar::new(
+            caldav::Account {
+                server_url: c1.server_url.clone(),
+                username: c1.username.clone(),
+                password: c1.password.clone(),
+            },
+            None,
+        )
+        .unwrap();
+        let cache = CachedProvider::Caldav(CaldavKey::from_creds(&c1), Box::new(dav));
+        assert!(cache.matches_caldav(&CaldavKey::from_creds(&c1_moved_home)));
+        assert!(!cache.matches_caldav(&CaldavKey::from_creds(&c2)));
     }
 }

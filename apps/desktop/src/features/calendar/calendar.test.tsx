@@ -6,16 +6,19 @@ import type { Api } from "../../lib/api";
 import { addDays, atMinute } from "../../lib/calendar";
 import { useCalendarView } from "../../lib/calendarView";
 import { isoDate } from "../../lib/dates";
-import type { Changes, Command, Task, TimeBlock } from "../../lib/types";
+import type { Changes, Command, Meeting, Task, TimeBlock } from "../../lib/types";
 import { createAppRouter } from "../../router";
 import { StoreProvider } from "../../store/context";
 import { createTaskStore, type TaskStore } from "../../store/store";
 import { fakeCalendar } from "../../test/fakeCalendar";
-import { fakeParse, STATUS, snapshot, task, timeBlock } from "../../test/fixtures";
+import { fakeParse, meeting, STATUS, snapshot, task, timeBlock } from "../../test/fixtures";
 
 const today = isoDate();
 
-function fakeApi(data: { tasks: Task[]; time_blocks: TimeBlock[] }, extra: Partial<Api> = {}) {
+function fakeApi(
+  data: { tasks: Task[]; time_blocks: TimeBlock[]; meetings?: Meeting[] },
+  extra: Partial<Api> = {},
+) {
   const executed: Command[][] = [];
   const api: Api = {
     ...extra,
@@ -65,8 +68,15 @@ const block = timeBlock({
 let store: TaskStore;
 let fake: ReturnType<typeof fakeApi>;
 
-async function renderCalendar(path = "/calendar", extra: Partial<Api> = {}) {
-  fake = fakeApi({ tasks: [planned, due, other, blocked], time_blocks: [block] }, extra);
+async function renderCalendar(
+  path = "/calendar",
+  extra: Partial<Api> = {},
+  extraData: { meetings?: Meeting[] } = {},
+) {
+  fake = fakeApi(
+    { tasks: [planned, due, other, blocked], time_blocks: [block], ...extraData },
+    extra,
+  );
   store = createTaskStore(fake.api);
   await store.getState().hydrate();
   const router = createAppRouter(createMemoryHistory({ initialEntries: [path] }));
@@ -692,6 +702,51 @@ describe("events from Google Calendar", () => {
     expect(calendar.calls).toEqual(["open 00000000ABCD"]);
   });
 
+  it("labels non-Google event links generically instead of hardcoding Google Calendar", async () => {
+    const opened: string[] = [];
+    const davEvent = {
+      ...standup,
+      id: "dav-1",
+      link: "https://cloud.example.org/apps/calendar/event/1",
+    };
+    const calendar = fakeCalendar(
+      {
+        connected: true,
+        provider: "caldav",
+        account_label: "alice@icloud.com",
+        caldav: { server_url: "https://caldav.icloud.com", username: "alice@icloud.com" },
+        sources,
+      },
+      [davEvent],
+    );
+    await renderCalendar("/calendar", {
+      calendar: calendar.api,
+      files: {
+        storeFile: async () => {
+          throw new Error("not used");
+        },
+        storeData: async () => {
+          throw new Error("not used");
+        },
+        open: async () => {},
+        saveCopy: async () => false,
+        openUrl: async (url) => {
+          opened.push(url);
+        },
+        pickFiles: async () => [],
+        url: (id) => id,
+      },
+    });
+    const column = await screen.findByTestId(`time-column-${today}`);
+    fireEvent.click(
+      await within(column).findByRole("button", { name: /^Standup, .*calendar event/ }),
+    );
+    const details = await screen.findByRole("dialog", { name: "Calendar event" });
+    expect(within(details).queryByRole("button", { name: "Open in Google Calendar" })).toBeNull();
+    fireEvent.click(within(details).getByRole("button", { name: "Open event link" }));
+    expect(opened).toEqual([davEvent.link]);
+  });
+
   it("re-reads events after a sync and in the month view", async () => {
     const calendar = fakeCalendar({ connected: true, sources }, [standup]);
     await renderCalendar("/calendar", { calendar: calendar.api });
@@ -759,6 +814,58 @@ describe("planning the calendar", () => {
 
     fireEvent.click(screen.getByRole("checkbox", { name: "Lunch" }));
     expect(screen.getByTestId("plan-summary").textContent).toMatch(/· 8 h free/);
+  });
+
+  it("treats Free timed calendar events and Free meetings as open time, while Busy and Tentative block", async () => {
+    localStorage.setItem("task-master.calendar-mode", "day");
+    const tomorrow = addDays(today, 1);
+    const freeEvent = {
+      calendar_id: "me@example.com",
+      id: "ev-free",
+      title: "Declined standup",
+      start_at: atMinute(tomorrow, 9 * 60),
+      end_at: atMinute(tomorrow, 10 * 60),
+      start_date: null,
+      end_date: null,
+      location: null,
+      link: null,
+      color: "#0b8043",
+      show_as: "free" as const,
+      private: false,
+    };
+    const busyEvent = {
+      ...freeEvent,
+      id: "ev-busy",
+      title: "Client call",
+      start_at: atMinute(tomorrow, 11 * 60),
+      end_at: atMinute(tomorrow, 12 * 60),
+      show_as: "busy" as const,
+    };
+    const tentativeEvent = {
+      ...freeEvent,
+      id: "ev-tentative",
+      title: "Tentative sync",
+      start_at: atMinute(tomorrow, 14 * 60),
+      end_at: atMinute(tomorrow, 15 * 60),
+      show_as: "tentative" as const,
+    };
+    const calendar = fakeCalendar({ connected: true }, [freeEvent, busyEvent, tentativeEvent]);
+    const freeMeeting = meeting({
+      title: "Optional seminar",
+      started_at: atMinute(tomorrow, 10 * 60),
+      ended_at: atMinute(tomorrow, 11 * 60),
+      show_as: "free",
+      private: false,
+    });
+    await renderCalendar("/calendar", { calendar: calendar.api }, { meetings: [freeMeeting] });
+    await screen.findByRole("heading", { name: "Calendar" });
+    fireEvent.click(screen.getByRole("button", { name: "Next day" }));
+    fireEvent.click(screen.getByRole("button", { name: "Plan" }));
+    // 8 h working day minus 1 h busy event and 1 h tentative event = 6 h free
+    // (1 h free event + 1 h free meeting stay open).
+    await waitFor(() =>
+      expect(screen.getByTestId("plan-summary").textContent).toMatch(/· 6 h free/),
+    );
   });
 
   it("narrows the tray and the plan to the focus, and remembers it", async () => {

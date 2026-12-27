@@ -244,6 +244,14 @@ pub struct Event {
     pub rdates: Vec<DateValue>,
     pub exdates: Vec<DateValue>,
     pub recurrence_id: Option<DateValue>,
+    /// `TRANSP` (`OPAQUE` or `TRANSPARENT`), upper case.
+    pub transp: Option<String>,
+    /// `STATUS` (`CONFIRMED`, `TENTATIVE`, `CANCELLED`), upper case.
+    pub status: Option<String>,
+    /// `CLASS` (`PUBLIC`, `PRIVATE`, `CONFIDENTIAL`), upper case.
+    pub class: Option<String>,
+    /// `ATTENDEE` addresses (lowercased, without `mailto:`) and upper-case `PARTSTAT`.
+    pub attendees: Vec<(String, Option<String>)>,
     /// `STATUS:CANCELLED`.
     pub cancelled: bool,
     /// [`KEY_PROPERTY`].
@@ -281,6 +289,32 @@ fn event(c: &Component, timezones: &[&Component]) -> Option<Event> {
             .flat_map(|p| date_values(p, timezones))
             .collect()
     };
+    let upper = |name: &str| {
+        c.value(name)
+            .map(|s| s.trim().to_ascii_uppercase())
+            .filter(|s| !s.is_empty())
+    };
+    let status = upper("STATUS");
+    let attendees = c
+        .all("ATTENDEE")
+        .filter_map(|p| {
+            let raw = p.value.trim();
+            let addr = raw
+                .get(..7)
+                .filter(|head| head.eq_ignore_ascii_case("mailto:"))
+                .map_or(raw, |_| &raw[7..])
+                .trim()
+                .to_ascii_lowercase();
+            if addr.is_empty() {
+                return None;
+            }
+            let partstat = p
+                .param("PARTSTAT")
+                .map(|v| v.trim().to_ascii_uppercase())
+                .filter(|v| !v.is_empty());
+            Some((addr, partstat))
+        })
+        .collect();
     Some(Event {
         uid: c.text("UID").unwrap_or_default(),
         summary: c.text("SUMMARY").filter(|s| !s.trim().is_empty()),
@@ -294,15 +328,44 @@ fn event(c: &Component, timezones: &[&Component]) -> Option<Event> {
         recurrence_id: c
             .prop("RECURRENCE-ID")
             .and_then(|p| date_values(p, timezones).into_iter().next()),
-        cancelled: c
-            .value("STATUS")
-            .is_some_and(|s| s.trim().eq_ignore_ascii_case("CANCELLED")),
+        transp: upper("TRANSP"),
+        cancelled: status.as_deref() == Some("CANCELLED"),
+        status,
+        class: upper("CLASS"),
+        attendees,
         key: c.text(KEY_PROPERTY).filter(|k| !k.is_empty()),
         last_modified: c
             .prop("LAST-MODIFIED")
             .and_then(|p| date_values(p, timezones).into_iter().next())
             .map(DateValue::instant),
     })
+}
+
+/// Free when transparent or the account declined it, tentative when tentative or the
+/// account answered "maybe", busy otherwise (ADR 038).
+pub fn show_as(event: &Event, account: Option<&str>) -> ShowAs {
+    let account = account
+        .map(|a| a.trim().to_ascii_lowercase())
+        .filter(|a| !a.is_empty());
+    let answer = account.as_deref().and_then(|me| {
+        event
+            .attendees
+            .iter()
+            .find(|(addr, _)| addr == me)
+            .and_then(|(_, partstat)| partstat.as_deref())
+    });
+    match answer {
+        Some("DECLINED") => ShowAs::Free,
+        Some("TENTATIVE") => ShowAs::Tentative,
+        _ if event.status.as_deref() == Some("TENTATIVE") => ShowAs::Tentative,
+        _ if event.transp.as_deref() == Some("TRANSPARENT") => ShowAs::Free,
+        _ => ShowAs::Busy,
+    }
+}
+
+/// Private when `CLASS` is `PRIVATE` or `CONFIDENTIAL` (ADR 038).
+pub fn is_private(event: &Event) -> bool {
+    matches!(event.class.as_deref(), Some("PRIVATE" | "CONFIDENTIAL"))
 }
 
 /// The values of a date property (several for `EXDATE`/`RDATE`; a period gives its
@@ -702,15 +765,16 @@ pub fn write_event(uid: &str, body: &EventBody, stamp_ms: i64) -> String {
     if !body.description.is_empty() {
         lines.push(format!("DESCRIPTION:{}", escape(&body.description)));
     }
-    // Private unless the item says otherwise (a meeting made visible).
-    lines.push(
-        if body.private == Some(false) {
-            "CLASS:PUBLIC"
-        } else {
-            "CLASS:PRIVATE"
-        }
-        .into(),
-    );
+    if let Some(private) = body.private {
+        lines.push(
+            if private {
+                "CLASS:PRIVATE"
+            } else {
+                "CLASS:PUBLIC"
+            }
+            .into(),
+        );
+    }
     lines.push(format!("{KEY_PROPERTY}:{}", escape(&body.key)));
     lines.push("END:VEVENT".into());
     lines.push("END:VCALENDAR".into());

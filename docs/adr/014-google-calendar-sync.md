@@ -82,6 +82,23 @@ formatted in the core.
 
 - The full `calendar` scope: more access than the app needs.
 - Pushing into the primary calendar: the user chose a dedicated one (ADR 013).
-- An OAuth client shipped with the app: the repo is public, and a shared client would
-  need Google's app verification. A personal client avoids both.
 - Sync tokens for the other calendars: they don't combine with the time window.
+
+## Amendment (2026-12-27): Built-in Desktop OAuth client
+
+Official release builds now inject a shared Desktop OAuth 2.0 client at CI build time via
+`TM_GOOGLE_CLIENT_ID` and `TM_GOOGLE_CLIENT_SECRET` (`apps/desktop/src-tauri/build.rs`,
+`.github/workflows/release.yml`), enabling 1-click **Connect Google Calendar** without
+committing secrets to the public repository. Per RFC 8252 and Google's OAuth 2.0 for
+Installed Apps guidance, Desktop client secrets are non-confidential — security comes from
+PKCE S256, loopback redirect, and user consent.
+
+- Built-in connections store empty `client_id` / `client_secret` in `config.json` (only the
+  user's `refresh_token` is saved in the OS keychain) and resolve the compiled-in pair at
+  sync time and on `Runs on: Server` handoff (so self-hosted sync servers need no build
+  secrets).
+- Source builds and forks compiled without `TM_GOOGLE_CLIENT_*` automatically fall back to
+  the custom OAuth client form, which also remains available under **Advanced: use your own
+  Google Cloud OAuth client**.
+- Disconnecting while `Runs on: Server` is active now clears both server (`/calendar/disconnect`)
+  and local credentials in one step.
