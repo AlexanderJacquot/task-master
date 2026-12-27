@@ -7,6 +7,7 @@
 pub mod auth;
 pub mod backup;
 pub mod calendar;
+pub mod calendar_feed;
 pub mod config;
 pub mod live;
 pub mod mcp;
@@ -30,7 +31,7 @@ use axum::extract::{DefaultBodyLimit, Path, Query, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
+use axum::routing::{get, patch, post};
 use axum::serve::{Listener, ListenerExt};
 use futures_util::Stream;
 use serde::Deserialize;
@@ -88,6 +89,8 @@ pub struct AppState {
     pub tokens: Tokens,
     /// Share links of boards (ADR 046), in the same file as the tokens.
     pub links: share::Links,
+    /// Outbound private `.ics` calendar feed links (ADR 057), in the same file as the tokens.
+    pub calendar_feeds: calendar_feed::CalendarFeeds,
     pub calendar: calendar::Runtime,
     oidc: Option<Oidc>,
     /// The newest op `seq` of `store`, announced to `/events` listeners after every push.
@@ -114,6 +117,8 @@ impl AppState {
         let tokens = Tokens::open(&config.data_dir.join(TOKENS_FILE)).map_err(|e| e.to_string())?;
         let links =
             share::Links::open(&config.data_dir.join(TOKENS_FILE)).map_err(|e| e.to_string())?;
+        let calendar_feeds = calendar_feed::CalendarFeeds::open(&config.data_dir.join(TOKENS_FILE))
+            .map_err(|e| e.to_string())?;
         let team = if config.team {
             let path = config
                 .data_dir
@@ -124,7 +129,7 @@ impl AppState {
         } else {
             None
         };
-        let state = Self::with_team(config, store, tokens, links, team);
+        let state = Self::with_team(config, store, tokens, links, calendar_feeds, team);
         state.calendar.load(&state)?;
         state.reconcile_members()?;
         Ok(state)
@@ -144,7 +149,9 @@ impl AppState {
                 .with_files(files)
         });
         let links = share::Links::open_in_memory().expect("an in-memory database opens");
-        let state = Self::with_team(config, store, tokens, links, team);
+        let calendar_feeds =
+            calendar_feed::CalendarFeeds::open_in_memory().expect("an in-memory database opens");
+        let state = Self::with_team(config, store, tokens, links, calendar_feeds, team);
         let _ = state.reconcile_members();
         state
     }
@@ -154,6 +161,7 @@ impl AppState {
         store: Store,
         tokens: Tokens,
         links: share::Links,
+        calendar_feeds: calendar_feed::CalendarFeeds,
         team: Option<Store>,
     ) -> Arc<Self> {
         let oidc = match (config.auth, &config.oidc_issuer) {
@@ -170,6 +178,7 @@ impl AppState {
             store: main.store.clone(),
             tokens,
             links,
+            calendar_feeds,
             calendar: calendar::Runtime::default(),
             oidc,
             heads: main.heads.clone(),
@@ -493,6 +502,11 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/calendar/status", get(calendar::get_status))
         .route("/calendar/runner", post(calendar::transfer))
         .route("/calendar/disconnect", post(calendar::disconnect))
+        .route("/calendar/ics", post(calendar::add_ics))
+        .route(
+            "/calendar/ics/{id}",
+            patch(calendar::update_ics).delete(calendar::remove_ics),
+        )
         .route("/calendar/lease", post(calendar::lease))
         .route("/calendar/sync", post(calendar::sync_now))
         .route("/calendar/shown", post(calendar::shown))
@@ -510,6 +524,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/roadmap.png", get(roadmap::png))
         .merge(space_routes(&state, "", Space::Personal))
         .merge(calendar)
+        .merge(calendar_feed::routes(&state))
         // Share links (ADR 046): each route checks its own token, a device's or a link's.
         .merge(share::routes(&state));
     if state.team.is_some() {

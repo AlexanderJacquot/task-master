@@ -458,6 +458,49 @@ impl Client {
         self.post_json("/calendar/disconnect", &())
     }
 
+    pub fn calendar_add_ics(
+        &self,
+        input: &taskmaster_core::calendar::IcsFeedInput,
+    ) -> Result<taskmaster_core::calendar::RunnerStatus> {
+        self.post_json("/calendar/ics", input)
+    }
+
+    pub fn calendar_update_ics(
+        &self,
+        id: &str,
+        update: &taskmaster_core::calendar::IcsFeedUpdate,
+    ) -> Result<taskmaster_core::calendar::RunnerStatus> {
+        let body = serde_json::to_vec(update).map_err(|e| Error::Protocol(e.to_string()))?;
+        let req = self
+            .auth(self.agent.patch(self.url(&format!("/calendar/ics/{id}"))))
+            .header("content-type", "application/json");
+        Self::read_json(self.check(req.send(&body[..]))?)
+    }
+
+    pub fn calendar_remove_ics(&self, id: &str) -> Result<taskmaster_core::calendar::RunnerStatus> {
+        let req = self.auth(self.agent.delete(self.url(&format!("/calendar/ics/{id}"))));
+        Self::read_json(self.check(req.call())?)
+    }
+
+    pub fn calendar_feeds(&self) -> Result<Vec<taskmaster_core::calendar::CalendarFeedLink>> {
+        self.get_json("/calendar/feeds")
+    }
+
+    pub fn create_calendar_feed(
+        &self,
+        new: &taskmaster_core::calendar::NewCalendarFeedLink,
+    ) -> Result<taskmaster_core::calendar::IssuedCalendarFeedLink> {
+        self.post_json("/calendar/feeds", new)
+    }
+
+    pub fn revoke_calendar_feed(&self, id: &str) -> Result<()> {
+        let req = self.auth(
+            self.agent
+                .delete(self.url(&format!("/calendar/feeds/{id}"))),
+        );
+        self.check(req.call()).map(|_| ())
+    }
+
     pub fn calendar_lease(&self, device_id: &str, release: bool) -> Result<bool> {
         self.post_json(
             "/calendar/lease",

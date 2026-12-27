@@ -23,12 +23,16 @@ use crate::{MAX_BLOCK_MS, query};
 
 /// Name of the calendar the app creates and pushes to.
 pub const TARGET_CALENDAR: &str = "task-master";
+/// Prefix for read-only subscribed iCalendar (`.ics`) feed sources in `calendar_sources`.
+pub const ICS_PREFIX: &str = "ics:";
 /// New links are made for blocks ending, and plans/deadlines dated, at most this long ago.
 const PUSH_PAST_MS: i64 = 30 * 86_400_000;
+/// Outbound `.ics` feed window into the past (all future items are included).
+const FEED_PAST_MS: i64 = 60 * 86_400_000;
 /// The window of other calendars kept locally: back to the first week a month view shows,
 /// on the last day of the month.
-const EVENTS_PAST_MS: i64 = 40 * 86_400_000;
-const EVENTS_AHEAD_MS: i64 = 180 * 86_400_000;
+pub const EVENTS_PAST_MS: i64 = 40 * 86_400_000;
+pub const EVENTS_AHEAD_MS: i64 = 180 * 86_400_000;
 
 // ---------------------------------------------------------------------------------------
 // Provider interface
@@ -367,12 +371,86 @@ pub(crate) fn forget_links(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
-/// Drops all sync state (disconnecting the account). Events stay in the calendar.
+/// Drops all 2-way provider sync state (disconnecting the account). Events stay in the
+/// calendar. Subscribed read-only `.ics` feeds (`ics:…`) are additive and kept intact.
 pub(crate) fn clear(conn: &Connection) -> Result<()> {
     conn.execute_batch(
-        "DELETE FROM calendar_links; DELETE FROM calendar_events; DELETE FROM calendar_sources;",
+        "DELETE FROM calendar_links;
+         DELETE FROM calendar_events WHERE calendar_id NOT LIKE 'ics:%';
+         DELETE FROM calendar_sources WHERE id NOT LIKE 'ics:%';",
     )?;
     Ok(())
+}
+
+/// Items to publish in an outbound read-only `.ics` subscription feed (blocks, plans,
+/// deadlines/milestones and meetings from the last 60 days onward), respecting ADR 044
+/// skip flags. When `private_titles` is true, titles and descriptions are redacted to
+/// generic busy/placeholder labels.
+pub fn feed_events(
+    store: &Store,
+    now: Timestamp,
+    today: &str,
+    private_titles: bool,
+) -> Result<Vec<EventBody>> {
+    crate::clock::check_date("today", today)?;
+    let conn = store.conn();
+    let since_day = dates::to_days(today).map_or_else(String::new, |d| {
+        dates::to_iso(d - FEED_PAST_MS / 86_400_000)
+    });
+    let mut keys = Vec::new();
+    let mut stmt = conn.prepare(
+        "SELECT 'block:' || b.id FROM time_blocks b JOIN tasks t ON t.id = b.task_id
+         WHERE b.deleted_at IS NULL AND t.deleted_at IS NULL
+           AND b.outcome NOT IN ('cancelled', 'missed')
+           AND b.skip_calendar = 0 AND b.end_at >= ?1
+         UNION ALL
+         SELECT 'plan:' || id FROM tasks
+         WHERE deleted_at IS NULL AND today_on IS NOT NULL AND today_on >= ?2
+           AND plan_skip_calendar = 0
+         UNION ALL
+         SELECT 'due:' || id FROM tasks
+         WHERE deleted_at IS NULL AND due_date IS NOT NULL AND due_date >= ?2
+           AND due_skip_calendar = 0
+         UNION ALL
+         SELECT 'meeting:' || id FROM meetings
+         WHERE deleted_at IS NULL AND ended_at IS NOT NULL AND ended_at >= ?1",
+    )?;
+    let rows = stmt.query_map(params![now - FEED_PAST_MS, since_day], |r| {
+        r.get::<_, String>(0)
+    })?;
+    for row in rows {
+        keys.push(row?);
+    }
+    keys.sort();
+    let mut out = Vec::with_capacity(keys.len());
+    for key in keys {
+        let Some(local) = local_item(conn, &key)? else {
+            continue;
+        };
+        let mut body = local.body;
+        if let Some(task_id) = key.strip_prefix("due:")
+            && let Ok(task) = query::task(conn, task_id)
+            && task.milestone
+        {
+            body.title = body.title.replacen("Due: ", "◆ ", 1);
+        }
+        if private_titles {
+            let kind = key.split_once(':').map_or("", |(k, _)| k);
+            body.title = match kind {
+                "block" => "Focus block".into(),
+                "plan" => "Planned task".into(),
+                "due" => "Deadline".into(),
+                "meeting" => "Meeting".into(),
+                _ => "Busy".into(),
+            };
+            body.description.clear();
+            if matches!(kind, "block" | "meeting") {
+                body.private = Some(true);
+            }
+        }
+        out.push(body);
+    }
+    Ok(out)
 }
 
 // ---------------------------------------------------------------------------------------
@@ -906,17 +984,19 @@ fn target_id(conn: &Connection) -> Result<Option<String>> {
 
 /// Upserts the account's calendars, keeping `shown` choices. A new account shows its
 /// primary calendar. A new target forgets old links (they named another calendar).
+/// Subscribed `.ics` feeds (`ics:…`) live beside the account and are never removed here.
 fn save_sources(conn: &Connection, calendars: &[RemoteCalendar], target: &str) -> Result<()> {
     let previous_target = target_id(conn)?;
-    let first_time: bool =
-        conn.query_row("SELECT COUNT(*) = 0 FROM calendar_sources", [], |r| {
-            r.get(0)
-        })?;
+    let first_time: bool = conn.query_row(
+        "SELECT COUNT(*) = 0 FROM calendar_sources WHERE id NOT LIKE 'ics:%'",
+        [],
+        |r| r.get(0),
+    )?;
     if previous_target.as_deref() != Some(target) {
         forget_links(conn)?;
     }
     let ids: Vec<&str> = calendars.iter().map(|c| c.id.as_str()).collect();
-    let mut existing = conn.prepare("SELECT id FROM calendar_sources")?;
+    let mut existing = conn.prepare("SELECT id FROM calendar_sources WHERE id NOT LIKE 'ics:%'")?;
     let stale: Vec<String> = existing
         .query_map([], |r| r.get::<_, String>(0))?
         .filter_map(std::result::Result::ok)
@@ -1002,8 +1082,9 @@ fn set_remote_updated(conn: &Connection, key: &str, updated: Timestamp) -> Resul
 }
 
 fn shown_sources(conn: &Connection) -> Result<Vec<String>> {
-    let mut stmt =
-        conn.prepare("SELECT id FROM calendar_sources WHERE shown = 1 AND is_target = 0")?;
+    let mut stmt = conn.prepare(
+        "SELECT id FROM calendar_sources WHERE shown = 1 AND is_target = 0 AND id NOT LIKE 'ics:%'",
+    )?;
     let rows = stmt.query_map([], |r| r.get(0))?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
@@ -1144,9 +1225,88 @@ impl Store {
         events(self.conn(), range)
     }
 
-    /// Forgets the account's calendars, links and cached events (disconnecting).
+    /// Forgets the 2-way account's calendars, links and cached events (disconnecting).
+    /// Subscribed `.ics` feeds are kept intact.
     pub fn clear_calendar_sync(&self) -> Result<()> {
         clear(self.conn())
+    }
+
+    /// Creates or updates a read-only `.ics` feed row in `calendar_sources`.
+    pub fn upsert_ics_source(
+        &self,
+        feed_id: &str,
+        name: &str,
+        color: Option<&str>,
+        shown: bool,
+    ) -> Result<()> {
+        let id = format!("{ICS_PREFIX}{feed_id}");
+        self.conn().execute(
+            "INSERT INTO calendar_sources (id, name, color, is_primary, is_target, shown)
+             VALUES (?1, ?2, ?3, 0, 0, ?4)
+             ON CONFLICT(id) DO UPDATE SET
+               name = excluded.name, color = excluded.color, shown = excluded.shown",
+            params![id, name, color, shown],
+        )?;
+        if !shown {
+            self.conn()
+                .execute("DELETE FROM calendar_events WHERE calendar_id = ?1", [&id])?;
+        }
+        Ok(())
+    }
+
+    /// Replaces the cached window events of a subscribed `.ics` feed and bumps `synced_at`.
+    pub fn replace_ics_events(
+        &self,
+        feed_id: &str,
+        events: &[RemoteEvent],
+        now: Timestamp,
+    ) -> Result<()> {
+        let id = format!("{ICS_PREFIX}{feed_id}");
+        replace_events(self.conn(), &id, events, now)
+    }
+
+    /// Updates `synced_at` for an `.ics` feed after a `304 Not Modified` without changing events.
+    pub fn touch_ics_synced(&self, feed_id: &str, now: Timestamp) -> Result<()> {
+        let id = format!("{ICS_PREFIX}{feed_id}");
+        self.conn().execute(
+            "UPDATE calendar_sources SET synced_at = ?2 WHERE id = ?1",
+            params![id, now],
+        )?;
+        Ok(())
+    }
+
+    /// Removes one subscribed `.ics` feed and its cached events.
+    pub fn remove_ics_source(&self, feed_id: &str) -> Result<()> {
+        let id = format!("{ICS_PREFIX}{feed_id}");
+        self.conn()
+            .execute("DELETE FROM calendar_events WHERE calendar_id = ?1", [&id])?;
+        self.conn()
+            .execute("DELETE FROM calendar_sources WHERE id = ?1", [&id])?;
+        Ok(())
+    }
+
+    /// Drops any `ics:…` source rows no longer in `keep_feed_ids`.
+    pub fn prune_ics_sources(&self, keep_feed_ids: &[String]) -> Result<()> {
+        let keep: HashSet<String> = keep_feed_ids
+            .iter()
+            .map(|id| format!("{ICS_PREFIX}{id}"))
+            .collect();
+        let stale: Vec<String> = {
+            let mut stmt = self
+                .conn()
+                .prepare("SELECT id FROM calendar_sources WHERE id LIKE 'ics:%'")?;
+            stmt.query_map([], |r| r.get::<_, String>(0))?
+                .filter_map(std::result::Result::ok)
+                .filter(|id| !keep.contains(id))
+                .collect()
+        };
+        for id in stale {
+            self.conn()
+                .execute("DELETE FROM calendar_events WHERE calendar_id = ?1", [&id])?;
+            self.conn()
+                .execute("DELETE FROM calendar_sources WHERE id = ?1", [&id])?;
+        }
+        Ok(())
     }
 }
 
@@ -1254,6 +1414,209 @@ mod tests {
             assert_eq!(parse_rfc3339(bad), None, "{bad}");
         }
     }
+
+    #[test]
+    fn ics_sources_survive_provider_disconnect_and_feed_events_respect_skip_and_privacy() {
+        use crate::{Command, NewMeeting, NewTask, NewTimeBlock};
+        let mut store = Store::open_in_memory().unwrap();
+        let now = 1_793_869_200_000; // 2026-11-05T09:00:00Z
+        let today = "2026-11-05";
+
+        store
+            .upsert_ics_source("f1", "Holidays", Some("#2f9e44"), true)
+            .unwrap();
+        store
+            .replace_ics_events(
+                "f1",
+                &[RemoteEvent {
+                    id: "h1".into(),
+                    cancelled: false,
+                    title: "Armistice".into(),
+                    when: Some(When::AllDay {
+                        start: "2026-11-11".into(),
+                        end: "2026-11-12".into(),
+                    }),
+                    updated: now,
+                    key: None,
+                    location: None,
+                    link: None,
+                    show_as: Some(ShowAs::Free),
+                    private: Some(false),
+                }],
+                now,
+            )
+            .unwrap();
+        store.clear_calendar_sync().unwrap();
+        let srcs = store.calendar_sources().unwrap();
+        assert_eq!(srcs.len(), 1);
+        assert_eq!(srcs[0].id, "ics:f1");
+        let evs = store
+            .calendar_events(&EventRange {
+                from: now,
+                to: now + 10 * 86_400_000,
+                from_date: "2026-11-05".into(),
+                to_date: "2026-11-15".into(),
+            })
+            .unwrap();
+        assert_eq!(evs.len(), 1);
+        assert_eq!(evs[0].title, "Armistice");
+
+        let t = store
+            .execute(Command::CreateTask {
+                task: NewTask {
+                    title: "Launch v1".into(),
+                    today_on: Some(today.into()),
+                    due_date: Some("2026-11-10".into()),
+                    milestone: true,
+                    ..NewTask::default()
+                },
+            })
+            .unwrap()
+            .tasks
+            .remove(0);
+        let skipped = store
+            .execute(Command::CreateTask {
+                task: NewTask {
+                    title: "Secret plan".into(),
+                    today_on: Some(today.into()),
+                    ..NewTask::default()
+                },
+            })
+            .unwrap()
+            .tasks
+            .remove(0);
+        store
+            .execute(Command::UpdateTask {
+                id: skipped.id,
+                changes: vec![TaskChange::PlanSkipCalendar(true)],
+            })
+            .unwrap();
+        store
+            .execute(Command::CreateTimeBlock {
+                block: NewTimeBlock {
+                    id: None,
+                    task_id: t.id.clone(),
+                    start_at: now,
+                    end_at: now + 3_600_000,
+                    outcome: None,
+                },
+            })
+            .unwrap();
+        store
+            .execute(Command::CreateMeeting {
+                meeting: NewMeeting {
+                    id: None,
+                    title: "1:1 with Sam".into(),
+                    started_at: now + 7_200_000,
+                    ended_at: Some(now + 9_000_000),
+                    show_as: Some(ShowAs::Tentative),
+                    private: Some(false),
+                    ..NewMeeting::default()
+                },
+            })
+            .unwrap();
+
+        let normal = feed_events(&store, now, today, false).unwrap();
+        let titles: Vec<&str> = normal.iter().map(|e| e.title.as_str()).collect();
+        assert!(titles.contains(&"Launch v1"), "{titles:?}");
+        assert!(titles.contains(&"◆ Launch v1"), "{titles:?}");
+        assert!(titles.contains(&"1:1 with Sam"), "{titles:?}");
+        assert!(!titles.contains(&"Secret plan"), "{titles:?}");
+
+        let redacted = feed_events(&store, now, today, true).unwrap();
+        assert!(redacted.iter().all(|e| !e.title.contains("Launch v1")));
+        assert!(redacted.iter().all(|e| !e.title.contains("Sam")));
+        assert!(redacted.iter().all(|e| e.description.is_empty()));
+        assert!(redacted.iter().any(|e| e.title == "Focus block"));
+    }
+}
+
+/// A subscribed read-only iCalendar (`.ics` / `webcal://`) feed stored in config/server.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct IcsFeedConfig {
+    pub id: String,
+    pub url: String,
+    pub name: String,
+    #[serde(default)]
+    pub color: Option<String>,
+    #[serde(default = "default_shown")]
+    pub shown: bool,
+    #[serde(default)]
+    pub etag: Option<String>,
+    #[serde(default)]
+    pub last_modified: Option<String>,
+}
+
+fn default_shown() -> bool {
+    true
+}
+
+/// What Settings shows for one subscribed `.ics` feed (never the raw secret query/path).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct IcsFeedStatus {
+    pub id: String,
+    pub name: String,
+    /// Masked URL preview safe to show in the UI and logs.
+    pub url_display: String,
+    pub color: Option<String>,
+    pub shown: bool,
+    pub synced_at: Option<Timestamp>,
+    pub last_error: Option<String>,
+}
+
+/// Adding a subscribed `.ics` feed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct IcsFeedInput {
+    pub url: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub color: Option<String>,
+}
+
+/// Updating a subscribed `.ics` feed's display name, color, or visibility.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct IcsFeedUpdate {
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub color: Option<Option<String>>,
+    #[serde(default)]
+    pub shown: Option<bool>,
+}
+
+/// An outbound private `.ics` feed subscription link hosted by the sync server.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct CalendarFeedLink {
+    pub id: Id,
+    pub label: String,
+    /// Replaces task/meeting titles with generic busy labels for shared corporate calendars.
+    pub private_titles: bool,
+    pub created_by: String,
+    pub created_at: Timestamp,
+    pub last_used_at: Option<Timestamp>,
+}
+
+/// Request to create a new outbound private `.ics` feed link on the sync server.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct NewCalendarFeedLink {
+    pub label: String,
+    #[serde(default)]
+    pub private_titles: bool,
+}
+
+/// Returned once when creating an outbound `.ics` feed link (contains the secret token).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct IssuedCalendarFeedLink {
+    pub link: CalendarFeedLink,
+    pub token: String,
+    pub url: Option<String>,
 }
 
 /// Where the calendar worker (Google or CalDAV) runs. Stored outside the replicated data.
@@ -1317,6 +1680,9 @@ pub struct RunnerRequest {
     /// Instead of Google (one account at a time).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub caldav: Option<CaldavCredentials>,
+    /// Additive read-only `.ics` feeds carried along on runner handoff.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ics_feeds: Vec<IcsFeedConfig>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -1334,6 +1700,9 @@ pub struct RunnerStatus {
     /// The device holding a live desktop Calendar lease (when `runner == ThisDevice`).
     #[serde(default)]
     pub active_device_id: Option<String>,
+    /// Subscribed read-only `.ics` feeds synced by the server.
+    #[serde(default)]
+    pub ics_feeds: Vec<IcsFeedStatus>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -1342,6 +1711,8 @@ pub struct RunnerTransfer {
     pub credentials: Option<GoogleCredentials>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub caldav: Option<CaldavCredentials>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ics_feeds: Vec<IcsFeedConfig>,
 }
 
 #[derive(Serialize, Deserialize)]

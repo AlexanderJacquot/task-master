@@ -17,6 +17,7 @@ import type {
   BoardContent,
   BoardHit,
   CalendarEvent,
+  CalendarFeedLink,
   CalendarStatus,
   Capture,
   Changed,
@@ -26,7 +27,10 @@ import type {
   CommandError,
   EventRange,
   GitInfo,
+  IcsFeedInput,
+  IcsFeedUpdate,
   InviteOffer,
+  IssuedCalendarFeedLink,
   IssuedTeamInvite,
   JiraIssueType,
   JiraProjectChoice,
@@ -337,6 +341,14 @@ export interface CalendarApi {
    */
   connectCaldav?(serverUrl: string, username: string, password: string): Promise<CalendarStatus>;
   disconnectCaldav?(): Promise<CalendarStatus>;
+  /** Additive read-only iCalendar (.ics / webcal://) feed subscriptions. */
+  addIcsFeed?(input: IcsFeedInput): Promise<CalendarStatus>;
+  updateIcsFeed?(id: string, update: IcsFeedUpdate): Promise<CalendarStatus>;
+  removeIcsFeed?(id: string): Promise<CalendarStatus>;
+  /** Outbound private .ics subscription links hosted by the personal sync server. */
+  calendarFeeds?(): Promise<CalendarFeedLink[]>;
+  createCalendarFeed?(label: string, privateTitles: boolean): Promise<IssuedCalendarFeedLink>;
+  revokeCalendarFeed?(id: string): Promise<void>;
   events(range: EventRange): Promise<CalendarEvent[]>;
   /** Called when a sync starts and ends. */
   onSynced(handler: (status: CalendarStatus) => void): Promise<() => void>;
@@ -355,6 +367,15 @@ export const tauriCalendar: CalendarApi = {
   connectCaldav: (serverUrl, username, password) =>
     unwrap(commands.caldavConnect(serverUrl, username, password)),
   disconnectCaldav: () => unwrap(commands.caldavDisconnect()),
+  addIcsFeed: (input) => unwrap(commands.icsFeedAdd(input)),
+  updateIcsFeed: (id, update) => unwrap(commands.icsFeedUpdate(id, update)),
+  removeIcsFeed: (id) => unwrap(commands.icsFeedRemove(id)),
+  calendarFeeds: () => unwrap(commands.calendarFeeds()),
+  createCalendarFeed: (label, privateTitles) =>
+    unwrap(commands.createCalendarFeed(label, privateTitles)),
+  revokeCalendarFeed: async (id) => {
+    await unwrap(commands.revokeCalendarFeed(id));
+  },
   setShown: (calendarId, shown) => unwrap(commands.setCalendarShown(calendarId, shown)),
   syncNow: () => unwrap(commands.calendarSyncNow()),
   events: (range) => unwrap(commands.calendarEvents(range)),

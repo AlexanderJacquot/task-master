@@ -51,7 +51,9 @@ waiting on.
 **Plan the day.** Today collects what you picked for today, plus what's overdue.
 _Plan my day_ suggests the rest. The calendar holds your time blocks, and calendar
 sync (Google, iCloud and other CalDAV servers, or classic Outlook) keeps blocks, planned
-days and due dates in step both ways. Your other calendars show alongside, read-only.
+days and due dates in step both ways. Your other calendars and read-only `.ics` /
+`webcal://` feeds show alongside, and the [sync server](docs/server.md) can publish a
+private `.ics` subscription feed for Proton Calendar, Apple Calendar, or Outlook.
 
 <p align="center">
   <img src="docs/images/today-dark.png" alt="The Today view in the dark theme" width="800">

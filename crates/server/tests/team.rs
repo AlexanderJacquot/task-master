@@ -990,6 +990,7 @@ fn the_servers_calendar_is_not_a_members() {
                 password: "owner-secret".into(),
                 home_url: Some("https://caldav.example/owner/".into()),
             }),
+            ics_feeds: Vec::new(),
         })
         .unwrap();
     assert!(owner.calendar_status().unwrap().caldav.is_some());
@@ -1001,6 +1002,7 @@ fn the_servers_calendar_is_not_a_members() {
         device_id: "bob-laptop".into(),
         credentials: None,
         caldav: None,
+        ics_feeds: Vec::new(),
     });
     assert!(
         matches!(took, Err(ClientError::Unauthorized(_))),
@@ -1026,6 +1028,25 @@ fn the_servers_calendar_is_not_a_members() {
     ));
     assert!(matches!(
         bob.calendar_shown("cal", false),
+        Err(ClientError::Unauthorized(_))
+    ));
+    assert!(matches!(
+        bob.calendar_feeds(),
+        Err(ClientError::Unauthorized(_))
+    ));
+    assert!(matches!(
+        bob.create_calendar_feed(&taskmaster_core::calendar::NewCalendarFeedLink {
+            label: "Bob's".into(),
+            private_titles: false,
+        }),
+        Err(ClientError::Unauthorized(_))
+    ));
+    assert!(matches!(
+        bob.calendar_add_ics(&taskmaster_core::calendar::IcsFeedInput {
+            url: "https://example.org/holidays.ics".into(),
+            name: "Holidays".into(),
+            color: None,
+        }),
         Err(ClientError::Unauthorized(_))
     ));
     let agent: ureq::Agent = ureq::Agent::config_builder()

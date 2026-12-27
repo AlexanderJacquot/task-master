@@ -152,6 +152,21 @@ export const commands = {
 	calendarSyncNow: () => typedError<CalendarStatus_Serialize, CommandError>(__TAURI_INVOKE("calendar_sync_now")),
 	/**  Events of the shown calendars in a range (read-only). */
 	calendarEvents: (range: EventRange) => typedError<CalendarEvent_Serialize[], CommandError>(__TAURI_INVOKE("calendar_events", { range })),
+	/**
+	 *  Subscribes to a read-only `.ics` / `webcal://` feed alongside any 2-way account (or
+	 *  standalone). Validates and fetches immediately so invalid links report an error at once.
+	 */
+	icsFeedAdd: (input: IcsFeedInput_Deserialize) => typedError<CalendarStatus_Serialize, CommandError>(__TAURI_INVOKE("ics_feed_add", { input })),
+	/**  Updates a subscribed `.ics` feed's display name, color, or visibility. */
+	icsFeedUpdate: (id: string, update: IcsFeedUpdate_Deserialize) => typedError<CalendarStatus_Serialize, CommandError>(__TAURI_INVOKE("ics_feed_update", { id, update })),
+	/**  Removes a subscribed `.ics` feed and its cached events. */
+	icsFeedRemove: (id: string) => typedError<CalendarStatus_Serialize, CommandError>(__TAURI_INVOKE("ics_feed_remove", { id })),
+	/**  Active outbound private `.ics` feed links on the personal sync server. */
+	calendarFeeds: () => typedError<CalendarFeedLink_Serialize[], CommandError>(__TAURI_INVOKE("calendar_feeds")),
+	/**  Creates a revocable outbound private `.ics` feed link on the personal sync server. */
+	createCalendarFeed: (label: string, privateTitles: boolean) => typedError<IssuedCalendarFeedLink_Serialize, CommandError>(__TAURI_INVOKE("create_calendar_feed", { label, privateTitles })),
+	/**  Revokes an outbound private `.ics` feed link on the personal sync server. */
+	revokeCalendarFeed: (id: string) => typedError<null, CommandError>(__TAURI_INVOKE("revoke_calendar_feed", { id })),
 	jiraStatus: () => typedError<JiraStatus_Serialize, CommandError>(__TAURI_INVOKE("jira_status")),
 	/**
 	 *  Connects a Jira Cloud site with an API token (made at
@@ -1262,6 +1277,31 @@ export type CalendarEvent_Serialize = {
 	private: boolean,
 };
 
+/**  An outbound private `.ics` feed subscription link hosted by the sync server. */
+export type CalendarFeedLink = CalendarFeedLink_Serialize | CalendarFeedLink_Deserialize;
+
+/**  An outbound private `.ics` feed subscription link hosted by the sync server. */
+export type CalendarFeedLink_Deserialize = {
+	id: string,
+	label: string,
+	/**  Replaces task/meeting titles with generic busy labels for shared corporate calendars. */
+	private_titles: boolean,
+	created_by: string,
+	created_at: number,
+	last_used_at?: number | null,
+};
+
+/**  An outbound private `.ics` feed subscription link hosted by the sync server. */
+export type CalendarFeedLink_Serialize = {
+	id: string,
+	label: string,
+	/**  Replaces task/meeting titles with generic busy labels for shared corporate calendars. */
+	private_titles: boolean,
+	created_by: string,
+	created_at: number,
+	last_used_at: number | null,
+};
+
 /**  Which calendar provider is currently connected (or `None`). */
 export type CalendarKind = "none" | "google" | "outlook_com" | "caldav";
 
@@ -1331,6 +1371,8 @@ export type CalendarStatus_Deserialize = {
 	outlook?: string | null,
 	/**  The connected CalDAV account (ADR 037); Google and Outlook are then not connected. */
 	caldav?: CaldavAccount | null,
+	/**  Additive read-only iCalendar (`.ics` / `webcal://`) feed subscriptions. */
+	ics_feeds: IcsFeedStatus_Deserialize[],
 };
 
 /**  What settings and the calendar page show. */
@@ -1361,6 +1403,8 @@ export type CalendarStatus_Serialize = {
 	outlook: string | null,
 	/**  The connected CalDAV account (ADR 037); Google and Outlook are then not connected. */
 	caldav: CaldavAccount | null,
+	/**  Additive read-only iCalendar (`.ics` / `webcal://`) feed subscriptions. */
+	ics_feeds: IcsFeedStatus_Serialize[],
 };
 
 /**  Sent when a sync starts and ends, so views re-read events and status. */
@@ -2068,6 +2112,67 @@ export type GitInfo_Serialize = {
 /**  List grouping (the board always has status columns). */
 export type GroupBy = "status" | "project" | "epic" | "priority" | "due";
 
+/**  Adding a subscribed `.ics` feed. */
+export type IcsFeedInput = IcsFeedInput_Serialize | IcsFeedInput_Deserialize;
+
+/**  Adding a subscribed `.ics` feed. */
+export type IcsFeedInput_Deserialize = {
+	url: string,
+	name?: string,
+	color?: string | null,
+};
+
+/**  Adding a subscribed `.ics` feed. */
+export type IcsFeedInput_Serialize = {
+	url: string,
+	name: string,
+	color: string | null,
+};
+
+/**  What Settings shows for one subscribed `.ics` feed (never the raw secret query/path). */
+export type IcsFeedStatus = IcsFeedStatus_Serialize | IcsFeedStatus_Deserialize;
+
+/**  What Settings shows for one subscribed `.ics` feed (never the raw secret query/path). */
+export type IcsFeedStatus_Deserialize = {
+	id: string,
+	name: string,
+	/**  Masked URL preview safe to show in the UI and logs. */
+	url_display: string,
+	color?: string | null,
+	shown: boolean,
+	synced_at?: number | null,
+	last_error?: string | null,
+};
+
+/**  What Settings shows for one subscribed `.ics` feed (never the raw secret query/path). */
+export type IcsFeedStatus_Serialize = {
+	id: string,
+	name: string,
+	/**  Masked URL preview safe to show in the UI and logs. */
+	url_display: string,
+	color: string | null,
+	shown: boolean,
+	synced_at: number | null,
+	last_error: string | null,
+};
+
+/**  Updating a subscribed `.ics` feed's display name, color, or visibility. */
+export type IcsFeedUpdate = IcsFeedUpdate_Serialize | IcsFeedUpdate_Deserialize;
+
+/**  Updating a subscribed `.ics` feed's display name, color, or visibility. */
+export type IcsFeedUpdate_Deserialize = {
+	name?: string | null,
+	color?: string | null,
+	shown?: boolean | null,
+};
+
+/**  Updating a subscribed `.ics` feed's display name, color, or visibility. */
+export type IcsFeedUpdate_Serialize = {
+	name: string | null,
+	color: string | null,
+	shown: boolean | null,
+};
+
 /**  An epic's target date: a dashed line, tagged on the scale. */
 export type ImageDeadline = ImageDeadline_Serialize | ImageDeadline_Deserialize;
 
@@ -2215,6 +2320,23 @@ export type InvitePreview = {
 	expires_at: number,
 	/**  It adds a device to someone already on the team. */
 	for_device: boolean,
+};
+
+/**  Returned once when creating an outbound `.ics` feed link (contains the secret token). */
+export type IssuedCalendarFeedLink = IssuedCalendarFeedLink_Serialize | IssuedCalendarFeedLink_Deserialize;
+
+/**  Returned once when creating an outbound `.ics` feed link (contains the secret token). */
+export type IssuedCalendarFeedLink_Deserialize = {
+	link: CalendarFeedLink_Deserialize,
+	token: string,
+	url?: string | null,
+};
+
+/**  Returned once when creating an outbound `.ics` feed link (contains the secret token). */
+export type IssuedCalendarFeedLink_Serialize = {
+	link: CalendarFeedLink_Serialize,
+	token: string,
+	url: string | null,
 };
 
 /**  A link just made, with its token: shown once. */

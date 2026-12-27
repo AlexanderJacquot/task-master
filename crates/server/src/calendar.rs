@@ -10,14 +10,15 @@ use crate::auth::Scope;
 use crate::{ApiError, ApiResult, AppState, authorize, blocking, own_space_only, team_member};
 use axum::{
     Json,
-    extract::{Query, State},
+    extract::{Path, Query, State},
     http::{HeaderMap, StatusCode},
 };
 use serde::{Deserialize, Serialize};
 use taskmaster_client::caldav::{self, CaldavCalendar};
 use taskmaster_client::google::GoogleCalendar;
+use taskmaster_client::ical::feed::{self as ics_feed, FeedFetch};
 use taskmaster_core::calendar::*;
-use taskmaster_core::{now_ms, utc_date};
+use taskmaster_core::{new_id, now_ms, utc_date};
 
 const LEASE_MS: i64 = 300_000;
 #[derive(Default, Serialize, Deserialize)]
@@ -27,6 +28,9 @@ struct Saved {
     /// A CalDAV account instead of Google.
     #[serde(default)]
     caldav: Option<CaldavCredentials>,
+    /// Subscribed read-only `.ics` feeds synced by the server.
+    #[serde(default)]
+    ics_feeds: Vec<IcsFeedConfig>,
     device_id: Option<String>,
     expires_at: i64,
 }
@@ -36,6 +40,7 @@ pub struct Runtime {
     gate: Mutex<()>,
     saved: Mutex<Saved>,
     report: Mutex<RunnerStatus>,
+    ics_errors: Mutex<HashMap<String, String>>,
     kick: AtomicBool,
     /// On a team server, each member's lease on their own calendar sync (device id and
     /// expiry), by user id: the server's lease above is not theirs, and one member's
@@ -92,8 +97,11 @@ fn status(state: &AppState) -> ApiResult<RunnerStatus> {
         } else {
             None
         };
+    let ics_configs = saved.ics_feeds.clone();
     drop(saved);
     report.sources = state.store().calendar_sources()?;
+    let errors = state.calendar.ics_errors.lock().unwrap().clone();
+    report.ics_feeds = ics_feed::feed_statuses(&ics_configs, &report.sources, &errors);
     Ok(report)
 }
 pub async fn get_status(
@@ -119,8 +127,9 @@ pub async fn get_status(
     }
     blocking(move || status(&state).map(Json)).await
 }
-/// Stops the server Calendar runner and wipes its saved credentials and synced tables in
-/// one step, without requiring a handoff back to a desktop first.
+/// Stops the server Calendar runner and wipes its saved 2-way credentials and synced
+/// tables in one step, without requiring a handoff back to a desktop first. Additive
+/// `.ics` feed subscriptions stay intact.
 pub async fn disconnect(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
@@ -129,12 +138,151 @@ pub async fn disconnect(
     blocking(move || {
         let _gate = state.calendar.gate.lock().unwrap();
         let mut saved = state.calendar.saved.lock().unwrap();
-        let next = Saved::default();
+        let next = Saved {
+            ics_feeds: saved.ics_feeds.clone(),
+            ..Saved::default()
+        };
         Runtime::save(&state, &next)?;
         *saved = next;
         drop(saved);
         state.store().clear_calendar_sync()?;
         *state.calendar.report.lock().unwrap() = RunnerStatus::default();
+        status(&state).map(Json)
+    })
+    .await
+}
+
+/// Subscribes to a read-only `.ics` / `webcal://` feed on the server, validating and
+/// fetching it immediately.
+pub async fn add_ics(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Json(input): Json<IcsFeedInput>,
+) -> ApiResult<Json<RunnerStatus>> {
+    own_space_only(&state, authorize(&state, &headers, Scope::Sync)?)?;
+    blocking(move || {
+        let url = ics_feed::normalize_feed_url(&input.url)
+            .map_err(|e| ApiError::new(StatusCode::BAD_REQUEST, e))?;
+        let now = now_ms();
+        let fetched = ics_feed::fetch_feed(
+            &url,
+            None,
+            None,
+            now - EVENTS_PAST_MS,
+            now + EVENTS_AHEAD_MS,
+        )
+        .map_err(|e| ApiError::new(StatusCode::BAD_REQUEST, e))?;
+        let (events, default_name, etag, last_modified) = match fetched {
+            FeedFetch::Updated {
+                events,
+                default_name,
+                etag,
+                last_modified,
+            } => (events, default_name, etag, last_modified),
+            FeedFetch::NotModified {
+                etag,
+                last_modified,
+            } => (Vec::new(), None, etag, last_modified),
+        };
+        let name = if !input.name.trim().is_empty() {
+            input.name.trim().to_owned()
+        } else {
+            default_name.unwrap_or_else(|| ics_feed::display_url(&url))
+        };
+        let feed = IcsFeedConfig {
+            id: new_id(),
+            url,
+            name: name.clone(),
+            color: input.color.filter(|c| !c.trim().is_empty()),
+            shown: true,
+            etag,
+            last_modified,
+        };
+        let _gate = state.calendar.gate.lock().unwrap();
+        {
+            let mut saved = state.calendar.saved.lock().unwrap();
+            saved.ics_feeds.push(feed.clone());
+            Runtime::save(&state, &saved)?;
+        }
+        {
+            let store = state.store();
+            store.upsert_ics_source(&feed.id, &feed.name, feed.color.as_deref(), true)?;
+            store.replace_ics_events(&feed.id, &events, now)?;
+        }
+        state.calendar.ics_errors.lock().unwrap().remove(&feed.id);
+        status(&state).map(Json)
+    })
+    .await
+}
+
+/// Updates a subscribed `.ics` feed's name, color, or shown state on the server.
+pub async fn update_ics(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Json(update): Json<IcsFeedUpdate>,
+) -> ApiResult<Json<RunnerStatus>> {
+    own_space_only(&state, authorize(&state, &headers, Scope::Sync)?)?;
+    blocking(move || {
+        let _gate = state.calendar.gate.lock().unwrap();
+        let (feed, turned_on) = {
+            let mut saved = state.calendar.saved.lock().unwrap();
+            let Some(feed) = saved.ics_feeds.iter_mut().find(|f| f.id == id) else {
+                return Err(ApiError::new(StatusCode::NOT_FOUND, "no such .ics feed"));
+            };
+            if let Some(name) = update.name {
+                let name = name.trim();
+                if !name.is_empty() {
+                    feed.name = name.to_owned();
+                }
+            }
+            if let Some(color) = update.color {
+                feed.color = color.filter(|c| !c.trim().is_empty());
+            }
+            let mut turned_on = false;
+            if let Some(shown) = update.shown {
+                turned_on = shown && !feed.shown;
+                feed.shown = shown;
+                if turned_on {
+                    feed.etag = None;
+                    feed.last_modified = None;
+                }
+            }
+            let updated = feed.clone();
+            Runtime::save(&state, &saved)?;
+            (updated, turned_on)
+        };
+        state
+            .store()
+            .upsert_ics_source(&feed.id, &feed.name, feed.color.as_deref(), feed.shown)?;
+        if turned_on {
+            state.calendar.kick();
+        }
+        status(&state).map(Json)
+    })
+    .await
+}
+
+/// Removes a subscribed `.ics` feed and its cached events from the server.
+pub async fn remove_ics(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> ApiResult<Json<RunnerStatus>> {
+    own_space_only(&state, authorize(&state, &headers, Scope::Sync)?)?;
+    blocking(move || {
+        let _gate = state.calendar.gate.lock().unwrap();
+        {
+            let mut saved = state.calendar.saved.lock().unwrap();
+            let before = saved.ics_feeds.len();
+            saved.ics_feeds.retain(|f| f.id != id);
+            if saved.ics_feeds.len() == before {
+                return Err(ApiError::new(StatusCode::NOT_FOUND, "no such .ics feed"));
+            }
+            Runtime::save(&state, &saved)?;
+        }
+        state.store().remove_ics_source(&id)?;
+        state.calendar.ics_errors.lock().unwrap().remove(&id);
         status(&state).map(Json)
     })
     .await
@@ -192,10 +340,27 @@ pub async fn transfer(
         } else {
             (credentials, None)
         };
+        let returned_ics = if request.runner == CalendarRunner::ThisDevice {
+            saved.ics_feeds.clone()
+        } else {
+            Vec::new()
+        };
+        let next_ics = if request.runner == CalendarRunner::Server {
+            let mut merged = saved.ics_feeds.clone();
+            for feed in request.ics_feeds {
+                if !merged.iter().any(|existing| existing.id == feed.id) {
+                    merged.push(feed);
+                }
+            }
+            merged
+        } else {
+            Vec::new()
+        };
         let next = Saved {
             runner: request.runner,
             credentials: credentials.clone(),
             caldav: caldav.clone(),
+            ics_feeds: next_ics,
             device_id: if request.runner == CalendarRunner::ThisDevice {
                 Some(request.device_id)
             } else {
@@ -212,6 +377,9 @@ pub async fn transfer(
         drop(saved);
         // Relink by the private event key before creating any events on the new runner.
         state.store().clear_calendar_sync()?;
+        if request.runner == CalendarRunner::ThisDevice {
+            state.store().prune_ics_sources(&[])?;
+        }
         state.calendar.kick();
         Ok(Json(RunnerTransfer {
             status: status(&state)?,
@@ -225,6 +393,7 @@ pub async fn transfer(
             } else {
                 None
             },
+            ics_feeds: returned_ics,
         }))
     })
     .await
@@ -262,6 +431,7 @@ pub async fn lease(
             runner: saved.runner,
             credentials: saved.credentials.clone(),
             caldav: saved.caldav.clone(),
+            ics_feeds: saved.ics_feeds.clone(),
             device_id: if request.release {
                 None
             } else {
@@ -428,13 +598,14 @@ pub fn spawn(state: Arc<AppState>) {
             }
             last = Instant::now();
             let _gate = state.calendar.gate.lock().unwrap();
-            let (credentials, caldav) = {
+            let (credentials, caldav, mut ics_feeds) = {
                 let saved = state.calendar.saved.lock().unwrap();
-                if saved.runner == CalendarRunner::Server {
+                let (creds, dav) = if saved.runner == CalendarRunner::Server {
                     (saved.credentials.clone(), saved.caldav.clone())
                 } else {
                     (None, None)
-                }
+                };
+                (creds, dav, saved.ics_feeds.clone())
             };
             if let Some(c) = caldav {
                 cycle_caldav(&state, &mut cached, c);
@@ -453,6 +624,27 @@ pub fn spawn(state: Arc<AppState>) {
                 }
             } else {
                 cached = None;
+            }
+            if !ics_feeds.is_empty() {
+                let mut errors = state.calendar.ics_errors.lock().unwrap().clone();
+                let changed =
+                    ics_feed::sync_feeds(&*state.store, &mut ics_feeds, &mut errors, now_ms());
+                *state.calendar.ics_errors.lock().unwrap() = errors;
+                if changed {
+                    let mut saved = state.calendar.saved.lock().unwrap();
+                    for updated in &ics_feeds {
+                        if let Some(target) =
+                            saved.ics_feeds.iter_mut().find(|f| f.id == updated.id)
+                        {
+                            target.name = updated.name.clone();
+                            target.etag = updated.etag.clone();
+                            target.last_modified = updated.last_modified.clone();
+                        }
+                    }
+                    if let Err(e) = Runtime::save(&state, &saved) {
+                        eprintln!("cannot save updated .ics feed headers: {}", e.1);
+                    }
+                }
             }
         }
     });
@@ -493,6 +685,7 @@ fn cycle_caldav(state: &AppState, cached: &mut Option<CachedProvider>, c: Caldav
                 runner: saved.runner,
                 credentials: saved.credentials.clone(),
                 caldav: saved.caldav.clone(),
+                ics_feeds: saved.ics_feeds.clone(),
                 device_id: saved.device_id.clone(),
                 expires_at: saved.expires_at,
             };
