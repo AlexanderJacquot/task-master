@@ -105,8 +105,9 @@ Two things matter:
   a board right now, over long-lived server-sent events streams. A rate limit must let through
   15 small requests a second per device that has a team board open with others.
 - Do not put forward-auth (an SSO login page in front of the whole host) on it. Desktops,
-  headless clients and Claude send bearer tokens, which forward-auth would refuse. The
-  server checks every request itself.
+  headless clients, calendar apps fetching private `.ics` feeds (`/calendar/feed/`) and
+  Claude send bearer or URL tokens, which forward-auth would refuse. The server checks
+  every request itself.
 
 A minimal Caddyfile:
 
@@ -427,6 +428,31 @@ Shown calendars and their cached events live on the chosen runner. While the ser
 Calendar, the desktop reads them from the server; Google edits to blocks and day plans
 are ordinary commands and reach all devices through task sync. Calendar preferences
 are refreshed when changing runners. Server day-boundary calculations use UTC.
+
+### Subscribed `.ics` feeds and outbound private `.ics` feed links (ADR 057)
+
+- **Inbound read-only `.ics` / `webcal://` feeds** can be added in Settings → Calendar
+  alongside (or without) Google, CalDAV, or Outlook. When Calendar runs on the server,
+  feeds are stored in `/data/calendar.json` and refreshed by the server on its 5-minute
+  schedule with `ETag` / `Last-Modified` conditional requests.
+- **Outbound private `.ics` feed links** let other calendar apps (Proton Calendar, Apple
+  Calendar, work Outlook, Thunderbird) subscribe read-only to your Task Master blocks,
+  day plans, due dates, milestones, and meetings (from 60 days back forward, respecting
+  per-item "Keep out of calendar" flags). Create links in **Settings → Calendar → Publish
+  to other calendar apps (.ics)** or from the server CLI:
+
+```bash
+docker exec task-master /task-master-server calendar-feed add "Proton Calendar"
+docker exec task-master /task-master-server calendar-feed add "Work Outlook" --private
+docker exec task-master /task-master-server calendar-feed list
+docker exec task-master /task-master-server calendar-feed revoke <id>
+```
+
+Each link has the form `https://tasks.example.com/calendar/feed/tmc_….ics` (or
+`webcal://…`), is stored hashed in `server.sqlite`, and is shown only once. Pass
+`--private` (or check **Hide task titles**) to emit only `"Focus block"` / `"Busy"`
+placeholders with `CLASS:PRIVATE`. A reverse proxy with forward-auth must pass
+`/calendar/feed/` through without requiring an SSO login.
 
 ## 9. Backups and restore
 

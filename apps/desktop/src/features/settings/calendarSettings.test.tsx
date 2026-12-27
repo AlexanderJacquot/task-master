@@ -297,4 +297,83 @@ describe("calendar settings", () => {
     expect(screen.getByRole("alert").textContent).toMatch(/refused the user name or password/);
     expect(screen.getByRole("button", { name: "Connect Nextcloud" })).toBeTruthy();
   });
+
+  it("subscribes to, toggles, renames and removes read-only .ics feeds without a 2-way account", async () => {
+    const calendar = fakeCalendar();
+    renderWith(calendar);
+    expect(await screen.findByText("Subscribed iCalendar (.ics) feeds")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "+ Add .ics feed" }));
+    fireEvent.change(screen.getByLabelText("Feed URL"), {
+      target: { value: "https://example.org/invalid.ics" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Add feed" }));
+    expect(await screen.findByRole("alert")).toBeTruthy();
+    expect(screen.getByRole("alert").textContent).toMatch(/not a valid calendar URL/);
+
+    fireEvent.change(screen.getByLabelText("Feed URL"), {
+      target: { value: "webcal://holidays.example.org/fr.ics" },
+    });
+    fireEvent.change(screen.getByLabelText("Feed name"), {
+      target: { value: "Holidays" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Add feed" }));
+
+    await waitFor(() =>
+      expect(calendar.calls).toContain("add ics webcal://holidays.example.org/fr.ics Holidays"),
+    );
+    const toggle = (await screen.findByRole("checkbox", {
+      name: "Show Holidays",
+    })) as HTMLInputElement;
+    expect(toggle.checked).toBe(true);
+    fireEvent.click(toggle);
+    await waitFor(() =>
+      expect(
+        (screen.getByRole("checkbox", { name: "Show Holidays" }) as HTMLInputElement).checked,
+      ).toBe(false),
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Holidays" }));
+    const rename = screen.getByLabelText("Rename feed");
+    fireEvent.change(rename, { target: { value: "FR Holidays" } });
+    fireEvent.keyDown(rename, { key: "Enter" });
+    expect(await screen.findByRole("button", { name: "FR Holidays" })).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Remove FR Holidays" }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "FR Holidays" })).toBeNull());
+  });
+
+  it("creates, displays once, and revokes outbound private .ics feed links on the sync server", async () => {
+    const calendar = fakeCalendar({ server_host: "tasks.solarnexus.space" });
+    renderWith(calendar);
+    expect(await screen.findByText("Publish to other calendar apps (.ics)")).toBeTruthy();
+    expect(screen.getByText("tasks.solarnexus.space")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Create private .ics link…" }));
+    fireEvent.change(screen.getByLabelText("Feed link label"), {
+      target: { value: "Proton Calendar" },
+    });
+    fireEvent.click(
+      screen.getByRole("checkbox", {
+        name: /Hide task titles/,
+      }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Create link" }));
+
+    await waitFor(() => expect(calendar.calls).toContain("create feed Proton Calendar true"));
+    const urlInput = (await screen.findByLabelText("Private .ics feed URL")) as HTMLInputElement;
+    expect(urlInput.value).toMatch(
+      /^https:\/\/tasks\.solarnexus\.space\/calendar\/feed\/tmc_.*\.ics$/,
+    );
+    expect(screen.getByRole("button", { name: "Copy webcal:// link" })).toBeTruthy();
+    expect(screen.getByText("Proton Calendar")).toBeTruthy();
+    expect(screen.getByText("Titles hidden")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Revoke Proton Calendar" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Revoke" }));
+    await waitFor(() =>
+      expect(calendar.calls.some((c) => c.startsWith("revoke feed "))).toBe(true),
+    );
+    expect(screen.queryByText("Proton Calendar")).toBeNull();
+  });
 });

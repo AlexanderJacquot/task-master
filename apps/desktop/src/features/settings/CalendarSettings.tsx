@@ -10,6 +10,7 @@ import { formatAgo } from "../../lib/dates";
 import type { CalendarStatus } from "../../lib/types";
 import { useApi } from "../../store/context";
 import { CaldavConnect, caldavName } from "./CaldavConnect";
+import { IcsFeedsSection } from "./IcsFeedsSection";
 import { Section } from "./SettingsPage";
 
 const CONSOLE = "https://console.cloud.google.com/apis/credentials";
@@ -148,7 +149,7 @@ export function CalendarSettings() {
   const customMode = !googleBuiltin || showCustomOAuth;
 
   const targetSources = status?.sources.filter((s) => s.target) ?? [];
-  const otherSources = status?.sources.filter((s) => !s.target) ?? [];
+  const otherSources = status?.sources.filter((s) => !s.target && !s.id.startsWith("ics:")) ?? [];
 
   const providerCards: Array<{
     id: ProviderTab;
@@ -621,6 +622,7 @@ export function CalendarSettings() {
           </div>
         </div>
       )}
+      {status && <IcsFeedsSection status={status} onStatus={setStatus} />}
       {error && (
         <p role="alert" className="text-sm text-danger">
           {error}

@@ -24,6 +24,9 @@ const USAGE: &str = "usage:
                                                   a link that lets them join from the app
   task-master-server invite list
   task-master-server invite revoke <id>
+  task-master-server calendar-feed add <label> [--private-titles]
+  task-master-server calendar-feed list
+  task-master-server calendar-feed revoke <id>
   task-master-server version
 
 Configuration comes from TM_* environment variables (docs/server.md).";
@@ -41,6 +44,7 @@ fn main() -> ExitCode {
         ["token", rest @ ..] => token(&config, rest),
         ["user", rest @ ..] => user(&config, rest),
         ["invite", rest @ ..] => invite(&config, rest),
+        ["calendar-feed", rest @ ..] => calendar_feed(&config, rest),
         ["version" | "--version" | "-V"] => {
             println!("task-master-server {}", taskmaster_core::VERSION);
             Ok(())
@@ -300,6 +304,73 @@ fn invite(config: &Config, args: &[&str]) -> Result<(), String> {
                 Ok(())
             } else {
                 Err(format!("no open invite '{id}'"))
+            }
+        }
+        _ => Err(USAGE.to_owned()),
+    }
+}
+
+fn calendar_feed(config: &Config, args: &[&str]) -> Result<(), String> {
+    std::fs::create_dir_all(&config.data_dir).map_err(|e| e.to_string())?;
+    let feeds =
+        taskmaster_server::calendar_feed::CalendarFeeds::open(&config.data_dir.join(TOKENS_FILE))
+            .map_err(|e| e.to_string())?;
+    match args {
+        ["add", label, rest @ ..] => {
+            let mut private_titles = false;
+            for flag in rest {
+                if *flag == "--private-titles" {
+                    private_titles = true;
+                } else {
+                    return Err(USAGE.to_owned());
+                }
+            }
+            let (link, token) = feeds.add(label, private_titles, "cli")?;
+            let base = config
+                .public_url
+                .as_deref()
+                .unwrap_or("https://<server>")
+                .trim_end_matches('/');
+            println!("{base}/calendar/feed/{token}.ics");
+            eprintln!(
+                "calendar feed '{}' ({}) created; the URL is shown only once",
+                link.label, link.id
+            );
+            if config.public_url.is_none() {
+                eprintln!("TM_PUBLIC_URL is not set: put the server's address in the URL");
+            }
+            Ok(())
+        }
+        ["list"] => {
+            let list = feeds.list()?;
+            if list.is_empty() {
+                println!("no calendar feed links");
+            }
+            for f in list {
+                let used = f.last_used_at.map_or_else(
+                    || "never used".to_owned(),
+                    |ms| format!("last used {}", utc_date(ms)),
+                );
+                let priv_flag = if f.private_titles {
+                    "\tprivate-titles"
+                } else {
+                    ""
+                };
+                println!(
+                    "{}\t{}\tcreated {}\t{used}{priv_flag}",
+                    f.id,
+                    f.label,
+                    utc_date(f.created_at)
+                );
+            }
+            Ok(())
+        }
+        ["revoke", id] => {
+            if feeds.revoke(id)? {
+                println!("revoked");
+                Ok(())
+            } else {
+                Err(format!("no calendar feed '{id}'"))
             }
         }
         _ => Err(USAGE.to_owned()),

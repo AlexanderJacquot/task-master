@@ -4,6 +4,27 @@ Running log for task-master. Read at the start of every session; update at the e
 
 ## Current milestone
 
+**Read-only `.ics` subscriptions, outbound private `.ics` feeds & calendar right-click UX**
+(2026-12-27, branch `feat/ics-feeds-and-calendar-ux`, stacked off `feat/calendar-revamp`;
+ADR 057; tasks `01a207b6-ad53`, `01a2b452-7618`, `01a2b72a-d223`). No SQLite schema
+migration; sync server adds `calendar_feeds` table in `server.sqlite`, `/calendar/ics` +
+`/calendar/feeds` + public `GET /calendar/feed/{token}.ics` routes, and `calendar-feed` CLI.
+- **Inbound `.ics` / `webcal://` feeds**: additive to any 2-way account (or standalone),
+  reusing `calendar_sources`/`calendar_events` under `ics:<id>` IDs, with `webcal://` →
+  `https://` normalization, redacted display URLs, conditional `ETag`/`Last-Modified`
+  fetches (16 MiB cap), `X-WR-CALNAME` auto-naming, `URL` parsing, runner handoff, and
+  Settings → Calendar management UI (add, color swatch, show/hide, inline rename, remove).
+- **Outbound private `.ics` feeds**: SHA-256 hashed `tmc_…` capability links on the sync
+  server exporting blocks, day plans, due dates/milestones (`◆ `), and meetings (60 days
+  back forward, honouring ADR 044 skip flags) with optional `private_titles` redaction,
+  weak `ETag`/`304 Not Modified`, deterministic UIDs, team-member isolation (`403`),
+  `task-master-server calendar-feed add|list|revoke`, and Settings → Calendar UI with
+  one-time `https://` + `webcal://` copy and gated revoke.
+- **Calendar right-click & all-day task creation**: right-clicking a day header, all-day
+  lane, empty time column slot, or month cell opens a `DayMenu` to add an all-day task
+  (`today_on = iso`), add a timed task at that slot (in day/week time columns), or open
+  day view; `ItemMenu` stops `contextmenu` propagation so item menus stay distinct.
+
 **Calendar fixes, Google 1-click connect & Settings → Calendar revamp** (2026-12-27, branch
 `feat/calendar-revamp`, off `main` at `be2f8ca`; tasks `01a2b44c-58a4`..`58eb`, `01a29d3c`).
 No database schema change; sync server adds `POST /calendar/disconnect` and `active_device_id`

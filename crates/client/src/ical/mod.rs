@@ -3,6 +3,7 @@
 //! `RECURRENCE-ID` overrides, time zones by name), and a writer for the one `VEVENT`
 //! shape the app pushes.
 
+pub mod feed;
 pub mod tz;
 
 use chrono::{DateTime, Duration, NaiveDate, NaiveDateTime, NaiveTime, TimeZone, Utc};
@@ -244,6 +245,8 @@ pub struct Event {
     pub rdates: Vec<DateValue>,
     pub exdates: Vec<DateValue>,
     pub recurrence_id: Option<DateValue>,
+    /// Optional `URL` property (http/https only).
+    pub url: Option<String>,
     /// `TRANSP` (`OPAQUE` or `TRANSPARENT`), upper case.
     pub transp: Option<String>,
     /// `STATUS` (`CONFIRMED`, `TENTATIVE`, `CANCELLED`), upper case.
@@ -257,6 +260,15 @@ pub struct Event {
     /// [`KEY_PROPERTY`].
     pub key: Option<String>,
     pub last_modified: Option<DateTime<Utc>>,
+}
+
+/// The calendar's display name from `X-WR-CALNAME`, if given.
+pub fn calendar_name(calendars: &[Component]) -> Option<String> {
+    calendars
+        .iter()
+        .find_map(|c| c.text("X-WR-CALNAME"))
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty())
 }
 
 /// The `VEVENT`s of parsed calendars. Events without a usable `DTSTART` are skipped.
@@ -328,6 +340,10 @@ fn event(c: &Component, timezones: &[&Component]) -> Option<Event> {
         recurrence_id: c
             .prop("RECURRENCE-ID")
             .and_then(|p| date_values(p, timezones).into_iter().next()),
+        url: c
+            .text("URL")
+            .map(|u| u.trim().to_owned())
+            .filter(|u| u.starts_with("https://") || u.starts_with("http://")),
         transp: upper("TRANSP"),
         cancelled: status.as_deref() == Some("CANCELLED"),
         status,
@@ -724,6 +740,38 @@ fn rule_starts(event: &Event, rule: &str, from: i64, to: i64) -> Vec<DateValue> 
 
 /// The calendar object the app stores for one pushed item.
 pub fn write_event(uid: &str, body: &EventBody, stamp_ms: i64) -> String {
+    let mut lines = vec![
+        "BEGIN:VCALENDAR".to_owned(),
+        "VERSION:2.0".to_owned(),
+        format!("PRODID:{PRODID}"),
+        "CALSCALE:GREGORIAN".to_owned(),
+    ];
+    push_vevent(uid, body, stamp_ms, &mut lines);
+    lines.push("END:VCALENDAR".into());
+    render_lines(&lines)
+}
+
+/// A published read-only iCalendar (`.ics`) feed containing every item in `events`.
+pub fn write_feed(events: &[EventBody], stamp_ms: i64) -> String {
+    let mut lines = vec![
+        "BEGIN:VCALENDAR".to_owned(),
+        "VERSION:2.0".to_owned(),
+        format!("PRODID:{PRODID}"),
+        "CALSCALE:GREGORIAN".to_owned(),
+        "METHOD:PUBLISH".to_owned(),
+        "X-WR-CALNAME:Task Master".to_owned(),
+        "REFRESH-INTERVAL;VALUE=DURATION:PT15M".to_owned(),
+        "X-PUBLISHED-TTL:PT15M".to_owned(),
+    ];
+    for body in events {
+        let uid = format!("{}@task-master", body.key.replace(':', "-"));
+        push_vevent(&uid, body, stamp_ms, &mut lines);
+    }
+    lines.push("END:VCALENDAR".into());
+    render_lines(&lines)
+}
+
+fn push_vevent(uid: &str, body: &EventBody, stamp_ms: i64, lines: &mut Vec<String>) {
     let utc = |ms: i64| {
         Utc.timestamp_millis_opt(ms)
             .single()
@@ -732,16 +780,10 @@ pub fn write_event(uid: &str, body: &EventBody, stamp_ms: i64) -> String {
             .to_string()
     };
     let date = |iso: &str| iso.replace('-', "");
-    let mut lines = vec![
-        "BEGIN:VCALENDAR".to_owned(),
-        "VERSION:2.0".to_owned(),
-        format!("PRODID:{PRODID}"),
-        "CALSCALE:GREGORIAN".to_owned(),
-        "BEGIN:VEVENT".to_owned(),
-        format!("UID:{}", escape(uid)),
-        format!("DTSTAMP:{}", utc(stamp_ms)),
-        format!("LAST-MODIFIED:{}", utc(stamp_ms)),
-    ];
+    lines.push("BEGIN:VEVENT".into());
+    lines.push(format!("UID:{}", escape(uid)));
+    lines.push(format!("DTSTAMP:{}", utc(stamp_ms)));
+    lines.push(format!("LAST-MODIFIED:{}", utc(stamp_ms)));
     match &body.when {
         When::Timed { start_at, end_at } => {
             lines.push(format!("DTSTART:{}", utc(*start_at)));
@@ -777,10 +819,12 @@ pub fn write_event(uid: &str, body: &EventBody, stamp_ms: i64) -> String {
     }
     lines.push(format!("{KEY_PROPERTY}:{}", escape(&body.key)));
     lines.push("END:VEVENT".into());
-    lines.push("END:VCALENDAR".into());
+}
+
+fn render_lines(lines: &[String]) -> String {
     let mut out = String::new();
     for line in lines {
-        fold(&line, &mut out);
+        fold(line, &mut out);
     }
     out
 }

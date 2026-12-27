@@ -100,6 +100,7 @@ fn the_day_plan_shows_the_servers_calendar_events_offline_too() {
                 refresh_token: "refresh".into(),
             }),
             caldav: None,
+            ics_feeds: Vec::new(),
         })
         .unwrap();
     let mut google = calendar_fake::FakeServer::with_primary();
@@ -211,6 +212,7 @@ fn the_day_plan_shows_the_servers_calendar_events_offline_too() {
             device_id,
             credentials: None,
             caldav: None,
+            ics_feeds: Vec::new(),
         })
         .unwrap();
     assert_eq!(

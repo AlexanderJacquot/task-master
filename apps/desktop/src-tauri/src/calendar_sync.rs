@@ -6,6 +6,7 @@
 //! A sync runs every 5 minutes, a few seconds after tasks, time blocks or meetings change
 //! (several quick edits make one sync), and on "Sync now".
 
+use std::collections::HashMap;
 use std::fs;
 use std::io::Write as _;
 use std::path::Path;
@@ -17,12 +18,14 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use taskmaster_client::Client;
 use taskmaster_client::caldav::{self, CaldavCalendar};
+use taskmaster_client::ical::feed::{self as ics_feed, FeedFetch};
 use taskmaster_core::calendar::{
-    CaldavAccount, CaldavCredentials, CalendarEvent, CalendarProvider, CalendarRunner,
-    CalendarSource, EventRange, GoogleCredentials, ProviderError, ProviderResult, RunnerRequest,
-    RunnerStatus, SyncReport,
+    CaldavAccount, CaldavCredentials, CalendarEvent, CalendarFeedLink, CalendarProvider,
+    CalendarRunner, CalendarSource, EVENTS_AHEAD_MS, EVENTS_PAST_MS, EventRange, GoogleCredentials,
+    IcsFeedConfig, IcsFeedInput, IcsFeedStatus, IcsFeedUpdate, IssuedCalendarFeedLink,
+    NewCalendarFeedLink, ProviderError, ProviderResult, RunnerRequest, RunnerStatus, SyncReport,
 };
-use taskmaster_core::{EntityKind, now_ms, utc_date};
+use taskmaster_core::{EntityKind, new_id, now_ms, utc_date};
 use taskmaster_outlook::OutlookCalendar;
 use tauri::{AppHandle, Manager, State};
 use tauri_plugin_opener::OpenerExt;
@@ -93,6 +96,8 @@ pub struct CalendarStatus {
     pub outlook: Option<String>,
     /// The connected CalDAV account (ADR 037); Google and Outlook are then not connected.
     pub caldav: Option<CaldavAccount>,
+    /// Additive read-only iCalendar (`.ics` / `webcal://`) feed subscriptions.
+    pub ics_feeds: Vec<IcsFeedStatus>,
 }
 
 /// Sent when a sync starts and ends, so views re-read events and status.
@@ -114,6 +119,10 @@ pub struct CalendarRuntime {
     kick: Sender<()>,
     /// The next sync may start Outlook (connecting, "Sync now"); others wait for it.
     start_outlook: AtomicBool,
+    /// Explicit "Sync now" or feed toggle requests an immediate `.ics` feed refresh.
+    sync_ics_now: AtomicBool,
+    /// Per-feed error messages for locally synced `.ics` feeds.
+    ics_errors: Mutex<HashMap<String, String>>,
     /// Last known state of whether the joined personal sync server is running Calendar.
     /// Avoids polling `GET /calendar/status` on every task edit when no calendar is connected.
     server_running: AtomicBool,
@@ -131,6 +140,8 @@ impl CalendarRuntime {
                 gate: Mutex::new(()),
                 kick,
                 start_outlook: AtomicBool::new(false),
+                sync_ics_now: AtomicBool::new(false),
+                ics_errors: Mutex::new(HashMap::new()),
                 server_running: AtomicBool::new(false),
                 handoff_in_progress: AtomicBool::new(false),
             },
@@ -395,6 +406,7 @@ fn build_local_status(
     outlook: Option<OutlookAccount>,
     caldav: Option<CaldavConfig>,
     sources: Vec<CalendarSource>,
+    ics_feeds: Vec<IcsFeedStatus>,
     run: &Run,
     has_server: bool,
     server_host: Option<String>,
@@ -426,6 +438,7 @@ fn build_local_status(
             outlook_available,
             outlook: Some(outlook.mailbox),
             caldav: None,
+            ics_feeds,
         };
     }
     if let Some(caldav) = caldav {
@@ -462,6 +475,7 @@ fn build_local_status(
                 server_url: caldav.server_url,
                 username: caldav.username,
             }),
+            ics_feeds,
         };
     }
     if let Some(google) = account.as_ref().filter(|a| a.refresh_token.is_some()) {
@@ -495,6 +509,7 @@ fn build_local_status(
             outlook_available,
             outlook: None,
             caldav: None,
+            ics_feeds,
         };
     }
     let runner_state = if other_device_active {
@@ -523,6 +538,7 @@ fn build_local_status(
         outlook_available,
         outlook: None,
         caldav: None,
+        ics_feeds,
     }
 }
 
@@ -531,13 +547,14 @@ pub fn status(state: &AppState) -> CommandResult<CalendarStatus> {
 }
 
 fn status_with_lease(state: &AppState, other_device_active: bool) -> CommandResult<CalendarStatus> {
-    let (account, outlook, caldav, has_server, host) = {
+    let (account, outlook, caldav, ics_configs, has_server, host) = {
         let config = lock(&state.config);
         let synced = config.sync.as_ref().filter(|a| a.joined);
         (
             config.google.clone(),
             config.outlook.clone(),
             config.caldav.clone(),
+            config.ics_feeds.clone(),
             synced.is_some(),
             synced.and_then(|a| extract_host(&a.url)),
         )
@@ -545,12 +562,15 @@ fn status_with_lease(state: &AppState, other_device_active: bool) -> CommandResu
     let sources = lock(&state.store)
         .calendar_sources()
         .map_err(crate::CommandError::from)?;
+    let ics_errors = lock(&state.calendar.ics_errors).clone();
+    let ics_feeds = ics_feed::feed_statuses(&ics_configs, &sources, &ics_errors);
     let run = lock(&state.calendar.run);
     Ok(build_local_status(
         account,
         outlook,
         caldav,
         sources,
+        ics_feeds,
         &run,
         has_server,
         host,
@@ -558,6 +578,30 @@ fn status_with_lease(state: &AppState, other_device_active: bool) -> CommandResu
         builtin_google_client().is_some(),
         taskmaster_outlook::available(),
     ))
+}
+
+fn sync_local_ics_feeds(state: &AppState) -> bool {
+    let mut feeds = lock(&state.config).ics_feeds.clone();
+    if feeds.is_empty() {
+        return false;
+    }
+    let mut errors = lock(&state.calendar.ics_errors).clone();
+    let changed = ics_feed::sync_feeds(&state.store, &mut feeds, &mut errors, now_ms());
+    *lock(&state.calendar.ics_errors) = errors;
+    if changed {
+        let mut config = lock(&state.config);
+        for updated in &feeds {
+            if let Some(target) = config.ics_feeds.iter_mut().find(|f| f.id == updated.id) {
+                target.name = updated.name.clone();
+                target.etag = updated.etag.clone();
+                target.last_modified = updated.last_modified.clone();
+            }
+        }
+        if let Err(e) = config.save(&state.config_path) {
+            eprintln!("cannot save updated .ics feed headers: {e}");
+        }
+    }
+    true
 }
 
 pub(crate) fn announce(app: &AppHandle) {
@@ -585,11 +629,15 @@ pub fn run(app: AppHandle, kicks: Receiver<()>) {
         wait = CYCLE;
         let state = app.state::<AppState>();
         let _gate = lock(&state.calendar.gate);
+        let refresh_ics = !kicked || state.calendar.sync_ics_now.swap(false, Ordering::SeqCst);
         if lock(&state.config).outlook.is_some() {
             client = None;
             let provider = outlook.get_or_insert_with(OutlookCalendar::new);
             provider.set_may_start(state.calendar.start_outlook.swap(false, Ordering::SeqCst));
             sync_outlook(&app, provider, &kicks);
+            if refresh_ics && sync_local_ics_feeds(&state) {
+                announce(&app);
+            }
             continue;
         }
         outlook = None;
@@ -604,6 +652,9 @@ pub fn run(app: AppHandle, kicks: Receiver<()>) {
                 continue;
             }
             sync_caldav(&app, config, &mut dav, &kicks);
+            if refresh_ics && sync_local_ics_feeds(&state) {
+                announce(&app);
+            }
             continue;
         }
         dav = None;
@@ -620,8 +671,13 @@ pub fn run(app: AppHandle, kicks: Receiver<()>) {
         }
         if account.as_ref().is_none_or(|a| a.refresh_token.is_none()) {
             client = None;
-            if server_client(&state).is_some()
-                && should_poll_server_when_disconnected(kicked, state.calendar.is_server_running())
+            let did_ics = refresh_ics && sync_local_ics_feeds(&state);
+            if did_ics
+                || (server_client(&state).is_some()
+                    && should_poll_server_when_disconnected(
+                        kicked,
+                        state.calendar.is_server_running(),
+                    ))
             {
                 announce(&app);
             }
@@ -659,6 +715,9 @@ pub fn run(app: AppHandle, kicks: Receiver<()>) {
         sync_once(&app, google, &kicks, "Google");
         if let Some(server) = server {
             let _ = server.calendar_lease(&device_id, true);
+        }
+        if refresh_ics && sync_local_ics_feeds(&state) {
+            announce(&app);
         }
     }
 }
@@ -1249,8 +1308,253 @@ pub fn calendar_sync_now(state: State<'_, AppState>) -> CommandResult<CalendarSt
         }
     }
     state.calendar.start_outlook.store(true, Ordering::SeqCst);
+    state.calendar.sync_ics_now.store(true, Ordering::SeqCst);
     state.calendar.kick();
     status(&state)
+}
+
+/// Subscribes to a read-only `.ics` / `webcal://` feed alongside any 2-way account (or
+/// standalone). Validates and fetches immediately so invalid links report an error at once.
+#[tauri::command(async)]
+#[specta::specta]
+pub fn ics_feed_add(app: AppHandle, input: IcsFeedInput) -> CommandResult<CalendarStatus> {
+    let state = app.state::<AppState>();
+    let _gate = lock(&state.calendar.gate);
+    if let Some(server) = server_client(&state) {
+        let remote = server
+            .calendar_status()
+            .map_err(|e| internal(e.to_string()))?;
+        let on_server = remote.runner == CalendarRunner::Server && remote.connected;
+        state.calendar.set_server_running(on_server);
+        if on_server {
+            let next = server.calendar_add_ics(&input).map_err(|e| match e {
+                taskmaster_client::Error::Http(400, msg) => invalid(msg),
+                taskmaster_client::Error::Http(404 | 405, _) => {
+                    invalid("update your sync server to manage .ics feeds on the server")
+                }
+                other => internal(other.to_string()),
+            })?;
+            let out = from_remote(&state, next);
+            let _ = CalendarSynced(out.clone()).emit(&app);
+            return Ok(out);
+        }
+    }
+    let url = ics_feed::normalize_feed_url(&input.url).map_err(invalid)?;
+    let now = now_ms();
+    let fetched = ics_feed::fetch_feed(
+        &url,
+        None,
+        None,
+        now - EVENTS_PAST_MS,
+        now + EVENTS_AHEAD_MS,
+    )
+    .map_err(invalid)?;
+    let (events, default_name, etag, last_modified) = match fetched {
+        FeedFetch::Updated {
+            events,
+            default_name,
+            etag,
+            last_modified,
+        } => (events, default_name, etag, last_modified),
+        FeedFetch::NotModified {
+            etag,
+            last_modified,
+        } => (Vec::new(), None, etag, last_modified),
+    };
+    let name = if !input.name.trim().is_empty() {
+        input.name.trim().to_owned()
+    } else {
+        default_name.unwrap_or_else(|| ics_feed::display_url(&url))
+    };
+    let feed = IcsFeedConfig {
+        id: new_id(),
+        url,
+        name,
+        color: input.color.filter(|c| !c.trim().is_empty()),
+        shown: true,
+        etag,
+        last_modified,
+    };
+    {
+        let mut config = lock(&state.config);
+        config.ics_feeds.push(feed.clone());
+        config
+            .save(&state.config_path)
+            .map_err(|e| internal(format!("cannot save settings: {e}")))?;
+    }
+    with_store(&state, |s| {
+        s.upsert_ics_source(&feed.id, &feed.name, feed.color.as_deref(), true)?;
+        s.replace_ics_events(&feed.id, &events, now)
+    })?;
+    lock(&state.calendar.ics_errors).remove(&feed.id);
+    let out = status(&state)?;
+    let _ = CalendarSynced(out.clone()).emit(&app);
+    Ok(out)
+}
+
+/// Updates a subscribed `.ics` feed's display name, color, or visibility.
+#[tauri::command(async)]
+#[specta::specta]
+pub fn ics_feed_update(
+    app: AppHandle,
+    id: String,
+    update: IcsFeedUpdate,
+) -> CommandResult<CalendarStatus> {
+    let state = app.state::<AppState>();
+    let _gate = lock(&state.calendar.gate);
+    if let Some(server) = server_client(&state) {
+        let remote = server
+            .calendar_status()
+            .map_err(|e| internal(e.to_string()))?;
+        let on_server = remote.runner == CalendarRunner::Server && remote.connected;
+        state.calendar.set_server_running(on_server);
+        if on_server {
+            let next = server
+                .calendar_update_ics(&id, &update)
+                .map_err(|e| internal(e.to_string()))?;
+            let out = from_remote(&state, next);
+            let _ = CalendarSynced(out.clone()).emit(&app);
+            return Ok(out);
+        }
+    }
+    let (feed, turned_on) = {
+        let mut config = lock(&state.config);
+        let Some(feed) = config.ics_feeds.iter_mut().find(|f| f.id == id) else {
+            return Err(invalid("no such .ics feed"));
+        };
+        if let Some(name) = update.name {
+            let name = name.trim();
+            if !name.is_empty() {
+                feed.name = name.to_owned();
+            }
+        }
+        if let Some(color) = update.color {
+            feed.color = color.filter(|c| !c.trim().is_empty());
+        }
+        let mut turned_on = false;
+        if let Some(shown) = update.shown {
+            turned_on = shown && !feed.shown;
+            feed.shown = shown;
+            if turned_on {
+                feed.etag = None;
+                feed.last_modified = None;
+            }
+        }
+        let updated = feed.clone();
+        config
+            .save(&state.config_path)
+            .map_err(|e| internal(format!("cannot save settings: {e}")))?;
+        (updated, turned_on)
+    };
+    with_store(&state, |s| {
+        s.upsert_ics_source(&feed.id, &feed.name, feed.color.as_deref(), feed.shown)
+    })?;
+    if turned_on {
+        state.calendar.sync_ics_now.store(true, Ordering::SeqCst);
+        state.calendar.kick();
+    }
+    let out = status(&state)?;
+    let _ = CalendarSynced(out.clone()).emit(&app);
+    Ok(out)
+}
+
+/// Removes a subscribed `.ics` feed and its cached events.
+#[tauri::command(async)]
+#[specta::specta]
+pub fn ics_feed_remove(app: AppHandle, id: String) -> CommandResult<CalendarStatus> {
+    let state = app.state::<AppState>();
+    let _gate = lock(&state.calendar.gate);
+    if let Some(server) = server_client(&state) {
+        let remote = server
+            .calendar_status()
+            .map_err(|e| internal(e.to_string()))?;
+        let on_server = remote.runner == CalendarRunner::Server && remote.connected;
+        state.calendar.set_server_running(on_server);
+        if on_server {
+            let next = server
+                .calendar_remove_ics(&id)
+                .map_err(|e| internal(e.to_string()))?;
+            let out = from_remote(&state, next);
+            let _ = CalendarSynced(out.clone()).emit(&app);
+            return Ok(out);
+        }
+    }
+    {
+        let mut config = lock(&state.config);
+        config.ics_feeds.retain(|f| f.id != id);
+        config
+            .save(&state.config_path)
+            .map_err(|e| internal(format!("cannot save settings: {e}")))?;
+    }
+    with_store(&state, |s| s.remove_ics_source(&id))?;
+    lock(&state.calendar.ics_errors).remove(&id);
+    let out = status(&state)?;
+    let _ = CalendarSynced(out.clone()).emit(&app);
+    Ok(out)
+}
+
+fn personal_server_account(state: &AppState) -> CommandResult<crate::config::SyncAccount> {
+    lock(&state.config)
+        .sync
+        .clone()
+        .filter(|a| a.joined)
+        .ok_or_else(|| {
+            invalid("outbound .ics feeds live on your sync server: connect to one first")
+        })
+}
+
+fn feed_client_error(e: &taskmaster_client::Error) -> crate::CommandError {
+    match e {
+        taskmaster_client::Error::Http(404 | 405, msg) if !msg.contains("calendar feed") => {
+            invalid("the sync server is older than this app: update it to publish .ics feeds")
+        }
+        taskmaster_client::Error::Unauthorized(_) | taskmaster_client::Error::Schema { .. } => {
+            invalid(e.to_string())
+        }
+        _ => internal(e.to_string()),
+    }
+}
+
+/// Active outbound private `.ics` feed links on the personal sync server.
+#[tauri::command(async)]
+#[specta::specta]
+pub fn calendar_feeds(state: State<'_, AppState>) -> CommandResult<Vec<CalendarFeedLink>> {
+    let account = personal_server_account(&state)?;
+    Client::new(&account.url, account.token)
+        .calendar_feeds()
+        .map_err(|e| feed_client_error(&e))
+}
+
+/// Creates a revocable outbound private `.ics` feed link on the personal sync server.
+#[tauri::command(async)]
+#[specta::specta]
+pub fn create_calendar_feed(
+    state: State<'_, AppState>,
+    label: String,
+    private_titles: bool,
+) -> CommandResult<IssuedCalendarFeedLink> {
+    let account = personal_server_account(&state)?;
+    let mut issued = Client::new(&account.url, account.token)
+        .create_calendar_feed(&NewCalendarFeedLink {
+            label,
+            private_titles,
+        })
+        .map_err(|e| feed_client_error(&e))?;
+    if issued.url.is_none() {
+        let base = account.url.trim_end_matches('/');
+        issued.url = Some(format!("{base}/calendar/feed/{}.ics", issued.token));
+    }
+    Ok(issued)
+}
+
+/// Revokes an outbound private `.ics` feed link on the personal sync server.
+#[tauri::command(async)]
+#[specta::specta]
+pub fn revoke_calendar_feed(state: State<'_, AppState>, id: String) -> CommandResult<()> {
+    let account = personal_server_account(&state)?;
+    Client::new(&account.url, account.token)
+        .revoke_calendar_feed(&id)
+        .map_err(|e| feed_client_error(&e))
 }
 
 /// Events of the shown calendars in a range (read-only).
@@ -1319,6 +1623,7 @@ fn from_remote(state: &AppState, remote: RunnerStatus) -> CalendarStatus {
         outlook_available: taskmaster_outlook::available(),
         outlook: None,
         caldav: remote.caldav,
+        ics_feeds: remote.ics_feeds,
     }
 }
 
@@ -1434,18 +1739,34 @@ pub fn set_calendar_runner(
         drop(config);
         crate::server_sync::sync_before_calendar(&state)?;
     }
+    let ics_feeds = if runner == CalendarRunner::Server {
+        lock(&state.config).ics_feeds.clone()
+    } else {
+        Vec::new()
+    };
     let transfer = server
         .calendar_runner(&RunnerRequest {
             runner,
             device_id,
             credentials,
             caldav: caldav_credentials,
+            ics_feeds,
         })
         .map_err(|e| internal(e.to_string()))?;
     state
         .calendar
         .set_server_running(runner == CalendarRunner::Server);
-    if runner == CalendarRunner::ThisDevice
+    if runner == CalendarRunner::Server {
+        let mut config = lock(&state.config);
+        if !config.ics_feeds.is_empty() {
+            config.ics_feeds.clear();
+            config
+                .save(&state.config_path)
+                .map_err(|e| internal(e.to_string()))?;
+        }
+        drop(config);
+        with_store(&state, |s| s.prune_ics_sources(&[]))?;
+    } else if runner == CalendarRunner::ThisDevice
         && let Some(c) = transfer.caldav
     {
         keychain::set(
@@ -1455,11 +1776,21 @@ pub fn set_calendar_runner(
         .map_err(internal)?;
         let mut config = lock(&state.config);
         apply_caldav_handoff(&mut config, c, runner);
+        for feed in transfer.ics_feeds {
+            if !config
+                .ics_feeds
+                .iter()
+                .any(|existing| existing.id == feed.id)
+            {
+                config.ics_feeds.push(feed);
+            }
+        }
         config
             .save(&state.config_path)
             .map_err(|e| internal(e.to_string()))?;
         drop(config);
         with_store(&state, |s| s.clear_calendar_sync())?;
+        state.calendar.sync_ics_now.store(true, Ordering::SeqCst);
         state.calendar.kick();
     } else if runner == CalendarRunner::ThisDevice {
         let c = transfer
@@ -1468,6 +1799,15 @@ pub fn set_calendar_runner(
         let removed_caldav = {
             let mut config = lock(&state.config);
             let old = apply_google_handoff(&mut config, c, runner, builtin_google_client());
+            for feed in transfer.ics_feeds {
+                if !config
+                    .ics_feeds
+                    .iter()
+                    .any(|existing| existing.id == feed.id)
+                {
+                    config.ics_feeds.push(feed);
+                }
+            }
             config
                 .save(&state.config_path)
                 .map_err(|e| internal(e.to_string()))?;
@@ -1477,6 +1817,7 @@ pub fn set_calendar_runner(
             let _ = keychain::delete(&keychain::caldav_entry(&server_url, &username));
         }
         with_store(&state, |s| s.clear_calendar_sync())?;
+        state.calendar.sync_ics_now.store(true, Ordering::SeqCst);
         state.calendar.kick();
     }
     drop(_handoff);
@@ -1705,6 +2046,7 @@ mod tests {
             None,
             None,
             vec![],
+            vec![],
             &run,
             false,
             None,
@@ -1720,6 +2062,7 @@ mod tests {
             None,
             None,
             None,
+            vec![],
             vec![],
             &run,
             true,
@@ -1742,6 +2085,7 @@ mod tests {
             None,
             None,
             sources.clone(),
+            vec![],
             &run,
             true,
             Some("tasks.solarnexus.space".into()),
@@ -1763,6 +2107,7 @@ mod tests {
             None,
             None,
             sources,
+            vec![],
             &run,
             false,
             None,
@@ -1780,6 +2125,7 @@ mod tests {
                 mailbox: "work@corp.example".into(),
             }),
             None,
+            vec![],
             vec![],
             &run,
             true,

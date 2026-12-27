@@ -93,7 +93,9 @@ export function ItemMenu({
   const setGreyed = useCalendarView((s) => s.setGreyed);
   return (
     <ContextMenu.Root modal={false}>
-      <ContextMenu.Trigger asChild>{children}</ContextMenu.Trigger>
+      <ContextMenu.Trigger asChild onContextMenu={(e) => e.stopPropagation()}>
+        {children}
+      </ContextMenu.Trigger>
       <ContextMenu.Portal>
         <ContextMenu.Content className={cx(MENU, "min-w-48")}>
           {task && (

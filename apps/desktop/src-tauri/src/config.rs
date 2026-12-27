@@ -318,6 +318,9 @@ pub struct AppConfig {
     /// A CalDAV account (ADR 037), instead of Google or Outlook.
     #[serde(default)]
     pub caldav: Option<CaldavConfig>,
+    /// Subscribed read-only iCalendar (`.ics` / `webcal://`) feeds (additive alongside any account).
+    #[serde(default)]
+    pub ics_feeds: Vec<taskmaster_core::calendar::IcsFeedConfig>,
     /// The server the personal space syncs with (ADR 015).
     #[serde(default)]
     pub sync: Option<SyncAccount>,
@@ -1051,6 +1054,15 @@ mod tests {
                 home_url: Some("https://p42-caldav.icloud.com/123/calendars/".into()),
                 runner: Default::default(),
             }),
+            ics_feeds: vec![taskmaster_core::calendar::IcsFeedConfig {
+                id: "feed-1".into(),
+                url: "https://example.org/holidays.ics".into(),
+                name: "Holidays".into(),
+                color: Some("#2f9e44".into()),
+                shown: true,
+                etag: Some("\"v1\"".into()),
+                last_modified: None,
+            }],
             sync: Some(SyncAccount {
                 url: "https://tasks.example.org".into(),
                 token: Some("tm_abc".into()),
