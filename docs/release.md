@@ -67,6 +67,12 @@ manual-only `ci.yml` stub stays. Forks can ignore the `.forgejo/` folder.
       `-R AlexanderJacquot/task-master`).
    5. Drop "(from the first release after SignPath approves the project)" from the
       README once a signed release is out.
+6. Built-in Google Calendar 1-click connect (optional; ADR 014 amendment): set the
+   Desktop OAuth client credentials from your production Google Cloud project so release
+   builds enable 1-click Google sign-in without committing literals to the repository:
+   `gh variable set TM_GOOGLE_CLIENT_ID -b <client-id> -R AlexanderJacquot/task-master` (or
+   as a secret) and `gh secret set TM_GOOGLE_CLIENT_SECRET -R AlexanderJacquot/task-master`.
+   Builds without them fall back cleanly to the custom OAuth client form.
 
 ## Cutting a release
 

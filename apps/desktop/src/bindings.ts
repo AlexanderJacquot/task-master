@@ -106,16 +106,21 @@ export const commands = {
 	openUrl: (url: string) => typedError<null, CommandError>(__TAURI_INVOKE("open_url", { url })),
 	/**  The calendar connection and the account's calendars. */
 	calendarStatus: () => typedError<CalendarStatus_Serialize, CommandError>(__TAURI_INVOKE("calendar_status")),
-	/**  Moves runner ownership while both workers are stopped. Credentials never enter ops. */
+	/**
+	 *  Moves runner ownership while both workers are stopped. Credentials never enter ops.
+	 *  Also resumes a paused local account on `ThisDevice` after disconnecting the sync server.
+	 */
 	setCalendarRunner: (runner: CalendarRunner) => typedError<CalendarStatus_Serialize, CommandError>(__TAURI_INVOKE("set_calendar_runner", { runner })),
 	/**
-	 *  Signs in to Google in the browser with the user's OAuth client, then syncs. An empty
-	 *  secret keeps the stored one. Waits for the sign-in (up to 5 minutes).
+	 *  Signs in to Google in the browser, then syncs. Empty `client_id` uses the built-in
+	 *  Desktop OAuth client (when compiled in); a non-empty `client_id` uses the user's own
+	 *  OAuth client (an empty secret keeps the stored one). Waits for the sign-in (up to 5 min).
 	 */
 	googleConnect: (clientId: string, clientSecret: string) => typedError<CalendarStatus_Serialize, CommandError>(__TAURI_INVOKE("google_connect", { clientId, clientSecret })),
 	/**
-	 *  Signs out: forgets the token and the synced calendars (the events stay in Google). The
-	 *  OAuth client is kept for reconnecting.
+	 *  Signs out: forgets the token and the synced calendars (the events stay in Google). A
+	 *  custom OAuth client is kept for reconnecting; if running on the sync server, stops and
+	 *  clears the server runner in one step.
 	 */
 	googleDisconnect: () => typedError<CalendarStatus_Serialize, CommandError>(__TAURI_INVOKE("google_disconnect")),
 	/**
@@ -126,7 +131,8 @@ export const commands = {
 	caldavConnect: (serverUrl: string, username: string, password: string) => typedError<CalendarStatus_Serialize, CommandError>(__TAURI_INVOKE("caldav_connect", { serverUrl, username, password })),
 	/**
 	 *  Stops syncing with the CalDAV account, removes its password from the keychain and
-	 *  forgets the synced calendars. The events stay on the server.
+	 *  forgets the synced calendars. The events stay on the server. If running on the sync
+	 *  server, stops and clears the server runner in one step.
 	 */
 	caldavDisconnect: () => typedError<CalendarStatus_Serialize, CommandError>(__TAURI_INVOKE("caldav_disconnect")),
 	/**
@@ -1256,8 +1262,14 @@ export type CalendarEvent_Serialize = {
 	private: boolean,
 };
 
+/**  Which calendar provider is currently connected (or `None`). */
+export type CalendarKind = "none" | "google" | "outlook_com" | "caldav";
+
 /**  Where the calendar worker (Google or CalDAV) runs. Stored outside the replicated data. */
 export type CalendarRunner = "this_device" | "server";
+
+/**  Where calendar sync runs, explicitly distinguishing all 5 UI states. */
+export type CalendarRunnerState = "this_device" | "server" | "other_device" | "paused_no_server" | "local_only";
 
 /**  A calendar of the connected account, as settings show it. */
 export type CalendarSource = CalendarSource_Serialize | CalendarSource_Deserialize;
@@ -1293,12 +1305,20 @@ export type CalendarStatus = CalendarStatus_Serialize | CalendarStatus_Deseriali
 
 /**  What settings and the calendar page show. */
 export type CalendarStatus_Deserialize = {
-	/**  An OAuth client is saved. */
+	/**  An OAuth client or account is saved. */
 	configured: boolean,
+	provider: CalendarKind,
+	/**  Google primary email, Outlook mailbox, or CalDAV user name. */
+	account_label?: string | null,
 	runner: CalendarRunner,
+	runner_state: CalendarRunnerState,
+	/**  Host of the joined personal sync server (e.g. `tasks.solarnexus.space`). */
+	server_host?: string | null,
+	/**  Whether this build ships built-in Google Desktop OAuth credentials. */
+	google_builtin: boolean,
 	can_set_runner: boolean,
 	client_id: string,
-	/**  Signed in (a refresh token is saved). */
+	/**  Signed in (a refresh token, CalDAV account, or Outlook profile is saved). */
 	connected: boolean,
 	syncing: boolean,
 	last_sync_at?: number | null,
@@ -1315,12 +1335,20 @@ export type CalendarStatus_Deserialize = {
 
 /**  What settings and the calendar page show. */
 export type CalendarStatus_Serialize = {
-	/**  An OAuth client is saved. */
+	/**  An OAuth client or account is saved. */
 	configured: boolean,
+	provider: CalendarKind,
+	/**  Google primary email, Outlook mailbox, or CalDAV user name. */
+	account_label: string | null,
 	runner: CalendarRunner,
+	runner_state: CalendarRunnerState,
+	/**  Host of the joined personal sync server (e.g. `tasks.solarnexus.space`). */
+	server_host: string | null,
+	/**  Whether this build ships built-in Google Desktop OAuth credentials. */
+	google_builtin: boolean,
 	can_set_runner: boolean,
 	client_id: string,
-	/**  Signed in (a refresh token is saved). */
+	/**  Signed in (a refresh token, CalDAV account, or Outlook profile is saved). */
 	connected: boolean,
 	syncing: boolean,
 	last_sync_at: number | null,

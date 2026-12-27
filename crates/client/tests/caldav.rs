@@ -327,3 +327,104 @@ fn shown_calendars_are_read_with_recurrences_expanded() {
         writes_before
     );
 }
+
+#[test]
+fn show_as_and_privacy_round_trip_on_meetings_and_shown_calendars() {
+    let s = RefCell::new(Store::open_in_memory().unwrap());
+    let mut dav = FakeDav::new();
+    dav.user_put(
+        "home",
+        "free.ics",
+        &format!(
+            "BEGIN:VCALENDAR\r\nVERSION:2.0\r\n\
+             BEGIN:VEVENT\r\nUID:free-ev\r\n\
+             DTSTART:{s1}\r\nDTEND:{e1}\r\nTRANSP:TRANSPARENT\r\nCLASS:PUBLIC\r\n\
+             SUMMARY:Free slot\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n",
+            s1 = stamp(NOW),
+            e1 = stamp(NOW + HOUR),
+        ),
+    );
+    dav.user_put(
+        "home",
+        "tent.ics",
+        &format!(
+            "BEGIN:VCALENDAR\r\nVERSION:2.0\r\n\
+             BEGIN:VEVENT\r\nUID:tent-priv\r\n\
+             DTSTART:{s2}\r\nDTEND:{e2}\r\nSTATUS:TENTATIVE\r\nCLASS:PRIVATE\r\n\
+             SUMMARY:Private maybe\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n",
+            s2 = stamp(NOW + HOUR),
+            e2 = stamp(NOW + 2 * HOUR),
+        ),
+    );
+    dav.user_put(
+        "home",
+        "declined.ics",
+        &format!(
+            "BEGIN:VCALENDAR\r\nVERSION:2.0\r\n\
+             BEGIN:VEVENT\r\nUID:declined\r\n\
+             DTSTART:{s3}\r\nDTEND:{e3}\r\nTRANSP:OPAQUE\r\n\
+             ATTENDEE;PARTSTAT=DECLINED:mailto:{USER}\r\n\
+             SUMMARY:Declined invite\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n",
+            s3 = stamp(NOW + 2 * HOUR),
+            e3 = stamp(NOW + 3 * HOUR),
+        ),
+    );
+    let meeting = s
+        .borrow_mut()
+        .execute(Command::CreateMeeting {
+            meeting: NewMeeting {
+                id: None,
+                title: "1:1".into(),
+                started_at: NOW + 4 * HOUR,
+                ended_at: Some(NOW + 5 * HOUR),
+                show_as: Some(ShowAs::Busy),
+                private: Some(true),
+                ..NewMeeting::default()
+            },
+        })
+        .unwrap()
+        .meetings
+        .remove(0);
+
+    let mut cal = provider(dav);
+    sync(&s, &mut cal, NOW, TODAY).unwrap();
+
+    // Shown calendar events carry show_as and private.
+    let shown = s
+        .borrow()
+        .calendar_events(&EventRange {
+            from: NOW - HOUR,
+            to: NOW + 6 * HOUR,
+            from_date: TODAY.into(),
+            to_date: "2026-11-06".into(),
+        })
+        .unwrap();
+    let by_title = |name: &str| shown.iter().find(|e| e.title == name).unwrap();
+    assert_eq!(by_title("Free slot").show_as, ShowAs::Free);
+    assert!(!by_title("Free slot").private);
+    assert_eq!(by_title("Private maybe").show_as, ShowAs::Tentative);
+    assert!(by_title("Private maybe").private);
+    assert_eq!(by_title("Declined invite").show_as, ShowAs::Free);
+    assert!(!by_title("Declined invite").private);
+
+    // Edit the pushed meeting in CalDAV to Tentative + Public and sync back.
+    let slug = cal.transport_mut().slug_named(TARGET_CALENDAR).unwrap();
+    let key = format!("meeting:{}", meeting.id);
+    let (file, data) = cal.transport_mut().by_key(&slug, &key).unwrap();
+    assert!(data.contains("CLASS:PRIVATE\r\n"));
+    let edited = data.replace("CLASS:PRIVATE\r\n", "CLASS:PUBLIC\r\nSTATUS:TENTATIVE\r\n");
+    cal.transport_mut().user_put(&slug, &file, &edited);
+
+    let report = sync(&s, &mut cal, NOW, TODAY).unwrap();
+    assert_eq!(report.pulled, 1);
+    let updated = s
+        .borrow()
+        .snapshot()
+        .unwrap()
+        .meetings
+        .into_iter()
+        .find(|m| m.id == meeting.id)
+        .unwrap();
+    assert_eq!(updated.show_as, ShowAs::Tentative);
+    assert!(!updated.private);
+}

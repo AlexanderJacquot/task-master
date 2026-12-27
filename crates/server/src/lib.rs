@@ -492,6 +492,7 @@ pub fn router(state: Arc<AppState>) -> Router {
     let calendar = Router::new()
         .route("/calendar/status", get(calendar::get_status))
         .route("/calendar/runner", post(calendar::transfer))
+        .route("/calendar/disconnect", post(calendar::disconnect))
         .route("/calendar/lease", post(calendar::lease))
         .route("/calendar/sync", post(calendar::sync_now))
         .route("/calendar/shown", post(calendar::shown))

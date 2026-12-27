@@ -100,6 +100,9 @@ jobs:
       # Windows code signing (ADR 036): on once the SignPath project is approved and its
       # variables and API token are set (docs/release.md, setup step 5).
       SIGN_WINDOWS: ${{ matrix.platform == 'windows-latest' && vars.SIGNPATH_ORGANIZATION_ID != '' }}
+      # Built-in Google Calendar Desktop OAuth client (optional; blank in forks without secrets).
+      TM_GOOGLE_CLIENT_ID: ${{ vars.TM_GOOGLE_CLIENT_ID || secrets.TM_GOOGLE_CLIENT_ID }}
+      TM_GOOGLE_CLIENT_SECRET: ${{ secrets.TM_GOOGLE_CLIENT_SECRET }}
     steps:
       - uses: actions/checkout@v6.1.0
 

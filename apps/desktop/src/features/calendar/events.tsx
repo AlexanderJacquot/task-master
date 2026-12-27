@@ -80,9 +80,31 @@ function when(event: CalendarEvent): string {
   return "";
 }
 
+/** Label for an event's external link button based on its destination or connected provider. */
+export function openEventLinkLabel(link: string, syncsTo: string | null): string {
+  try {
+    const host = new URL(link).hostname.toLowerCase();
+    if (host === "calendar.google.com" || host.endsWith(".google.com")) {
+      return "Open in Google Calendar";
+    }
+    if (
+      host === "outlook.live.com" ||
+      host === "outlook.office.com" ||
+      host === "outlook.office365.com"
+    ) {
+      return "Open in Outlook";
+    }
+  } catch {
+    // Fall back to provider name when the URL cannot be parsed.
+  }
+  if (syncsTo === "Google Calendar") return "Open in Google Calendar";
+  if (syncsTo === "Outlook") return "Open in Outlook";
+  return "Open event link";
+}
+
 /** The details popover around an event's trigger element. */
 function EventDetails({ event, children }: { event: CalendarEvent; children: ReactNode }) {
-  const { openUrl, openInOutlook, calendarName } = useCalendar();
+  const { openUrl, openInOutlook, calendarName, syncsTo } = useCalendar();
   const newMeeting = useNewMeeting();
   const [open, setOpen] = useState(false);
   return (
@@ -162,7 +184,7 @@ function EventDetails({ event, children }: { event: CalendarEvent; children: Rea
               }}
             >
               <ExternalLink size={13} />
-              Open in Google Calendar
+              {openEventLinkLabel(event.link, syncsTo)}
             </Button>
           )}
           {openInOutlook && (

@@ -32,11 +32,48 @@ function renderWith(calendar: ReturnType<typeof fakeCalendar>) {
 afterEach(cleanup);
 
 describe("calendar settings", () => {
-  it("connects with the pasted OAuth client", async () => {
-    const calendar = fakeCalendar();
+  it("supports 1-click Google connect when built-in OAuth is compiled in, with Advanced collapsed", async () => {
+    const calendar = fakeCalendar({ google_builtin: true });
     renderWith(calendar);
-    const connect = await screen.findByRole("button", { name: "Connect Google Calendar" });
-    expect((connect as HTMLButtonElement).disabled).toBe(true);
+    const connect = (await screen.findByRole("button", {
+      name: "Connect Google Calendar",
+    })) as HTMLButtonElement;
+    expect(connect.disabled).toBe(false);
+    expect(screen.queryByLabelText("Client ID")).toBeNull();
+    fireEvent.click(connect);
+    await waitFor(() => expect(calendar.calls).toEqual(["connect  "]));
+    expect(await screen.findByRole("button", { name: "Disconnect" })).toBeTruthy();
+  });
+
+  it("lets users expand Advanced to connect with their own Google OAuth client", async () => {
+    const calendar = fakeCalendar({ google_builtin: true });
+    renderWith(calendar);
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: /Advanced: use your own Google Cloud OAuth client/,
+      }),
+    );
+    const connect = screen.getByRole("button", {
+      name: "Connect Google Calendar",
+    }) as HTMLButtonElement;
+    expect(connect.disabled).toBe(true);
+    fireEvent.change(screen.getByLabelText("Client ID"), {
+      target: { value: "123.apps.googleusercontent.com" },
+    });
+    fireEvent.change(screen.getByLabelText("Client secret"), { target: { value: "s3cret" } });
+    fireEvent.click(connect);
+    await waitFor(() =>
+      expect(calendar.calls).toEqual(["connect 123.apps.googleusercontent.com s3cret"]),
+    );
+  });
+
+  it("falls back to custom Google OAuth inputs when built-in OAuth is absent", async () => {
+    const calendar = fakeCalendar({ google_builtin: false });
+    renderWith(calendar);
+    const connect = (await screen.findByRole("button", {
+      name: "Connect Google Calendar",
+    })) as HTMLButtonElement;
+    expect(connect.disabled).toBe(true);
     fireEvent.change(screen.getByLabelText("Client ID"), {
       target: { value: "123.apps.googleusercontent.com" },
     });
@@ -48,10 +85,12 @@ describe("calendar settings", () => {
     expect(await screen.findByRole("button", { name: "Disconnect" })).toBeTruthy();
   });
 
-  it("lists the calendars, toggles one, syncs and disconnects", async () => {
+  it("shows Google account email, splits write target vs read-only calendars, syncs and disconnects", async () => {
     const calendar = fakeCalendar({
       configured: true,
       connected: true,
+      provider: "google",
+      account_label: "alex@gmail.com",
       last_sync_at: Date.now() - 60_000,
       last_report: { created: 2, updated: 0, deleted: 0, pulled: 1, events: 5, hidden: 0 },
       sources: [
@@ -65,8 +104,8 @@ describe("calendar settings", () => {
           synced_at: 1,
         },
         {
-          id: "me",
-          name: "Me",
+          id: "alex@gmail.com",
+          name: "Alex",
           color: "#0b8043",
           primary: true,
           target: false,
@@ -85,9 +124,16 @@ describe("calendar settings", () => {
       ],
     });
     renderWith(calendar);
-    expect(await screen.findByText(/Last synced 1 min ago/)).toBeTruthy();
+    expect(await screen.findByText("Google Calendar")).toBeTruthy();
+    expect(screen.getByText("alex@gmail.com")).toBeTruthy();
+    expect(screen.getByText(/Last synced 1 min ago/)).toBeTruthy();
     expect(screen.getByText(/2 added/)).toBeTruthy();
-    expect(screen.getByText("receives your blocks, day plans and due dates")).toBeTruthy();
+    expect(screen.getByText("Write target (2-way sync)")).toBeTruthy();
+    expect(screen.getByText("Shown in Calendar view (read-only)")).toBeTruthy();
+    expect(
+      screen.getByText("receives your time blocks, day plans, due dates and meetings"),
+    ).toBeTruthy();
+
     const work = screen.getByRole("checkbox", { name: /Work/ }) as HTMLInputElement;
     expect(work.checked).toBe(false);
     fireEvent.click(work);
@@ -108,87 +154,147 @@ describe("calendar settings", () => {
     expect(await screen.findByRole("button", { name: "Connect Google Calendar" })).toBeTruthy();
     expect(calendar.calls).toEqual(["shown work true", "sync", "disconnect"]);
   });
-});
 
-it("moves Calendar to the server and back without disconnecting Google", async () => {
-  const calendar = fakeCalendar({ configured: true, connected: true, can_set_runner: true });
-  renderWith(calendar);
-  fireEvent.click(await screen.findByRole("button", { name: "Server" }));
-  await waitFor(() => expect(calendar.calls).toEqual(["runner server"]));
-  await waitFor(() =>
-    expect((screen.getByRole("button", { name: "Disconnect" }) as HTMLButtonElement).disabled).toBe(
-      true,
-    ),
-  );
-  fireEvent.click(screen.getByRole("button", { name: "This device" }));
-  await waitFor(() => expect(calendar.calls).toEqual(["runner server", "runner this_device"]));
-  await waitFor(() =>
-    expect((screen.getByRole("button", { name: "Disconnect" }) as HTMLButtonElement).disabled).toBe(
-      false,
-    ),
-  );
-});
+  it("moves Calendar to the named Sync server, allows 1-step Disconnect from Server, and moves back", async () => {
+    const calendar = fakeCalendar({
+      configured: true,
+      connected: true,
+      provider: "google",
+      account_label: "alex@gmail.com",
+      can_set_runner: true,
+      server_host: "tasks.solarnexus.space",
+    });
+    renderWith(calendar);
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Sync server (tasks.solarnexus.space)" }),
+    );
+    await waitFor(() => expect(calendar.calls).toEqual(["runner server"]));
 
-it("connects classic Outlook on Windows and disconnects it", async () => {
-  const calendar = fakeCalendar({ outlook_available: true });
-  renderWith(calendar);
-  fireEvent.click(await screen.findByRole("button", { name: "Connect Outlook" }));
-  await waitFor(() => expect(calendar.calls).toEqual(["connect outlook"]));
-  expect(await screen.findByText(/Connected to Outlook \(me@company\.example\)/)).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: "Disconnect" }));
-  await waitFor(() => expect(calendar.calls).toEqual(["connect outlook", "disconnect outlook"]));
-  expect(await screen.findByRole("button", { name: "Connect Outlook" })).toBeTruthy();
-});
+    // Move back to This device works too.
+    fireEvent.click(screen.getByRole("button", { name: "This device" }));
+    await waitFor(() => expect(calendar.calls).toEqual(["runner server", "runner this_device"]));
 
-it("offers Outlook only where classic Outlook can be reached", async () => {
-  renderWith(fakeCalendar());
-  expect(await screen.findByRole("button", { name: "Connect Google Calendar" })).toBeTruthy();
-  expect(screen.queryByRole("button", { name: "Connect Outlook" })).toBeNull();
-});
-
-it("connects iCloud with an app password and disconnects it", async () => {
-  const calendar = fakeCalendar();
-  renderWith(calendar);
-  fireEvent.click(await screen.findByRole("button", { name: "iCloud & CalDAV" }));
-  const connect = screen.getByRole("button", { name: "Connect iCloud" }) as HTMLButtonElement;
-  expect((screen.getByLabelText("Server") as HTMLInputElement).value).toBe(
-    "https://caldav.icloud.com",
-  );
-  expect(connect.disabled).toBe(true);
-  fireEvent.change(screen.getByLabelText("User name"), { target: { value: "me@icloud.com" } });
-  fireEvent.change(screen.getByLabelText("App password"), {
-    target: { value: "abcd-efgh-ijkl-mnop" },
+    // Move back to Server and disconnect in one gated step without moving back first.
+    fireEvent.click(screen.getByRole("button", { name: "Sync server (tasks.solarnexus.space)" }));
+    await waitFor(() =>
+      expect(calendar.calls).toEqual(["runner server", "runner this_device", "runner server"]),
+    );
+    const ask = await screen.findByRole("button", { name: "Disconnect…" });
+    expect((ask as HTMLButtonElement).disabled).toBe(false);
+    fireEvent.click(ask);
+    expect(
+      screen.getByText(/Stop syncing Google Calendar on tasks\.solarnexus\.space and disconnect\?/),
+    ).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Stop & disconnect" }));
+    await waitFor(() =>
+      expect(calendar.calls).toEqual([
+        "runner server",
+        "runner this_device",
+        "runner server",
+        "disconnect",
+      ]),
+    );
+    expect(await screen.findByRole("button", { name: "Connect Google Calendar" })).toBeTruthy();
   });
-  fireEvent.click(connect);
-  await waitFor(() =>
-    expect(calendar.calls).toEqual([
-      "connect caldav https://caldav.icloud.com me@icloud.com abcd-efgh-ijkl-mnop",
-    ]),
-  );
-  expect(await screen.findByText(/Connected to iCloud \(me@icloud\.com\)/)).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: "Disconnect" }));
-  await waitFor(() => expect(calendar.calls).toContain("disconnect caldav"));
-  // The form stays on CalDAV, ready to connect again.
-  expect(await screen.findByRole("button", { name: "Connect iCloud" })).toBeTruthy();
-});
 
-it("fills Fastmail's server, asks for Nextcloud's, and shows a refused sign-in", async () => {
-  const calendar = fakeCalendar();
-  renderWith(calendar);
-  fireEvent.click(await screen.findByRole("button", { name: "iCloud & CalDAV" }));
-  fireEvent.click(screen.getByLabelText("Fastmail"));
-  expect((screen.getByLabelText("Server") as HTMLInputElement).value).toBe(
-    "https://caldav.fastmail.com",
-  );
-  fireEvent.click(screen.getByLabelText("Nextcloud"));
-  expect((screen.getByLabelText("Server") as HTMLInputElement).value).toBe("");
-  fireEvent.change(screen.getByLabelText("Server"), {
-    target: { value: "https://cloud.example.org/remote.php/dav" },
+  it("shows the paused state after disconnecting from Sync Server with working Resume and Disconnect", async () => {
+    const calendar = fakeCalendar({
+      configured: true,
+      connected: true,
+      provider: "caldav",
+      account_label: "me@icloud.com",
+      caldav: { server_url: "https://caldav.icloud.com", username: "me@icloud.com" },
+      runner: "server",
+      runner_state: "paused_no_server",
+      can_set_runner: false,
+      server_host: null,
+    });
+    renderWith(calendar);
+    expect(await screen.findByText("Calendar sync is paused")).toBeTruthy();
+    expect(screen.getByText(/iCloud · me@icloud\.com/)).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Resume on this device" }));
+    await waitFor(() => expect(calendar.calls).toEqual(["runner this_device"]));
+    expect(await screen.findByText("Where sync runs")).toBeTruthy();
   });
-  fireEvent.change(screen.getByLabelText("User name"), { target: { value: "alice" } });
-  fireEvent.change(screen.getByLabelText("App password"), { target: { value: "wrong" } });
-  fireEvent.click(screen.getByRole("button", { name: "Connect Nextcloud" }));
-  expect(await screen.findByRole("alert")).toBeTruthy();
-  expect(screen.getByRole("alert").textContent).toMatch(/refused the user name or password/);
-  expect(screen.getByRole("button", { name: "Connect Nextcloud" })).toBeTruthy();
+
+  it("surfaces an active lease on another desktop above the provider cards", async () => {
+    const calendar = fakeCalendar({
+      connected: false,
+      runner_state: "other_device",
+      server_host: "tasks.solarnexus.space",
+    });
+    renderWith(calendar);
+    expect(
+      await screen.findByText(/Calendar sync is currently running on another device/),
+    ).toBeTruthy();
+  });
+
+  it("connects classic Outlook on Windows and disconnects it", async () => {
+    const calendar = fakeCalendar({ outlook_available: true });
+    renderWith(calendar);
+    fireEvent.click(await screen.findByRole("button", { name: /Outlook & M365/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Connect Outlook" }));
+    await waitFor(() => expect(calendar.calls).toEqual(["connect outlook"]));
+    expect(await screen.findByText("Outlook")).toBeTruthy();
+    expect(screen.getByText("me@company.example")).toBeTruthy();
+    expect(screen.getByText(/This Windows PC only/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Disconnect" }));
+    await waitFor(() => expect(calendar.calls).toEqual(["connect outlook", "disconnect outlook"]));
+    expect(await screen.findByRole("button", { name: "Connect Outlook" })).toBeTruthy();
+  });
+
+  it("offers Classic Outlook connect only where Outlook can be reached", async () => {
+    renderWith(fakeCalendar());
+    fireEvent.click(await screen.findByRole("button", { name: /Outlook & M365/ }));
+    expect(screen.queryByRole("button", { name: "Connect Outlook" })).toBeNull();
+    expect(screen.getByText(/Classic Outlook sync is available on Windows/)).toBeTruthy();
+  });
+
+  it("connects iCloud with an app password and disconnects it", async () => {
+    const calendar = fakeCalendar();
+    renderWith(calendar);
+    fireEvent.click(await screen.findByRole("button", { name: /Apple iCloud & CalDAV/ }));
+    const connect = screen.getByRole("button", { name: "Connect iCloud" }) as HTMLButtonElement;
+    expect((screen.getByLabelText("Server") as HTMLInputElement).value).toBe(
+      "https://caldav.icloud.com",
+    );
+    expect(connect.disabled).toBe(true);
+    fireEvent.change(screen.getByLabelText("User name"), { target: { value: "me@icloud.com" } });
+    fireEvent.change(screen.getByLabelText("App password"), {
+      target: { value: "abcd-efgh-ijkl-mnop" },
+    });
+    fireEvent.click(connect);
+    await waitFor(() =>
+      expect(calendar.calls).toEqual([
+        "connect caldav https://caldav.icloud.com me@icloud.com abcd-efgh-ijkl-mnop",
+      ]),
+    );
+    expect(await screen.findByText("iCloud")).toBeTruthy();
+    expect(screen.getByText("me@icloud.com")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Disconnect" }));
+    await waitFor(() => expect(calendar.calls).toContain("disconnect caldav"));
+    expect(await screen.findByRole("button", { name: "Connect iCloud" })).toBeTruthy();
+  });
+
+  it("fills Fastmail's server, asks for Nextcloud's, and shows a refused sign-in", async () => {
+    const calendar = fakeCalendar();
+    renderWith(calendar);
+    fireEvent.click(await screen.findByRole("button", { name: /Apple iCloud & CalDAV/ }));
+    fireEvent.click(screen.getByLabelText("Fastmail"));
+    expect((screen.getByLabelText("Server") as HTMLInputElement).value).toBe(
+      "https://caldav.fastmail.com",
+    );
+    fireEvent.click(screen.getByLabelText("Nextcloud"));
+    expect((screen.getByLabelText("Server") as HTMLInputElement).value).toBe("");
+    fireEvent.change(screen.getByLabelText("Server"), {
+      target: { value: "https://cloud.example.org/remote.php/dav" },
+    });
+    fireEvent.change(screen.getByLabelText("User name"), { target: { value: "alice" } });
+    fireEvent.change(screen.getByLabelText("App password"), { target: { value: "wrong" } });
+    fireEvent.click(screen.getByRole("button", { name: "Connect Nextcloud" }));
+    expect(await screen.findByRole("alert")).toBeTruthy();
+    expect(screen.getByRole("alert").textContent).toMatch(/refused the user name or password/);
+    expect(screen.getByRole("button", { name: "Connect Nextcloud" })).toBeTruthy();
+  });
 });

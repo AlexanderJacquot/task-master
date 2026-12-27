@@ -1,14 +1,27 @@
 # Connecting Google Calendar
 
-task-master syncs with Google Calendar through an OAuth desktop client that you create
-in your own Google Cloud project: the app ships no shared Google credentials, so your
-calendar data only ever goes between your devices and Google. Google may require public
-homepage and policy URLs before letting you leave Testing, even for personal use. You
-can point to the project's published pages (below), or publish your own; see
-[publishing the project pages](github-pages.md).
+Official builds of task-master include a built-in Desktop OAuth client for 1-click
+**Connect Google Calendar** sign-in. Your calendar data only ever goes directly between
+your devices (or your own sync server) and Google. If you build from source or prefer
+your own Google Cloud project, expand **Advanced: use your own Google Cloud OAuth client**
+in Settings → Calendar and follow the manual steps below.
 Design: `docs/adr/014-google-calendar-sync.md`.
 
-## 1. Create the OAuth client
+## 1. Quick connect (official builds)
+
+Open **Settings → Calendar**, choose **Google Calendar**, and click **Connect Google
+Calendar**. Your browser opens Google's sign-in and asks for least-privilege access:
+
+- create a calendar named **task-master** and manage the events in it,
+- see the list of your calendars and read their events.
+
+Once you approve, Settings → Calendar displays **Google Calendar** with your connected
+Google email, and the first sync starts a few seconds later.
+
+## 2. Advanced: use your own Google Cloud OAuth client
+
+Source builds without `TM_GOOGLE_CLIENT_ID` / `TM_GOOGLE_CLIENT_SECRET` (and anyone who
+prefers their own credentials) can create a personal Desktop OAuth client in Google Cloud:
 
 1. Open <https://console.cloud.google.com/> and create a project (e.g. "task-master").
 2. **APIs & Services → Library**: search for "Google Calendar API" and click **Enable**.
@@ -54,19 +67,15 @@ References: [Google's Branding requirements](https://support.google.com/cloud/an
 [personal-use verification exception](https://developers.google.com/identity/protocols/oauth2/production-readiness/brand-verification#personal-use),
 and [publishing status and token expiry](https://support.google.com/cloud/answer/15549945).
 
-## 2. Connect in task-master
+## 3. Connect a custom client in task-master
 
-Settings → Calendar: paste the client ID and secret, then **Connect Google Calendar**.
-Your browser opens Google's sign-in. On the "Google hasn't verified this app" warning,
-choose **Advanced → Go to task-master (unsafe)**, then allow access. The tab then says
-"Connected" and the first sync starts a few seconds later.
+In Settings → Calendar, expand **Advanced: use your own Google Cloud OAuth client** (already
+open in source builds), paste the client ID and secret, then click **Connect Google
+Calendar**. Your browser opens Google's sign-in. On the "Google hasn't verified this app"
+warning, choose **Advanced → Go to task-master (unsafe)**, then allow access. The tab then
+shows your connected Google account and the first sync starts a few seconds later.
 
-What the app may do, and nothing more:
-
-- create a calendar named **task-master** and manage the events in it,
-- see the list of your calendars and read their events.
-
-## 3. Using it
+## 4. Using it
 
 - Time blocks appear in the **task-master** calendar as events. Done ones get a ✓.
   Planned days appear as all-day events, which do not mark you as busy.
@@ -92,12 +101,19 @@ What the app may do, and nothing more:
 
 ## Run Calendar on your server
 
-After joining a task-master sync server, Settings → Calendar offers **Runs on: This
-device / Server**. Choosing Server transfers your OAuth client and refresh token and
-keeps syncing when the desktop is closed. Choosing This device waits for the server
-worker to finish and transfers ownership back. Existing events are relinked, not copied.
-See [server setup](server.md#google-calendar-on-the-server) for credential storage, leases
-and recovery. To disconnect Google, first move it back to This device.
+After joining a task-master sync server, Settings → Calendar offers **Where sync runs:
+This device / Sync server (`<host>`)**. Choosing the sync server transfers your OAuth
+credentials (including the built-in client's ID and secret when using 1-click sign-in, so
+self-hosted servers need no build secrets) and keeps syncing while your computer is closed,
+delivering events to the iPhone & Android apps and widgets. Choosing **This device** waits
+for the server worker to finish and hands ownership back. Existing events are relinked, not
+copied. See [server setup](server.md#google-calendar-on-the-server) for credential storage,
+leases and recovery.
+
+You can disconnect directly from the sync server in one step (**Disconnect… → Stop &
+disconnect**). If you disconnect from your sync server in **Settings → Sync** while
+Calendar is connected, Calendar sync pauses safely instead of running unleased; Settings →
+Calendar then offers **Resume on this device** or **Disconnect**.
 
 ## Troubleshooting
 
