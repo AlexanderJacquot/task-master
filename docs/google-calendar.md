@@ -40,7 +40,8 @@ prefers their own credentials) can create a personal Desktop OAuth client in Goo
      exemption from review, so a personal client can remain unverified and display an
      "unverified app" warning. Displaying verified branding or making the integration
      publicly available may require Google's branding and sensitive-scope review.
-     A GitHub Pages site is not a guarantee of approval for formal verification.
+     For that, the pages must be on a domain you own and have verified
+     ([how](github-pages.md#verify-the-app-with-google)).
      In Testing, Calendar authorizations and refresh tokens expire after seven days.
 4. **APIs & Services → Credentials → Create credentials → OAuth client ID**, type
    **Desktop app**. Copy the **client ID** and **client secret**.
@@ -49,10 +50,10 @@ Branding values using the project's published pages:
 
 | Google field | Value |
 | --- | --- |
-| Application home page | `https://alexanderjacquot.github.io/task-master/` |
-| Application privacy policy link | `https://alexanderjacquot.github.io/task-master/privacy.html` |
-| Application terms of service link | `https://alexanderjacquot.github.io/task-master/terms.html` |
-| Authorized domain | `alexanderjacquot.github.io` |
+| Application home page | `https://task-master.solarnexus.space/` |
+| Application privacy policy link | `https://task-master.solarnexus.space/privacy.html` |
+| Application terms of service link | `https://task-master.solarnexus.space/terms.html` |
+| Authorized domain | `solarnexus.space` |
 
 If you publish the pages from your own fork or domain ([how](github-pages.md)), use
 those URLs and that domain instead.

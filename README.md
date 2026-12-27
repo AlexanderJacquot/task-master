@@ -18,7 +18,7 @@ self-hosted.
 [Download](https://github.com/AlexanderJacquot/task-master/releases/latest) ·
 [Quickstart](#quickstart) ·
 [Features](#features) ·
-[Website](https://alexanderjacquot.github.io/task-master/)
+[Website](https://task-master.solarnexus.space/)
 
 </div>
 
@@ -105,7 +105,7 @@ Windows releases are code-signed (from the first release after SignPath approves
 project). Free code signing provided by
 [SignPath.io](https://about.signpath.io), certificate by
 [SignPath Foundation](https://signpath.org). See the
-[code signing policy](https://alexanderjacquot.github.io/task-master/code-signing.html).
+[code signing policy](https://task-master.solarnexus.space/code-signing.html).
 
 ### 2. First steps
 
